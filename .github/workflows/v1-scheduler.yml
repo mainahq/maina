@@ -4,7 +4,7 @@ name: v1 scheduler
 # branch, so the v1 workflows that live on v1/main never run on their crons.
 # This dispatches them with `--ref v1/main` on the same crons:
 #
-#   15 4 * * *   release-evidence.yml  (nightly, 2 e2e repetitions as on schedule)
+#   15 4 * * *   release-evidence.yml  (nightly, 14 e2e repetitions for ≥ 1,000 runs, #652)
 #   30 6 * * 1   dogfood-report.yml    (Mondays)
 #
 # Each run stands down once its target workflow is on the default branch,
@@ -82,7 +82,7 @@ jobs:
               echo "An on-demand $wf run is active on v1/main; not dispatching over it."
               exit 0
             fi
-            args=(-f e2e_repetitions=2)
+            args=(-f e2e_repetitions=14)
           fi
           gh workflow run "$wf" --ref v1/main "${args[@]}"
           echo "Dispatched $wf on v1/main." >> "$GITHUB_STEP_SUMMARY"
