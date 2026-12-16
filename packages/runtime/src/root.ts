@@ -192,6 +192,7 @@ const probeOptions = (dir: string) =>
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "ignore",
+		windowsHide: true,
 	}) as const;
 
 const toplevelOf = (exitCode: number | null, stdout: string): string | null => {

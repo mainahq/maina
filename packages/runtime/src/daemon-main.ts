@@ -37,6 +37,9 @@ import { systemStopVerifyPorts } from "./stop-verify-system";
 /** How often the inventory is looked at again; only a change is sent. */
 const INVENTORY_INTERVAL_MS = 15 * 60_000;
 
+/** Defer first inventory subprocess scan past the cold hook budget. */
+const INVENTORY_INITIAL_DELAY_MS = 5_000;
+
 type Args = Readonly<{
 	address: string;
 	pidFile: string;
@@ -125,15 +128,16 @@ export async function runDaemon(argv: readonly string[]): Promise<number> {
 		newRunId: () => `run_${randomBytes(12).toString("hex")}`,
 		onError: linkFailed("run event"),
 	});
+	const gates = systemGates({
+		model,
+		shadow,
+		onDecision,
+		approvalEvents: uplink,
+	});
 	const ports = withRunEvents(
 		{
 			// A remote approval's events (#593) queue on the uplink too.
-			gate: systemGates({
-				model,
-				shadow,
-				onDecision,
-				approvalEvents: uplink,
-			}).runtime,
+			gate: gates.runtime,
 			observe: (event) => {
 				stops.observe(event);
 				return graph.observe(event);
@@ -154,11 +158,14 @@ export async function runDaemon(argv: readonly string[]): Promise<number> {
 	});
 	if (!started.ok) return started.error.kind === "already_running" ? 0 : 1;
 
+	// Warm the bash grammar while the client connects and sends its first hook.
+	gates.warm();
+
 	const runtime = started.value;
 	// The outbox goes to the cloud in the background, off the gate path; an
 	// unenrolled device only reads its state each tick.
 	const loop = startLoop(uplink.tick, { onError: linkFailed("uplink") });
-	// The inventory on start, then again whenever it changes (FR-INV-1).
+	// The inventory on start (after cold hook budget), then whenever it changes (FR-INV-1).
 	const inventory = createInventoryReporter(uplink);
 	const inventoryLoop = startLoop(
 		async () => {
@@ -167,7 +174,10 @@ export async function runDaemon(argv: readonly string[]): Promise<number> {
 			if (!reported.ok) linkFailed("inventory")(reported.error);
 			return INVENTORY_INTERVAL_MS;
 		},
-		{ onError: linkFailed("inventory") },
+		{
+			initialDelayMs: INVENTORY_INITIAL_DELAY_MS,
+			onError: linkFailed("inventory"),
+		},
 	);
 	// The org's policy bundle (#592), pulled in the background: the gate
 	// reads the held copy from disk, so a slow or down cloud never reaches it.
