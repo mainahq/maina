@@ -977,4 +977,21 @@ describe("background loop", () => {
 		loop.stop();
 		expect(errors).toHaveLength(1);
 	});
+
+	test("defers the first run when initialDelayMs is given", async () => {
+		let ranAt: number | undefined;
+		const start = performance.now();
+		const loop = startLoop(
+			async () => {
+				ranAt = performance.now() - start;
+				return 1_000;
+			},
+			{ initialDelayMs: 60 },
+		);
+		await Bun.sleep(25);
+		expect(ranAt).toBeUndefined();
+		expect(await waitFor(async () => ranAt !== undefined, 1000)).toBe(true);
+		loop.stop();
+		expect(ranAt).toBeGreaterThanOrEqual(50);
+	});
 });
