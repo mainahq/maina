@@ -64,11 +64,12 @@ describe("v1 scheduler workflow", () => {
 		expect(raw).toMatch(/"30 6 \* \* 1"\)[^\n]*dogfood-report\.yml/);
 	});
 
-	test("keeps the nightly evidence run at its scheduled repetitions", () => {
-		// release-evidence.yml runs 2 repetitions on `schedule` but defaults
-		// to 14 on `workflow_dispatch`; the nightly dispatch must stay at 2.
+	test("keeps the nightly evidence run at 14 repetitions (#652)", () => {
+		// release-evidence.yml needs 14 repetitions (1,008 runs) per nightly
+		// run so each run meets the ≥ 1,000-run e2e-matrix release gate on
+		// its own.
 		const { raw } = load();
-		expect(raw).toContain("-f e2e_repetitions=2");
+		expect(raw).toContain("-f e2e_repetitions=14");
 	});
 
 	test("stands down once the target workflow is on the default branch", () => {
@@ -158,11 +159,11 @@ function dispatched(r: StepRun): string[] {
 }
 
 describe("v1 scheduler dispatch step", () => {
-	test("nightly cron dispatches release-evidence on v1/main at 2 repetitions", () => {
+	test("nightly cron dispatches release-evidence on v1/main at 14 repetitions", () => {
 		const r = runStep({ SCHEDULE: "15 4 * * *" });
 		expect(r.exitCode).toBe(0);
 		expect(dispatched(r)).toEqual([
-			"workflow run release-evidence.yml --ref v1/main -f e2e_repetitions=2",
+			"workflow run release-evidence.yml --ref v1/main -f e2e_repetitions=14",
 		]);
 	});
 
