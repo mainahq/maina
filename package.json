@@ -35,7 +35,8 @@
     "bunup": "^0.16.31",
     "drizzle-kit": "^0.31.10",
     "knip": "^6.4.1",
-    "lefthook": "^2.1.6"
+    "lefthook": "^2.1.6",
+    "typescript": "^5.8.3"
   },
   "dependencies": {
     "vite": "^8.0.8"
