@@ -115,6 +115,7 @@ export function daemonSpawner(options: DaemonOptions): SpawnRuntime {
 			const proc = Bun.spawn(argv, {
 				cwd: dirname(endpoint.pidFile),
 				detached: true,
+				windowsHide: true,
 				stdio: ["ignore", "ignore", "ignore"],
 			});
 			proc.unref();
@@ -221,6 +222,8 @@ type LoopOptions = Readonly<{
 	onError?: (error: unknown) => void;
 	/** The wait after a task that rejected. */
 	errorDelayMs?: number;
+	/** Delay before the first run; 0 by default. */
+	initialDelayMs?: number;
 }>;
 
 /**
@@ -252,7 +255,7 @@ export function startLoop(
 		}
 		schedule(delay);
 	}
-	schedule(0);
+	schedule(options.initialDelayMs ?? 0);
 	return {
 		stop: () => {
 			stopped = true;

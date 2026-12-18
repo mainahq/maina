@@ -141,6 +141,9 @@ export function createSystemProcess(
 						options.stdin === undefined ? "ignore" : new Blob([options.stdin]),
 					stdout: "pipe",
 					stderr: "pipe",
+					// Prevents detached Windows daemons from spinning up a console host
+					// per child spawn, which adds ~300 ms to every git/CLI probe.
+					windowsHide: true,
 					// Adapter boundary: the child inherits the parent environment
 					// (minus repo-local git variables) unless an env is injected.
 					env: { ...(options.env ?? inheritedEnv(process.env, options.cwd)) },
