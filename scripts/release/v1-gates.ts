@@ -2,7 +2,10 @@
 /**
  * The v1 release gate check (v1 task 12.1, spec §9, FR-DOG-6).
  *
- * v1 ships only when every §9 item holds. This script reads the evidence for
+ * v1 ships only when every §9 item in `GATE_ITEMS` holds. Model promotion
+ * (§9.2) and the public benchmark (§9.3) moved to v1.1 (`V1_1_ITEMS`): v1
+ * ships with `action.risk` on its catalog default and System 1 in shadow.
+ * This script reads the evidence for
  * each one, judges it against its threshold and prints every item with its
  * status, what it found and its evidence link. Anything missing or below
  * threshold fails the check (exit 1) and says exactly what is missing.
@@ -631,7 +634,7 @@ const file = (name: string, producedBy: string): FileSource => ({
 	producedBy,
 });
 
-export const GATE_ITEMS: readonly GateItem[] = [
+const ALL_ITEMS: readonly GateItem[] = [
 	{
 		id: "e2e-matrix",
 		section: "§9.1",
@@ -749,6 +752,22 @@ export const GATE_ITEMS: readonly GateItem[] = [
 	},
 ];
 
+/** Items moved to v1.1: they need a released, promoted System 1 model. */
+const V1_1_IDS: ReadonlySet<string> = new Set([
+	"promotion-action-risk",
+	"benchmark",
+]);
+
+/** The items v1 ships on. */
+export const GATE_ITEMS: readonly GateItem[] = ALL_ITEMS.filter(
+	(item) => !V1_1_IDS.has(item.id),
+);
+
+/** The items deferred to v1.1, kept so v1.1 can gate on them again. */
+export const V1_1_ITEMS: readonly GateItem[] = ALL_ITEMS.filter((item) =>
+	V1_1_IDS.has(item.id),
+);
+
 // ── Evaluation ─────────────────────────────────────────────────────────────
 
 export type GateStatus = "pass" | "fail" | "missing";
@@ -842,8 +861,11 @@ function judge(item: GateItem, inputs: GateInputs): GateResult {
 	return verdict({ problems, facts: check.facts }, link);
 }
 
-export function evaluateGates(inputs: GateInputs): GateReport {
-	const items = GATE_ITEMS.map((item) => judge(item, inputs));
+export function evaluateGates(
+	inputs: GateInputs,
+	gateItems: readonly GateItem[] = GATE_ITEMS,
+): GateReport {
+	const items = gateItems.map((item) => judge(item, inputs));
 	return { ok: items.every((i) => i.status === "pass"), items };
 }
 
