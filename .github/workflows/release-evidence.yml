@@ -193,7 +193,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Pin ubuntu-24.04: on ubuntu-latest (now ubuntu-26.04) apt-get update fails, packages.microsoft.com returns 403.
+        os: [ubuntu-24.04, macos-latest]
         worker: ${{ fromJSON(needs.escape-workers.outputs.list) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

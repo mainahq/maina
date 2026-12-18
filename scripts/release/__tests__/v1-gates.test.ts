@@ -16,7 +16,12 @@ import {
 	pickEvidenceRun,
 	renderReport,
 	runGates,
+	V1_1_ITEMS,
 } from "../v1-gates";
+
+/** The list an item is judged in: v1's, or the items deferred to v1.1. */
+const itemsFor = (id: string) =>
+	V1_1_ITEMS.some((i) => i.id === id) ? V1_1_ITEMS : GATE_ITEMS;
 
 const NOW = new Date("2026-09-30T12:00:00Z"); // ISO week 2026-40
 
@@ -507,8 +512,6 @@ describe("evaluateGates", () => {
 			"e2e-matrix",
 			"first-result",
 			"uninstall",
-			"promotion-action-risk",
-			"benchmark",
 			"docs-generated",
 			"docs-build",
 			"latency",
@@ -516,6 +519,13 @@ describe("evaluateGates", () => {
 			"receipted-merges",
 			"escape-suite",
 			"harness-control",
+		]);
+	});
+
+	test("defers model promotion and the public benchmark to v1.1", () => {
+		expect(V1_1_ITEMS.map((i) => i.id)).toEqual([
+			"promotion-action-risk",
+			"benchmark",
 		]);
 	});
 
@@ -537,7 +547,10 @@ describe("evaluateGates", () => {
 	for (const c of BELOW) {
 		test(`fails ${c.id}: ${c.name}`, () => {
 			const good = GOOD[c.file] as Record<string, unknown>;
-			const report = evaluateGates(inputs({ [c.file]: c.patch(good) }));
+			const report = evaluateGates(
+				inputs({ [c.file]: c.patch(good) }),
+				itemsFor(c.id),
+			);
 			expect(report.ok).toBe(false);
 			const r = result(report, c.id);
 			expect(r.status).toBe("fail");
@@ -550,20 +563,23 @@ describe("evaluateGates", () => {
 	}
 
 	test("fails the promotion item while the policy default for action.risk is not system1", () => {
-		const report = evaluateGates({
-			...inputs(),
-			ctx: { ...CTX, actionRiskBackend: "rules" },
-		});
+		const report = evaluateGates(
+			{ ...inputs(), ctx: { ...CTX, actionRiskBackend: "rules" } },
+			V1_1_ITEMS,
+		);
 		const r = result(report, "promotion-action-risk");
 		expect(r.status).toBe("fail");
 		expect(r.details.join("\n")).toMatch(/action\.risk.*rules.*system1/);
 	});
 
 	test("with no promotion report, the missing item still names the unpromoted policy default", () => {
-		const report = evaluateGates({
-			...inputs({ "promotion-action-risk.json": undefined }),
-			ctx: { ...CTX, actionRiskBackend: "rules" },
-		});
+		const report = evaluateGates(
+			{
+				...inputs({ "promotion-action-risk.json": undefined }),
+				ctx: { ...CTX, actionRiskBackend: "rules" },
+			},
+			V1_1_ITEMS,
+		);
 		const r = result(report, "promotion-action-risk");
 		expect(r.status).toBe("missing");
 		expect(r.details.join("\n")).toMatch(/action\.risk.*rules.*system1/);
@@ -571,7 +587,10 @@ describe("evaluateGates", () => {
 	});
 
 	test("a passing promotion names the model, its eval sets and the incumbent backend", () => {
-		const r = result(evaluateGates(inputs()), "promotion-action-risk");
+		const r = result(
+			evaluateGates(inputs(), V1_1_ITEMS),
+			"promotion-action-risk",
+		);
 		expect(r.status).toBe("pass");
 		const text = r.details.join("\n");
 		expect(text).toContain("eval sets: action_risk, injection");
@@ -587,6 +606,7 @@ describe("evaluateGates", () => {
 		const { orderFlips: _dropped, ...metrics } = good.metrics;
 		const report = evaluateGates(
 			inputs({ "promotion-action-risk.json": { ...good, metrics } }),
+			V1_1_ITEMS,
 		);
 		const r = result(report, "promotion-action-risk");
 		expect(r.status).toBe("fail");
@@ -658,7 +678,7 @@ describe("evaluateGates", () => {
 
 describe("renderReport", () => {
 	test("prints every item with its status, section and evidence link", () => {
-		const report = evaluateGates(inputs({ "benchmark.json": undefined }));
+		const report = evaluateGates(inputs({ "docs-build.json": undefined }));
 		const text = renderReport(report);
 		for (const item of report.items) {
 			const block = text.split("\n\n").find((b) => b.includes(item.id));
@@ -667,9 +687,9 @@ describe("renderReport", () => {
 			if (item.link !== null) expect(block).toContain(item.link);
 		}
 		expect(text).toMatch(/PASS\s+§9\.1 e2e-matrix/);
-		expect(text).toMatch(/MISSING\s+§9\.3 benchmark/);
+		expect(text).toMatch(/MISSING\s+§9\.4 docs-build/);
 		expect(text).toContain("evidence: none");
-		expect(text).toMatch(/11 of 12 pass/);
+		expect(text).toMatch(/9 of 10 pass/);
 		expect(text).toContain("NOT ready to release");
 	});
 });
@@ -691,7 +711,11 @@ describe("runGates", () => {
 				return OK;
 			},
 		});
-		expect(read.sort()).toEqual(Object.keys(GOOD).sort());
+		expect(read.sort()).toEqual(
+			GATE_ITEMS.flatMap((i) =>
+				i.source.kind === "file" ? [i.source.file] : [],
+			).sort(),
+		);
 		expect(ran).toEqual([["bun", "run", "docs:check"]]);
 		expect(out.exitCode).toBe(1);
 		expect(out.text).toMatch(/PASS\s+§9\.1 e2e-matrix/);
@@ -705,7 +729,7 @@ describe("runGates", () => {
 			exec: async () => OK,
 		});
 		expect(out.exitCode).toBe(0);
-		expect(out.text).toMatch(/12 of 12 pass/);
+		expect(out.text).toMatch(/10 of 10 pass/);
 	});
 });
 
