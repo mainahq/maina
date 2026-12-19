@@ -3,9 +3,9 @@ title: Roadmap
 description: Upcoming features and the future direction of Maina.
 ---
 
-Maina is open source (Apache 2.0) and actively developed. The latest release is **`@mainahq/cli@1.6.1`**. Here is what shipped across the v1.x line and what is planned next.
+Maina is open source (Apache 2.0) and actively developed. The latest release is **`@mainahq/cli@1.8.1`**. Here is what shipped across the v1.x line and what is planned next.
 
-## Shipped (v1.0.0 → v1.6.1)
+## Shipped (v1.0.0 → v1.8.1)
 
 ### v1.0.0 — Launch ([#46](https://github.com/mainahq/maina/issues/46))
 
@@ -75,6 +75,25 @@ Largest release on record: 50 issues shipped across six milestones.
 - **Top-level exception handler** — prints `err.code` + `err.message` instead of the generic "Something went wrong". `--debug` / `MAINA_DEBUG=1` / `DEBUG=1` / `NODE_DEBUG=1` all enable full stack traces.
 - **Anonymous CLI crash reporting** — fire-and-forget POST to `/v1/cli/errors` with scrubbed payload (paths → basenames, secrets/emails/IPs redacted). Opt out via `MAINA_TELEMETRY=0`, `DO_NOT_TRACK=1`, or `~/.maina/telemetry.json`.
 - **`maina sync pull` hardening** — per-record validation, empty-team copy, partial-success warnings.
+
+### v1.7.0 — Wiki graph as product ([#199](https://github.com/mainahq/maina/pull/199)–[#204](https://github.com/mainahq/maina/pull/204))
+
+- **Leiden-connected community detection** replaces vanilla Louvain for module boundaries. Same `detectCommunities()` signature, new default `algorithm: "leiden-connected"`; `detectCommunitiesLouvain` stays exported for the legacy path.
+- **`wiki/GRAPH_REPORT.md` + `wiki/.graph-report.json`** emitted on every `compile()` — summary counts, top-20 PageRank, stalest articles, orphan entities, dangling wikilinks, duplicate-name disambiguations.
+- **Self-contained `wiki/graph.html`** — force-directed graph explorer, deterministic layout, inline SVG, vanilla-JS controls (search, type filter, click-to-open). Keyboard-navigable.
+- **`maina wiki export <cypher|graphml|obsidian>`** — pure serializer over `KnowledgeGraph`. Cypher is Neo4j 5.x-compatible; GraphML opens in Gephi and yEd; Obsidian returns a vault directory with wikilinks that actually resolve.
+- Module-article path collision dedupe and corrected Obsidian wikilinks for sanitised/hash-suffixed node ids.
+
+### v1.8.0 — AI defaults, cloud timeout, PostHog send path ([#221](https://github.com/mainahq/maina/pull/221), [#223](https://github.com/mainahq/maina/pull/223))
+
+- **Model tier defaults refreshed.** `mechanical` → Haiku 4.5, `standard` → Sonnet 4.6, `architectural` → Opus 4.7. Previously all tiers silently degraded to Sonnet 4 (May 2025); `design-review`, `learn`, and architecture-class calls were running on a mid-tier model.
+- **Cloud setup timeout raised** from 2 s → 20 s (plus `MAINA_CLOUD_TIMEOUT_MS` env override). The `api.mainahq.com/v1/setup` gateway responds in 8–13 s in practice, so every cloud call was timing out and falling through to BYOK/degraded.
+- **PostHog send path wired end-to-end** (feat 054). `captureUsage`, `captureError`, `flushTelemetry` are no-ops unless `~/.maina/config.yml` consent is set AND `MAINA_POSTHOG_API_KEY` is baked in at build time. Wired call sites: `maina setup` → `maina.install`, `maina verify` → `started`/`completed`, `maina learn` → `ran`. Commander `postAction` awaits `flushTelemetry(2000)` so an unreachable endpoint can't hang commands.
+
+### v1.8.1 — Verify + wiki fixes ([#207](https://github.com/mainahq/maina/issues/207), [#280](https://github.com/mainahq/maina/pull/280))
+
+- **`maina verify` skips bundled artifacts** — `dist/`, `build/`, `out/`, `node_modules/`, `coverage/`, `target/`, `vendor/` and common bundler suffixes (`*.min.js`, `*.bundle.js`, `*-bundle.js`, `*.chunk.js`, `*.d.ts`, `*.map`). Fixes the GitHub-Action-repo case where a committed ncc `dist/index.js` produced ~10k slop findings on first run. Honors `.maina/ignore` (gitignore-style) for project-local extras.
+- **`maina wiki init` on tiny repos** no longer reports `0 articles` — emits a `wiki/architecture/source-tree.md` fallback that lists every source file, and writes `state.fileHashes` on small sample-mode compiles so `wiki status` shows an honest coverage number.
 
 ### Workkit packages powering Maina Cloud
 
@@ -148,7 +167,7 @@ Copilot helps write code. CodeRabbit reviews it. DeepSource lints it. Maina **ve
 
 ## Planned
 
-### v1.7.x — Cloud dashboard + billing
+### v1.9.x — Cloud dashboard + billing
 
 - **Metrics API** — verification pass rate, cache hit rate, tokens saved, prompt evolution
 - **Dashboard UI** — CF Pages frontend at [app.mainahq.com](https://app.mainahq.com)
@@ -156,7 +175,7 @@ Copilot helps write code. CodeRabbit reviews it. DeepSource lints it. Maina **ve
 - **OpenAPI docs** — full API spec at [docs.mainahq.com/api](https://docs.mainahq.com) via `@workkit/api`
 - **SSO** for teams
 
-### v1.8.x — CF Workers skill + cross-dogfooding
+### v1.10.x — CF Workers skill + cross-dogfooding
 
 - **CF Workers Maina skill** — auto-detects `wrangler.toml`, loads Workers-specific rules and prompts
 - **Cross-dogfooding report** — quantitative analysis: bugs found, prompts evolved, patterns learned from running Maina on Maina and on Workkit
