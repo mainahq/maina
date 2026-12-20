@@ -654,4 +654,32 @@ describe("runBuiltinChecks on non-code data files", () => {
 		expect(ids).not.toContain("no-console-log");
 		expect(ids).toContain("hardcoded-secret");
 	});
+
+	it("ignores URL paths and credential-free http(s) URLs under secret keys (cloud #247)", () => {
+		expect(
+			checkSecrets("src/routes.json", '{ "token": "/link/v1/token" }\n'),
+		).toEqual([]);
+		expect(
+			checkSecrets("src/routes.ts", 'const token = "/oauth/token";\n'),
+		).toEqual([]);
+		expect(
+			checkSecrets(
+				"src/routes.ts",
+				'const auth_token = "https://api.mainahq.com/link/v1/token";\n',
+			),
+		).toEqual([]);
+		expect(
+			checkSecrets(
+				"src/routes.yml",
+				"token: http://localhost:8787/oauth/token\n",
+			),
+		).toEqual([]);
+
+		// URLs carrying embedded userinfo credentials must still be flagged.
+		const withCreds = checkSecrets(
+			"src/routes.ts",
+			'const token = "https://user:s3cret@api.mainahq.com/link/v1/token";\n',
+		);
+		expect(withCreds.map((f) => f.ruleId)).toEqual(["hardcoded-secret"]);
+	});
 });

@@ -277,6 +277,23 @@ const NON_SECRET_VALUES = new Set([
  */
 const ENV_VAR_NAME_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
+/** Endpoint paths like `/link/v1/token` are route literals, not secrets (cloud #247). */
+const URL_PATH_PATTERN = /^\/[A-Za-z0-9._~/-]*$/;
+
+function isCredentialFreeHttpUrl(value: string): boolean {
+	if (!/^https?:\/\//i.test(value)) return false;
+	try {
+		const url = new URL(value);
+		return (
+			(url.protocol === "http:" || url.protocol === "https:") &&
+			url.username === "" &&
+			url.password === ""
+		);
+	} catch {
+		return false;
+	}
+}
+
 function isYamlFile(filePath: string): boolean {
 	return /\.ya?ml$/i.test(filePath);
 }
@@ -285,14 +302,16 @@ const normalizeKey = (s: string): string =>
 	s.toLowerCase().replace(/[-_]/g, "");
 
 /**
- * Rejects fixtures, schema type names, env var names and labels echoing the
- * key ("Password").
+ * Rejects fixtures, schema type names, env var names, route paths,
+ * credential-free http(s) URLs, and labels echoing the key ("Password").
  */
 function isRealSecretValue(key: string, value: string): boolean {
 	return (
 		!TEST_VALUE_PATTERN.test(value) &&
 		!NON_SECRET_VALUES.has(value.toLowerCase()) &&
 		!ENV_VAR_NAME_PATTERN.test(value) &&
+		!URL_PATH_PATTERN.test(value) &&
+		!isCredentialFreeHttpUrl(value) &&
 		normalizeKey(value) !== normalizeKey(key)
 	);
 }
