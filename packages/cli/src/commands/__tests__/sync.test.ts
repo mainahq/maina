@@ -32,6 +32,7 @@ type PromptRecord = {
 
 let mockPrompts: Array<Partial<PromptRecord>> = [];
 let pushedPrompts: Array<Record<string, unknown>> = [];
+let mockPutError: string | null = null;
 
 // Keep the real pure helpers (the prompt-path guard, #662); only the auth and
 // network edges are stubbed. Spread into a plain object before mocking so the
@@ -45,6 +46,9 @@ mock.module("@mainahq/core", () => ({
 		getPrompts: async () => ({ ok: true as const, value: mockPrompts }),
 		putPrompts: async (prompts: Array<Record<string, unknown>>) => {
 			pushedPrompts.push(...prompts);
+			if (mockPutError !== null) {
+				return { ok: false as const, error: mockPutError };
+			}
 			return { ok: true as const, value: undefined };
 		},
 	}),
@@ -336,6 +340,7 @@ describe("syncPullAction", () => {
 describe("syncPushAction", () => {
 	beforeEach(() => {
 		pushedPrompts = [];
+		mockPutError = null;
 	});
 
 	test("pushes regular markdown prompts inside .maina/prompts", async () => {
@@ -476,4 +481,43 @@ describe("syncPushAction", () => {
 		expect(result.reason).toContain("not a directory");
 		expect(pushedPrompts).toHaveLength(0);
 	});
+
+	test("preserves skipped entries and escapes control characters when upload fails (#673)", async () => {
+		const root = makeTempRoot();
+		tempRoots.push(root);
+		const promptsDir = join(root, ".maina", "prompts");
+		mkdirSync(join(promptsDir, "nested.md"), { recursive: true });
+		writeFileSync(join(promptsDir, "safe.md"), "# Safe", "utf-8");
+		mockPutError = "\u001b[2Jupload failed";
+
+		const result = await syncPushAction(root);
+
+		expect(result.synced).toBe(false);
+		expect(result.reason).toContain("upload failed");
+		expect(result.reason).toContain("Skipped 1");
+		expect(result.reason).toContain("nested.md");
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: asserting their absence
+		expect(result.reason).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+	});
+
+	if (process.platform !== "win32") {
+		test("escapes terminal control characters in refused symlink filenames (#673)", async () => {
+			const root = makeTempRoot();
+			const outside = makeTempRoot();
+			tempRoots.push(root, outside);
+			const promptsDir = join(root, ".maina", "prompts");
+			mkdirSync(promptsDir, { recursive: true });
+			const secret = join(outside, "credentials.txt");
+			writeFileSync(secret, "SECRET", "utf-8");
+			symlinkSync(secret, join(promptsDir, "\u001b[2Jnotes.md"));
+
+			const result = await syncPushAction(root);
+
+			expect(result.synced).toBe(false);
+			expect(result.reason).toContain("\\u001b[2Jnotes.md");
+			// biome-ignore lint/suspicious/noControlCharactersInRegex: asserting their absence
+			expect(result.reason).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+			expect(pushedPrompts).toHaveLength(0);
+		});
+	}
 });

@@ -7,12 +7,15 @@ import { createHash } from "node:crypto";
 import {
 	closeSync,
 	constants,
+	fstatSync,
 	lstatSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
 	readFileSync,
+	readlinkSync,
 	realpathSync,
+	type Stats,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -80,6 +83,18 @@ function errorMessage(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
 }
 
+/** Escape C0, DEL, and C1 control characters before terminal/summary output (#673). */
+function escapeTerminalText(value: string): string {
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: sanitizing untrusted paths/errors for terminal output
+	return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, (ch) =>
+		JSON.stringify(ch).slice(1, -1),
+	);
+}
+
+function sameFileIdentity(a: Stats, b: Stats): boolean {
+	return a.dev === b.dev && a.ino === b.ino;
+}
+
 /**
  * Writes a pulled prompt to `<promptsDir>/<fileName>`. `fileName` has
  * already passed `promptFileName`; this refuses what only the file system
@@ -144,7 +159,7 @@ function ensureDirsInside(
 				};
 			}
 		} else {
-			let stat: ReturnType<typeof lstatSync>;
+			let stat: Stats;
 			try {
 				stat = lstatSync(dir);
 			} catch (e) {
@@ -154,7 +169,7 @@ function ensureDirsInside(
 				}
 				return {
 					ok: false,
-					error: `Could not inspect ${dir}: ${errorMessage(e)}`,
+					error: `Could not inspect ${escapeTerminalText(dir)}: ${escapeTerminalText(errorMessage(e))}`,
 				};
 			}
 			try {
@@ -163,37 +178,37 @@ function ensureDirsInside(
 				if (stat.isSymbolicLink()) {
 					return {
 						ok: false,
-						error: `${dir} is a broken symlink (resolves outside the repository); refusing to read prompts there.`,
+						error: `${escapeTerminalText(dir)} is a broken symlink (resolves outside the repository); refusing to read prompts there.`,
 					};
 				}
 				return {
 					ok: false,
-					error: `Could not resolve ${dir}: ${errorMessage(e)}`,
+					error: `Could not resolve ${escapeTerminalText(dir)}: ${escapeTerminalText(errorMessage(e))}`,
 				};
 			}
 			if (stat.isSymbolicLink() && !isPathWithin(realRoot, real)) {
 				return {
 					ok: false,
-					error: `${dir} resolves outside the repository (${real}); refusing to read prompts there.`,
+					error: `${escapeTerminalText(dir)} resolves outside the repository (${escapeTerminalText(real)}); refusing to read prompts there.`,
 				};
 			}
 			if (stat.isSymbolicLink()) {
 				return {
 					ok: false,
-					error: `${dir} is a symlink; refusing to read prompts through it.`,
+					error: `${escapeTerminalText(dir)} is a symlink; refusing to read prompts through it.`,
 				};
 			}
 			if (!stat.isDirectory()) {
 				return {
 					ok: false,
-					error: `${dir} is not a directory; refusing to read prompts there.`,
+					error: `${escapeTerminalText(dir)} is not a directory; refusing to read prompts there.`,
 				};
 			}
 		}
 		if (!isPathWithin(realRoot, real)) {
 			return {
 				ok: false,
-				error: `${dir} resolves outside the repository (${real}); refusing to ${create ? "write" : "read"} prompts there.`,
+				error: `${escapeTerminalText(dir)} resolves outside the repository (${escapeTerminalText(real)}); refusing to ${create ? "write" : "read"} prompts there.`,
 			};
 		}
 	}
@@ -204,51 +219,166 @@ function hashContent(content: string): string {
 	return createHash("sha256").update(content).digest("hex");
 }
 
-function readPromptFile(
+interface VerifiedPromptDirs {
+	readonly root: string;
+	readonly dirs: readonly string[];
+	readonly realRoot: string;
+	readonly realPromptsDir: string;
+	readonly dirStats: readonly Stats[];
+}
+
+function snapshotPromptDirs(
+	root: string,
 	promptsDir: string,
-	realRoot: string,
+): Result<VerifiedPromptDirs | null, string> {
+	const dirs = [join(root, ".maina"), promptsDir] as const;
+	const checked = ensureDirsInside(root, dirs, false);
+	if (!checked.ok) return checked;
+	if (checked.value === null) return { ok: true, value: null };
+
+	try {
+		return {
+			ok: true,
+			value: {
+				root,
+				dirs,
+				realRoot: realpathSync(root),
+				realPromptsDir: checked.value,
+				dirStats: dirs.map((d) => lstatSync(d)),
+			},
+		};
+	} catch (e) {
+		return {
+			ok: false,
+			error: `Could not verify prompt directories: ${escapeTerminalText(errorMessage(e))}`,
+		};
+	}
+}
+
+/**
+ * Re-verifies every ancestor component and the open file descriptor after
+ * `openSync(..., O_NOFOLLOW)` so an ancestor symlink swap before or during the
+ * open cannot leak an out-of-repo file (#673).
+ */
+function verifyOpenedPromptFile(
+	fd: number,
+	filePath: string,
+	preOpenStat: Stats,
+	verified: VerifiedPromptDirs,
+): string | null {
+	const fdStat = fstatSync(fd);
+	if (!fdStat.isFile()) {
+		return "not a regular file; refusing to read through it";
+	}
+	if (!sameFileIdentity(preOpenStat, fdStat)) {
+		return "changed on disk while opening; refusing to read";
+	}
+
+	const currentDirs = ensureDirsInside(verified.root, verified.dirs, false);
+	if (!currentDirs.ok || currentDirs.value !== verified.realPromptsDir) {
+		return "prompt directory changed while opening; refusing to read";
+	}
+	for (let i = 0; i < verified.dirs.length; i++) {
+		const dir = verified.dirs[i];
+		const expectedStat = verified.dirStats[i];
+		if (!dir || !expectedStat) {
+			return "prompt directory state unavailable; refusing to read";
+		}
+		const curStat = lstatSync(dir);
+		if (
+			curStat.isSymbolicLink() ||
+			!curStat.isDirectory() ||
+			!sameFileIdentity(expectedStat, curStat)
+		) {
+			return "prompt directory changed while opening; refusing to read";
+		}
+	}
+
+	const postOpenStat = lstatSync(filePath);
+	if (
+		postOpenStat.isSymbolicLink() ||
+		!sameFileIdentity(fdStat, postOpenStat)
+	) {
+		return "changed on disk while opening; refusing to read";
+	}
+	if (!isPathWithin(verified.realRoot, realpathSync(filePath))) {
+		return "resolves outside the repository";
+	}
+
+	if (process.platform === "linux") {
+		const kernelPath = readlinkSync(`/proc/self/fd/${fd}`);
+		if (!isPathWithin(verified.realRoot, kernelPath)) {
+			return "resolves outside the repository";
+		}
+	}
+
+	return null;
+}
+
+function readPromptFile(
+	verified: VerifiedPromptDirs,
 	file: string,
 ): Result<string, string> {
-	const filePath = join(promptsDir, file);
+	const safeFile = escapeTerminalText(file);
+	const filePath = join(verified.realPromptsDir, file);
+	let preOpenStat: Stats;
 	try {
-		if (!lstatSync(filePath).isFile()) {
+		preOpenStat = lstatSync(filePath);
+		if (!preOpenStat.isFile()) {
 			return {
 				ok: false,
-				error: `${file} (not a regular file; refusing to read through it)`,
+				error: `${safeFile} (not a regular file; refusing to read through it)`,
 			};
 		}
 		const realFile = realpathSync(filePath);
-		if (!isPathWithin(realRoot, realFile)) {
+		if (!isPathWithin(verified.realRoot, realFile)) {
 			return {
 				ok: false,
-				error: `${file} (resolves outside the repository: ${realFile})`,
+				error: `${safeFile} (resolves outside the repository: ${escapeTerminalText(realFile)})`,
 			};
 		}
 	} catch (e) {
-		return { ok: false, error: `${file} (${errorMessage(e)})` };
+		return {
+			ok: false,
+			error: `${safeFile} (${escapeTerminalText(errorMessage(e))})`,
+		};
 	}
 
 	let fd: number | undefined;
 	try {
 		fd = openSync(filePath, READ_NO_FOLLOW);
+		const guardFailure = verifyOpenedPromptFile(
+			fd,
+			filePath,
+			preOpenStat,
+			verified,
+		);
+		if (guardFailure !== null) {
+			return { ok: false, error: `${safeFile} (${guardFailure})` };
+		}
 		return { ok: true, value: readFileSync(fd, "utf-8") };
 	} catch (e) {
-		return { ok: false, error: `${file} (${errorMessage(e)})` };
+		return {
+			ok: false,
+			error: `${safeFile} (${escapeTerminalText(errorMessage(e))})`,
+		};
 	} finally {
 		if (fd !== undefined) closeSync(fd);
 	}
 }
 
-function loadLocalPrompts(
-	promptsDir: string,
-	realRoot: string,
-): { prompts: PromptRecord[]; skipped: string[] } {
-	const files = readdirSync(promptsDir).filter((f) => f.endsWith(".md"));
+function loadLocalPrompts(verified: VerifiedPromptDirs): {
+	prompts: PromptRecord[];
+	skipped: string[];
+} {
+	const files = readdirSync(verified.realPromptsDir).filter((f) =>
+		f.endsWith(".md"),
+	);
 	const prompts: PromptRecord[] = [];
 	const skipped: string[] = [];
 
 	for (const file of files) {
-		const read = readPromptFile(promptsDir, realRoot, file);
+		const read = readPromptFile(verified, file);
 		if (!read.ok) {
 			skipped.push(read.error);
 			continue;
@@ -282,15 +412,11 @@ export async function syncPushAction(cwd?: string): Promise<SyncActionResult> {
 		return { synced: false, count: 0, reason: authResult.error };
 	}
 
-	const dirs = ensureDirsInside(
-		root,
-		[join(root, ".maina"), promptsDir],
-		false,
-	);
-	if (!dirs.ok) {
-		return { synced: false, count: 0, reason: dirs.error };
+	const verified = snapshotPromptDirs(root, promptsDir);
+	if (!verified.ok) {
+		return { synced: false, count: 0, reason: verified.error };
 	}
-	if (dirs.value === null) {
+	if (verified.value === null) {
 		return {
 			synced: false,
 			count: 0,
@@ -298,18 +424,7 @@ export async function syncPushAction(cwd?: string): Promise<SyncActionResult> {
 		};
 	}
 
-	let realRoot: string;
-	try {
-		realRoot = realpathSync(root);
-	} catch (e) {
-		return {
-			synced: false,
-			count: 0,
-			reason: `Could not resolve ${root}: ${errorMessage(e)}`,
-		};
-	}
-
-	const { prompts, skipped } = loadLocalPrompts(dirs.value, realRoot);
+	const { prompts, skipped } = loadLocalPrompts(verified.value);
 	if (prompts.length === 0 && skipped.length > 0) {
 		return {
 			synced: false,
@@ -332,11 +447,16 @@ export async function syncPushAction(cwd?: string): Promise<SyncActionResult> {
 
 	const result = await client.putPrompts(prompts);
 	if (!result.ok) {
-		const errMsg =
+		const errMsg = escapeTerminalText(
 			typeof result.error === "string"
 				? result.error
-				: JSON.stringify(result.error);
-		return { synced: false, count: 0, reason: errMsg };
+				: JSON.stringify(result.error),
+		);
+		const reason =
+			skipped.length > 0
+				? `${errMsg} (Skipped ${skipped.length}: ${skipped.join(", ")})`
+				: errMsg;
+		return { synced: false, count: 0, reason };
 	}
 
 	return {
@@ -474,15 +594,17 @@ export function syncCommand(): Command {
 				s.stop("Done");
 				log.success(`Pushed ${result.count} prompt(s) to cloud.`);
 				if (result.reason) {
-					log.warning(result.reason);
+					log.warning(escapeTerminalText(result.reason));
 				}
 				outro("Sync complete.");
 			} else {
 				s.stop("Failed");
 				log.error(
-					typeof result.reason === "string"
-						? result.reason
-						: String(result.reason ?? "Unknown error"),
+					escapeTerminalText(
+						typeof result.reason === "string"
+							? result.reason
+							: String(result.reason ?? "Unknown error"),
+					),
 				);
 				outro("Sync failed.");
 			}
@@ -508,16 +630,18 @@ export function syncCommand(): Command {
 					log.success(`Pulled ${result.count} prompt(s) from cloud.`);
 					if (result.reason) {
 						// Partial success: some records were malformed and skipped.
-						log.warning(result.reason);
+						log.warning(escapeTerminalText(result.reason));
 					}
 				}
 				outro("Sync complete.");
 			} else {
 				s.stop("Failed");
 				log.error(
-					typeof result.reason === "string"
-						? result.reason
-						: String(result.reason ?? "Unknown error"),
+					escapeTerminalText(
+						typeof result.reason === "string"
+							? result.reason
+							: String(result.reason ?? "Unknown error"),
+					),
 				);
 				outro("Sync failed.");
 			}
