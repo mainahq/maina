@@ -154,6 +154,21 @@ describe("release.yml channels", () => {
 		expect(script).toContain("jq -r '.changesets[]' .changeset/pre.json");
 	});
 
+	test("each branch releases in its own queue", () => {
+		const raw = readFileSync(
+			join(ROOT, ".github", "workflows", "release.yml"),
+			"utf-8",
+		);
+		expect(raw).toContain("format('release-{0}', github.ref)");
+	});
+
+	test("the GitHub release tags the commit this run built", () => {
+		const script = scriptOf(job("release"));
+		expect(script).toMatch(
+			/publish-artifacts\.ts [^\n]*--target "\$GITHUB_SHA"/,
+		);
+	});
+
 	test("a preview leaves the marketplaces on the stable release", () => {
 		const bump = job("release").steps.find(
 			(s) => s.name === "Open the marketplace bump pull request",

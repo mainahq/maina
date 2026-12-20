@@ -68,6 +68,24 @@ describe("preparePublish", () => {
 		]);
 	});
 
+	test("tags the commit it is given, and lets gh pick without one", () => {
+		const { release: r, files } = release(true);
+		const at = (target?: string) => {
+			const plan = preparePublish(r, (f) => files.get(f), keys.publicPem, {
+				dryRun: true,
+				npm: false,
+				...(target ? { target } : {}),
+			});
+			if (!plan.ok) throw new Error("plan failed");
+			return plan.value.commands[0] ?? [];
+		};
+		const gh = at("0123abc");
+		expect(
+			gh.slice(gh.indexOf("--target"), gh.indexOf("--target") + 2),
+		).toEqual(["--target", "0123abc"]);
+		expect(at()).not.toContain("--target");
+	});
+
 	test("adds an npm publish per CLI package when asked", () => {
 		const { release: r, files } = release(false);
 		const plan = preparePublish(r, (f) => files.get(f), keys.publicPem, {

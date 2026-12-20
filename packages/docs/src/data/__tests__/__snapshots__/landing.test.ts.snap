@@ -173,7 +173,7 @@ exports[`landing copy matches the reviewed snapshot 1`] = `
         "q": "Will it slow my agent down?",
       },
       {
-        "a": "A preview of version 1 is on npm: run npx @mainahq/cli@next setup. It is a preview, so expect rough edges. The current stable CLI, 1.8.1, is on npm as @mainahq/cli. Join the waitlist to hear when v1 ships.",
+        "a": "A preview of version 1 is on npm. With Bun installed, run bun add -g @mainahq/cli@next && maina setup. It is a preview, so expect rough edges. The stable CLI stays on npm as @mainahq/cli@latest. Join the waitlist to hear when v1 ships.",
         "q": "Is Maina available now?",
       },
     ],

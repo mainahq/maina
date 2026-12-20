@@ -39,8 +39,12 @@ const TELEMETRY_LINE =
 /** The v1 preview on npm, under the changesets pre-mode tag. */
 const PREVIEW_PACKAGE = "@mainahq/cli@next";
 
-/** Set up the v1 preview in one command. */
-const PREVIEW_INSTALL = "npx " + PREVIEW_PACKAGE + " setup";
+/**
+ * Install the v1 preview for good, then set it up. A global install, not
+ * `npx`: setup writes the CLI's path into each host's config, and an `npx`
+ * cache path goes away. Bun, because setup runs on it.
+ */
+const PREVIEW_INSTALL = "bun add -g " + PREVIEW_PACKAGE + " && maina setup";
 
 /** The CLI installer. The /cloud page's cross-pitch shows it. */
 export const INSTALL_COMMAND =
@@ -507,11 +511,9 @@ export const FAQ = {
 		{
 			q: "Is Maina available now?",
 			a:
-				"A preview of version 1 is on npm: run " +
+				"A preview of version 1 is on npm. With Bun installed, run " +
 				PREVIEW_INSTALL +
-				". It is a preview, so expect rough edges. The current stable CLI, " +
-				facts.version +
-				", is on npm as @mainahq/cli. Join the waitlist to hear when v1 ships.",
+				". It is a preview, so expect rough edges. The stable CLI stays on npm as @mainahq/cli@latest. Join the waitlist to hear when v1 ships.",
 		},
 	],
 } as const;

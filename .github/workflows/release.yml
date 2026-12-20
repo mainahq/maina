@@ -44,7 +44,9 @@ on:
         default: false
 
 concurrency:
-  group: ${{ github.event_name == 'push' && 'release' || format('release-dry-run-{0}', github.ref) }}
+  # One queue per branch, so a preview push can't replace a pending master
+  # release.
+  group: ${{ github.event_name == 'push' && format('release-{0}', github.ref) || format('release-dry-run-{0}', github.ref) }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
@@ -325,7 +327,9 @@ jobs:
         if: steps.changesets.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bun scripts/release/publish-artifacts.ts --dir dist/release --public-key packages/runtime/launcher/release.pub.pem
+        # Tag the commit this run built, not the default branch's head: a
+        # v1/main preview is not on master.
+        run: bun scripts/release/publish-artifacts.ts --dir dist/release --public-key packages/runtime/launcher/release.pub.pem --target "$GITHUB_SHA"
 
       # A preview (prerelease version) leaves the launcher pin and every host
       # plugin on the stable release.
