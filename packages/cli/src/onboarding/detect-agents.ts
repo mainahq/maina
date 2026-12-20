@@ -17,7 +17,7 @@ import {
 import { hostPathContext } from "../hosts/index";
 import type { AgentKind } from "./setup/agent-files/index";
 
-export interface DetectAgentsOptions {
+interface DetectAgentsOptions {
 	readonly cwd: string;
 	readonly home: string;
 	readonly env?: Record<string, string | undefined>;
