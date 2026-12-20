@@ -10,8 +10,8 @@ exports[`landing copy matches the reviewed snapshot 1`] = `
       "label": "Full install guide →",
     },
     "eyebrow": "Every agent, one policy",
-    "lede": "No new IDE. Maina ships as a plugin for each agent and as an ACP agent for editors. Install takes about 60 seconds. Available with v1;",
-    "ledeEnd": " to get it first.",
+    "lede": "No new IDE. Maina ships as a plugin for each agent and as an ACP agent for editors. Install takes about 60 seconds. The plugins arrive with v1; a preview of the CLI is on npm now as @mainahq/cli@next, or",
+    "ledeEnd": " to hear when v1 ships.",
     "ledeLink": {
       "href": "#waitlist",
       "label": "join the waitlist",
@@ -173,7 +173,7 @@ exports[`landing copy matches the reviewed snapshot 1`] = `
         "q": "Will it slow my agent down?",
       },
       {
-        "a": "Version 1 is in build. Join the waitlist for early access; the current CLI, 1.8.1, is on npm as @mainahq/cli.",
+        "a": "A preview of version 1 is on npm: run npx @mainahq/cli@next setup. It is a preview, so expect rough edges. The current stable CLI, 1.8.1, is on npm as @mainahq/cli. Join the waitlist to hear when v1 ships.",
         "q": "Is Maina available now?",
       },
     ],

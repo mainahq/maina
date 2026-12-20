@@ -36,6 +36,12 @@ const TELEMETRY_LINE =
 		? facts.telemetry.summary.replace(/:.*$/, ".")
 		: facts.telemetry.summary;
 
+/** The v1 preview on npm, under the changesets pre-mode tag. */
+const PREVIEW_PACKAGE = "@mainahq/cli@next";
+
+/** Set up the v1 preview in one command. */
+const PREVIEW_INSTALL = "npx " + PREVIEW_PACKAGE + " setup";
+
 /** The CLI installer. The /cloud page's cross-pitch shows it. */
 export const INSTALL_COMMAND =
 	"curl -fsSL https://api.mainahq.com/install | bash" as const;
@@ -281,9 +287,12 @@ export const HOW = {
 export const AGENTS = {
 	eyebrow: "Every agent, one policy",
 	title: "Install it where you already work.",
-	lede: "No new IDE. Maina ships as a plugin for each agent and as an ACP agent for editors. Install takes about 60 seconds. Available with v1;",
+	lede:
+		"No new IDE. Maina ships as a plugin for each agent and as an ACP agent for editors. Install takes about 60 seconds. The plugins arrive with v1; a preview of the CLI is on npm now as " +
+		PREVIEW_PACKAGE +
+		", or",
 	ledeLink: { label: "join the waitlist", href: "#waitlist" },
-	ledeEnd: " to get it first.",
+	ledeEnd: " to hear when v1 ships.",
 	// Hosts with a plugin, then the agents and editors `maina acp` bridges.
 	marquee: [...facts.hosts, "Gemini CLI", "OpenCode", "Zed", "JetBrains"],
 	tablistLabel: "Choose your agent",
@@ -498,9 +507,11 @@ export const FAQ = {
 		{
 			q: "Is Maina available now?",
 			a:
-				"Version 1 is in build. Join the waitlist for early access; the current CLI, " +
+				"A preview of version 1 is on npm: run " +
+				PREVIEW_INSTALL +
+				". It is a preview, so expect rough edges. The current stable CLI, " +
 				facts.version +
-				", is on npm as @mainahq/cli.",
+				", is on npm as @mainahq/cli. Join the waitlist to hear when v1 ships.",
 		},
 	],
 } as const;
