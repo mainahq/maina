@@ -18,8 +18,8 @@ import { join } from "node:path";
 
 const PROBE = join(import.meta.dir, "fixtures", "tree-sitter-probe.ts");
 
-/** The probe with the embedded WebAssembly on top of bun's own runtime. */
-const PROBE_SIZE_BUDGET_BYTES = 160 * 1024 * 1024;
+/** The probe with the embedded WebAssembly on top of bun's own runtime (Bun 1.5.0+ reaches ~163 MiB on Windows). */
+const PROBE_SIZE_BUDGET_BYTES = 170 * 1024 * 1024;
 
 let dir = "";
 let probe = "";
