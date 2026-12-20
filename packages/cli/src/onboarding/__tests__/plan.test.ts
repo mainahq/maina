@@ -366,7 +366,9 @@ describe("planOnboarding — targets", () => {
 			(o) => o.path,
 		);
 		expect(paths).toContain("CLAUDE.md");
+		expect(paths).toContain(".mcp.json");
 		expect(paths).not.toContain("AGENTS.md");
+		expect(paths).not.toContain(".cursor/mcp.json");
 		expect(paths).not.toContain(".windsurf/rules/maina.md");
 	});
 

@@ -124,6 +124,13 @@ const MCP_CONFIG_PATHS = projectMcpServersFiles();
 
 function targetSpecs(options: PlanOptions): readonly TargetSpec[] {
 	const agents = new Set<AgentKind>(options.agents ?? ALL_AGENTS);
+	const mcpPaths = options.agents
+		? projectMcpServersFiles(
+				options.agents.filter(
+					(a): a is "claude" | "cursor" => a === "claude" || a === "cursor",
+				),
+			)
+		: MCP_CONFIG_PATHS;
 	return [
 		{ format: "whole", path: CONSTITUTION_PATH, render: (c) => c.constitution },
 		...AGENT_FILES.filter((f) => agents.has(f.kind)).map(
@@ -133,7 +140,7 @@ function targetSpecs(options: PlanOptions): readonly TargetSpec[] {
 				render: (c) => withInstallHint(f.generate(c.stack, c.quickRef), c),
 			}),
 		),
-		...MCP_CONFIG_PATHS.map(
+		...mcpPaths.map(
 			(path): TargetSpec => ({
 				format: "json-key",
 				path,
