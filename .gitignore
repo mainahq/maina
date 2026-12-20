@@ -29,6 +29,7 @@ packages/core/src/feedback/__tests__/tmp-capture-*
 !.maina/benchmarks/stories/
 .maina/wiki/.search-index.json
 .maina/wiki/.signals.json
+.maina/workflow/current.md
 
 # Maina — shared files ARE tracked:
 # .maina/constitution.md
