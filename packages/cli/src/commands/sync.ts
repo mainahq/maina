@@ -7,7 +7,6 @@ import { createHash } from "node:crypto";
 import {
 	closeSync,
 	constants,
-	existsSync,
 	lstatSync,
 	mkdirSync,
 	openSync,
@@ -44,6 +43,13 @@ const WRITE_NO_FOLLOW =
 	constants.O_CREAT |
 	constants.O_TRUNC |
 	(constants.O_NOFOLLOW ?? 0);
+
+/**
+ * Open an existing prompt for reading without following a symlink at the final
+ * component (#673). On Windows `O_NOFOLLOW` is 0; `lstat` in `readPromptFile`
+ * enforces the check there.
+ */
+const READ_NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
 
 /**
  * A printable label for a record's untrusted `id`: JSON-escaped when it is
@@ -106,14 +112,16 @@ function writePromptFile(
 }
 
 /**
- * Creates each directory in turn (parent first) and checks it resolves
- * strictly inside `root`, so nothing is created through a symlink that
- * points out of the repository. Returns the last directory's real path.
+ * Resolves each directory in turn (parent first) and checks it stays strictly
+ * inside `root` (#662, #673). When `create` is true (pull), creates missing
+ * directories; when false (push), returns `null` if any level does not exist
+ * while still refusing dangling or escaping symlinks.
  */
 function ensureDirsInside(
 	root: string,
 	dirs: readonly string[],
-): Result<string, string> {
+	create = true,
+): Result<string | null, string> {
 	let realRoot: string;
 	try {
 		realRoot = realpathSync(root);
@@ -125,19 +133,67 @@ function ensureDirsInside(
 	}
 	let real = realRoot;
 	for (const dir of dirs) {
-		try {
-			mkdirSync(dir, { recursive: true });
-			real = realpathSync(dir);
-		} catch (e) {
-			return {
-				ok: false,
-				error: `Could not create ${dir}: ${errorMessage(e)}`,
-			};
+		if (create) {
+			try {
+				mkdirSync(dir, { recursive: true });
+				real = realpathSync(dir);
+			} catch (e) {
+				return {
+					ok: false,
+					error: `Could not create ${dir}: ${errorMessage(e)}`,
+				};
+			}
+		} else {
+			let stat: ReturnType<typeof lstatSync>;
+			try {
+				stat = lstatSync(dir);
+			} catch (e) {
+				const code = (e as NodeJS.ErrnoException).code;
+				if (code === "ENOENT") {
+					return { ok: true, value: null };
+				}
+				return {
+					ok: false,
+					error: `Could not inspect ${dir}: ${errorMessage(e)}`,
+				};
+			}
+			try {
+				real = realpathSync(dir);
+			} catch (e) {
+				if (stat.isSymbolicLink()) {
+					return {
+						ok: false,
+						error: `${dir} is a broken symlink (resolves outside the repository); refusing to read prompts there.`,
+					};
+				}
+				return {
+					ok: false,
+					error: `Could not resolve ${dir}: ${errorMessage(e)}`,
+				};
+			}
+			if (stat.isSymbolicLink() && !isPathWithin(realRoot, real)) {
+				return {
+					ok: false,
+					error: `${dir} resolves outside the repository (${real}); refusing to read prompts there.`,
+				};
+			}
+			if (stat.isSymbolicLink()) {
+				return {
+					ok: false,
+					error: `${dir} is a symlink; refusing to read prompts through it.`,
+				};
+			}
+			if (!stat.isDirectory()) {
+				return {
+					ok: false,
+					error: `${dir} is not a directory; refusing to read prompts there.`,
+				};
+			}
 		}
 		if (!isPathWithin(realRoot, real)) {
 			return {
 				ok: false,
-				error: `${dir} resolves outside the repository (${real}); refusing to write prompts there.`,
+				error: `${dir} resolves outside the repository (${real}); refusing to ${create ? "write" : "read"} prompts there.`,
 			};
 		}
 	}
@@ -148,24 +204,65 @@ function hashContent(content: string): string {
 	return createHash("sha256").update(content).digest("hex");
 }
 
-function loadLocalPrompts(promptsDir: string): PromptRecord[] {
-	if (!existsSync(promptsDir)) {
-		return [];
+function readPromptFile(
+	promptsDir: string,
+	realRoot: string,
+	file: string,
+): Result<string, string> {
+	const filePath = join(promptsDir, file);
+	try {
+		if (!lstatSync(filePath).isFile()) {
+			return {
+				ok: false,
+				error: `${file} (not a regular file; refusing to read through it)`,
+			};
+		}
+		const realFile = realpathSync(filePath);
+		if (!isPathWithin(realRoot, realFile)) {
+			return {
+				ok: false,
+				error: `${file} (resolves outside the repository: ${realFile})`,
+			};
+		}
+	} catch (e) {
+		return { ok: false, error: `${file} (${errorMessage(e)})` };
 	}
 
+	let fd: number | undefined;
+	try {
+		fd = openSync(filePath, READ_NO_FOLLOW);
+		return { ok: true, value: readFileSync(fd, "utf-8") };
+	} catch (e) {
+		return { ok: false, error: `${file} (${errorMessage(e)})` };
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+function loadLocalPrompts(
+	promptsDir: string,
+	realRoot: string,
+): { prompts: PromptRecord[]; skipped: string[] } {
 	const files = readdirSync(promptsDir).filter((f) => f.endsWith(".md"));
-	return files.map((file) => {
-		const filePath = join(promptsDir, file);
-		const content = readFileSync(filePath, "utf-8");
-		return {
+	const prompts: PromptRecord[] = [];
+	const skipped: string[] = [];
+
+	for (const file of files) {
+		const read = readPromptFile(promptsDir, realRoot, file);
+		if (!read.ok) {
+			skipped.push(read.error);
+			continue;
+		}
+		prompts.push({
 			id: file.replace(/\.md$/, ""),
-			name: file.replace(/\.md$/, ""),
 			path: file,
-			content,
-			hash: hashContent(content),
+			content: read.value,
+			hash: hashContent(read.value),
 			updatedAt: new Date().toISOString(),
-		};
-	});
+		});
+	}
+
+	return { prompts, skipped };
 }
 
 // ── Push Action ─────────────────────────────────────────────────────────────
@@ -176,7 +273,7 @@ interface SyncActionResult {
 	reason?: string;
 }
 
-async function syncPushAction(cwd?: string): Promise<SyncActionResult> {
+export async function syncPushAction(cwd?: string): Promise<SyncActionResult> {
 	const root = cwd ?? process.cwd();
 	const promptsDir = join(root, ".maina", "prompts");
 
@@ -185,7 +282,41 @@ async function syncPushAction(cwd?: string): Promise<SyncActionResult> {
 		return { synced: false, count: 0, reason: authResult.error };
 	}
 
-	const prompts = loadLocalPrompts(promptsDir);
+	const dirs = ensureDirsInside(
+		root,
+		[join(root, ".maina"), promptsDir],
+		false,
+	);
+	if (!dirs.ok) {
+		return { synced: false, count: 0, reason: dirs.error };
+	}
+	if (dirs.value === null) {
+		return {
+			synced: false,
+			count: 0,
+			reason: "No prompts found in .maina/prompts/",
+		};
+	}
+
+	let realRoot: string;
+	try {
+		realRoot = realpathSync(root);
+	} catch (e) {
+		return {
+			synced: false,
+			count: 0,
+			reason: `Could not resolve ${root}: ${errorMessage(e)}`,
+		};
+	}
+
+	const { prompts, skipped } = loadLocalPrompts(dirs.value, realRoot);
+	if (prompts.length === 0 && skipped.length > 0) {
+		return {
+			synced: false,
+			count: 0,
+			reason: `All ${skipped.length} prompt(s) skipped: ${skipped.join(", ")}`,
+		};
+	}
 	if (prompts.length === 0) {
 		return {
 			synced: false,
@@ -208,7 +339,14 @@ async function syncPushAction(cwd?: string): Promise<SyncActionResult> {
 		return { synced: false, count: 0, reason: errMsg };
 	}
 
-	return { synced: true, count: prompts.length };
+	return {
+		synced: true,
+		count: prompts.length,
+		reason:
+			skipped.length > 0
+				? `Skipped ${skipped.length}: ${skipped.join(", ")}`
+				: undefined,
+	};
 }
 
 // ── Pull Action ─────────────────────────────────────────────────────────────
@@ -253,6 +391,13 @@ export async function syncPullAction(cwd?: string): Promise<SyncActionResult> {
 		return { synced: false, count: 0, reason: dirs.error };
 	}
 	const realPromptsDir = dirs.value;
+	if (realPromptsDir === null) {
+		return {
+			synced: false,
+			count: 0,
+			reason: `Could not resolve ${promptsDir}`,
+		};
+	}
 
 	let written = 0;
 	const skipped: string[] = [];
@@ -328,6 +473,9 @@ export function syncCommand(): Command {
 			if (result.synced) {
 				s.stop("Done");
 				log.success(`Pushed ${result.count} prompt(s) to cloud.`);
+				if (result.reason) {
+					log.warning(result.reason);
+				}
 				outro("Sync complete.");
 			} else {
 				s.stop("Failed");
