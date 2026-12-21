@@ -18,7 +18,7 @@
 # /home/bun/.maina/models), the layout a local install uses; mount them
 # read-only.
 
-FROM oven/bun:1.3-slim AS deps
+FROM oven/bun:1.5.0-slim AS deps
 WORKDIR /app
 COPY package.json bun.lock ./
 # A frozen install needs every workspace manifest, even the ones skipped.
@@ -33,7 +33,7 @@ COPY packages/runtime/package.json packages/runtime/
 COPY packages/skills/package.json packages/skills/
 RUN bun install --frozen-lockfile --production --ignore-scripts --filter @mainahq/remote
 
-FROM oven/bun:1.3-slim
+FROM oven/bun:1.5.0-slim
 WORKDIR /app
 # git: the runtime diffs and reads the mounted repository.
 RUN apt-get update \
