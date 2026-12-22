@@ -17,7 +17,7 @@ type GitRun = Readonly<{ code: number; out: string; err: string }>;
 export function gitIn(cwd: string, ...args: string[]): GitRun {
 	const r = Bun.spawnSync(["git", ...args], { cwd, env });
 	return {
-		code: r.exitCode,
+		code: r.exitCode ?? -1,
 		out: r.stdout.toString().trim(),
 		err: r.stderr.toString().trim(),
 	};
