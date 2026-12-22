@@ -17,18 +17,18 @@ metadata:
 
 ## Steps
 
-1. **Create the feature.** Run `"${CLAUDE_PLUGIN_ROOT}/launcher/launch.sh" cli plan <feature-name>`. It creates a numbered directory (for example `.maina/features/012-login-rate-limit/`) with `spec.md`, `plan.md` and `tasks.md`, on a feature branch.
+1. **Create the feature.** Run `"${CLAUDE_PLUGIN_ROOT}/launcher/launch.sh" cli plan <feature-name> --no-interactive`; without the flag it waits for answers at a terminal prompt. It switches to a new feature branch, creates a numbered directory (for example `.maina/features/012-login-rate-limit/`) with `spec.md`, `plan.md` and `tasks.md`, and commits the three files.
 2. **Write the spec: what and why.** In `spec.md`, state the problem, who it is for, the acceptance criteria and what is out of scope. No implementation detail belongs here.
-3. **Write the plan: how.** In `plan.md`, name the files, interfaces, data and trade-offs. No restated requirements belong here.
+3. **Write the plan: how.** In `plan.md`, name the files, interfaces, data and trade-offs. No restated requirements belong here. Leave the constitution gate's boxes unticked: a tick counts only from the user or a recorded decision, never from the agent that wrote the plan. The same goes for the boxes in `tasks.md`.
 4. **Break it into tasks.** In `tasks.md`, write small tasks that each trace to an acceptance criterion.
 5. **Mark what you do not know.** Where the request is ambiguous, write `[NEEDS CLARIFICATION]` with the question instead of guessing, and ask the user before implementing that part.
 6. **Check consistency.** Call the `spec_check` MCP tool with the feature directory in `paths`. It reports missing files, criteria without tasks, tasks without criteria, how leaking into the spec (or what into the plan) and contradictions. Fix every error before implementing.
-7. **Implement test-first.** Run `"${CLAUDE_PLUGIN_ROOT}/launcher/launch.sh" cli spec` to generate failing test stubs from the plan, watch them fail for the right reason, then write the minimum code to pass. Verify and commit each task (see the verify skill).
+7. **Implement test-first.** For each task, write a test that asserts its acceptance criterion, watch it fail for that reason, then write the minimum code to pass. Verify and commit each task (see the verify skill). In a Bun project, `"${CLAUDE_PLUGIN_ROOT}/launcher/launch.sh" cli spec --no-interactive` can write placeholder stubs, but only for lines in `plan.md` of the form `- [ ] T001: <task>`; it does not read `tasks.md`. Each stub fails on `expect(true).toBe(false)`, so replace that with a real assertion before you count it as a failing test.
 
 ## Example
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/launcher/launch.sh" cli plan login-rate-limit
+"${CLAUDE_PLUGIN_ROOT}/launcher/launch.sh" cli plan login-rate-limit --no-interactive
 # Created .maina/features/012-login-rate-limit/ on branch feature/012-login-rate-limit
 ```
 
@@ -41,7 +41,7 @@ spec_check: FAILED: 1 error, 1 warning across 1 feature
 - [warning] separation-violation: spec.md names an implementation detail ("Redis counter")
 ```
 
-Add the missing task, move the Redis note to `plan.md`, check again, then `"${CLAUDE_PLUGIN_ROOT}/launcher/launch.sh" cli spec` to generate the stubs.
+Add the missing task, move the Redis note to `plan.md`, check again, then write the first failing test.
 
 ## Notes
 
