@@ -18,9 +18,9 @@ metadata:
 ## Steps
 
 1. **Run the pipeline.** Run `maina verify` (the working tree against the base branch), or call the `verify` MCP tool with the `files` you changed (without `files` it checks the working tree: staged, unstaged and untracked changes against the base). It runs the syntax guard first, then the deterministic tools in parallel (linters, type checker, secret and security scanners, slop detection), and keeps only findings on the lines you changed.
-2. **Read every tool's status.** Each tool reports `passed`, `failed` or `skipped` with the reason it was skipped. A skipped tool is not a pass: say which ones did not run.
-3. **Fix the findings.** Fix the cause, not the message. Never silence a finding with an ignore comment, never weaken a check, and never pass a skip flag to get past it. If a finding is wrong, say why and let the user decide.
-4. **Re-run until clean.** Repeat steps 1 to 3 until verify passes.
+2. **Read every tool's status.** Each tool reports `passed`, `failed` or `skipped` with the reason it was skipped. A skipped tool is not a pass: say which ones did not run. Nor is a run whose own status is `skipped`: it found no changed files to check, so pass the `files` or the right base.
+3. **Fix the findings.** Fix the cause, not the message. Never silence a finding with an ignore comment, never weaken a check or a test (deleting or skipping it, or loosening what it asserts), and never pass a skip flag to get past it. If a finding is wrong, say why and let the user decide.
+4. **Re-run until clean.** Repeat steps 1 to 3 until verify passes. If the same finding survives two fixes, stop and show it to the user with what you tried.
 5. **Check what the change can break.** Run `maina verify --tests` to also run the tests the code graph links to your change (see the graph skill).
 6. **Commit through maina.** Stage the files by name and run `maina commit -m "<conventional message>"`. It verifies the staged change again and adds a `Verified-by` trailer.
 7. **Produce a receipt when asked.** `maina receipt` runs the pipeline and writes a receipt (JSON and HTML) under `.maina/receipts/`. Check receipts with the `receipt` MCP tool or `maina verify-receipt <path>`.
@@ -42,6 +42,6 @@ maina commit -m "fix(auth): reject logins without a password"
 ## Notes
 
 - Only changed lines are reported, so existing debt in untouched code never blocks you.
-- `maina verify --staged` checks only the staged changes; `--base <ref>` picks the branch to diff against; `--deep` forces the AI semantic review on top of the deterministic tools.
+- `maina verify --staged` checks only the staged changes; `--base <ref>` picks the branch to diff against, committed work included, and combines with `--tests`; `--deep` forces the AI semantic review on top of the deterministic tools.
 - When a session ends, maina verifies the files the session edited. A failure blocks the stop with the reason; fix it and finish again.
 - For a review of the diff after verify passes, use the triage skill.
