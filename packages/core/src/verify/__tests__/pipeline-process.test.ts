@@ -70,7 +70,7 @@ describe("runPipeline over an injected ProcessPort", () => {
 		expect(spawned((a) => a[0] === "git" && a.includes("--follow"))).toBe(true);
 	});
 
-	test("missing Biome skips the syntax guard with an install notice instead of blocking (#715)", async () => {
+	test("missing Biome parses valid TS cleanly and reports real reason + ran checks (#715)", async () => {
 		const root = mkdtempSync(join(tmpdir(), "maina-pipeline-715-"));
 		dirs.push(root);
 		writeFileSync(join(root, "a.ts"), "export const a = 1;\n");
@@ -80,7 +80,7 @@ describe("runPipeline over an injected ProcessPort", () => {
 					ok: false,
 					error: {
 						kind: "spawn_failed",
-						message: 'Executable not found in $PATH: "biome"',
+						message: "Permission denied (EACCES)",
 					},
 				};
 			}
@@ -103,6 +103,90 @@ describe("runPipeline over an injected ProcessPort", () => {
 		const biomeReport = result.tools.find((t) => t.tool === "biome");
 		expect(biomeReport).toBeDefined();
 		expect(biomeReport?.skipped).toBe(true);
-		expect(biomeReport?.notice).toContain("Biome is not installed");
+		expect(biomeReport?.notice).toContain("Permission denied (EACCES)");
+		expect(biomeReport?.notice).not.toContain("not installed");
+		expect(biomeReport?.notice).not.toContain("typecheck");
+	});
+
+	test("broken TS fails even when Biome and tsc are missing or no tsconfig exists (#726)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "maina-pipeline-726-ts-"));
+		dirs.push(root);
+		writeFileSync(join(root, "a.ts"), "export const a = ;\n");
+
+		const noTscProc = createFakeProcess(() => ({
+			ok: false,
+			error: {
+				kind: "spawn_failed",
+				message: 'Executable not found in $PATH: "biome"',
+			},
+		}));
+		const resNoTsc = await runPipeline({
+			cwd: root,
+			files: ["a.ts"],
+			diffOnly: false,
+			languages: ["typescript"],
+			process: noTscProc,
+		});
+		expect(resNoTsc.syntaxPassed).toBe(false);
+		expect(resNoTsc.passed).toBe(false);
+		expect(resNoTsc.status).toBe("failed");
+
+		// With tsc installed on PATH but no tsconfig.json in root, still rejected
+		const tscNoConfigProc = createFakeProcess((argv) => {
+			if (argv[0] === "biome") {
+				return {
+					ok: false,
+					error: {
+						kind: "spawn_failed",
+						message: 'Executable not found in $PATH: "biome"',
+					},
+				};
+			}
+			return { ok: true, value: { exitCode: 0, stdout: "", stderr: "" } };
+		});
+		const resNoConfig = await runPipeline({
+			cwd: root,
+			files: ["a.ts"],
+			diffOnly: false,
+			languages: ["typescript"],
+			process: tscNoConfigProc,
+		});
+		expect(resNoConfig.syntaxPassed).toBe(false);
+		expect(resNoConfig.passed).toBe(false);
+		expect(resNoConfig.status).toBe("failed");
+	});
+
+	test("missing language linter with no fallback parser reports skipped rather than passed (#726)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "maina-pipeline-726-py-"));
+		dirs.push(root);
+		writeFileSync(join(root, "a.py"), "def broken(:\n");
+		const proc = createFakeProcess((argv) => {
+			if (argv[0] === "ruff" || argv[0] === "mypy") {
+				return {
+					ok: false,
+					error: {
+						kind: "spawn_failed",
+						message: `Executable not found in $PATH: "${argv[0]}"`,
+					},
+				};
+			}
+			return { ok: true, value: { exitCode: 0, stdout: "", stderr: "" } };
+		});
+
+		const result = await runPipeline({
+			cwd: root,
+			files: ["a.py"],
+			diffOnly: false,
+			languages: ["python"],
+			process: proc,
+		});
+
+		expect(result.passed).toBe(false);
+		expect(result.status).toBe("skipped");
+		const ruffReport = result.tools.find((t) => t.tool === "ruff");
+		expect(ruffReport?.skipped).toBe(true);
+		expect(ruffReport?.notice).toContain(
+			'Executable not found in $PATH: "ruff"',
+		);
 	});
 });

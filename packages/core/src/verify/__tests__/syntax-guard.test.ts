@@ -6,13 +6,15 @@ import {
 	it,
 	setDefaultTimeout,
 } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getProfile } from "../../language/profile";
 import {
 	isMissingToolDiagnostic,
 	parseBiomeOutput,
+	parseFallbackSyntax,
+	parseUnavailableSyntaxTool,
 	syntaxGuard,
 } from "../syntax-guard";
 
@@ -304,5 +306,58 @@ describe("parseBiomeOutput", () => {
 				},
 			]),
 		).toBeNull();
+	});
+
+	it("parseUnavailableSyntaxTool returns tool and real reason for spawn/permission failures (#715)", () => {
+		expect(
+			parseUnavailableSyntaxTool([
+				{
+					file: "",
+					line: 0,
+					column: 0,
+					message: "Failed to run biome: Permission denied (EACCES)",
+					severity: "error",
+				},
+			]),
+		).toEqual({
+			tool: "biome",
+			reason: "Permission denied (EACCES)",
+		});
+		expect(
+			parseUnavailableSyntaxTool([
+				{
+					file: "",
+					line: 0,
+					column: 0,
+					message: "Failed to run biome: timed out after 30000ms",
+					severity: "error",
+				},
+			]),
+		).toBeNull();
+	});
+
+	it("parseFallbackSyntax passes valid TS and catches broken TS and JSON (#715)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "maina-fallback-syntax-"));
+		try {
+			writeFileSync(
+				join(dir, "valid.ts"),
+				"export const answer: number = 42;\n",
+			);
+			writeFileSync(join(dir, "broken.ts"), "export const a = ;\n");
+			writeFileSync(join(dir, "broken.json"), "{ invalid json");
+
+			const valid = parseFallbackSyntax(["valid.ts"], dir);
+			expect(valid.parsedCount).toBe(1);
+			expect(valid.errors).toEqual([]);
+
+			const broken = parseFallbackSyntax(["broken.ts", "broken.json"], dir);
+			expect(broken.parsedCount).toBe(2);
+			expect(broken.errors).toHaveLength(2);
+			expect(broken.errors[0]?.file).toBe("broken.ts");
+			expect(broken.errors[1]?.file).toBe("broken.json");
+			expect(broken.errors[1]?.message).toContain("Invalid JSON:");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

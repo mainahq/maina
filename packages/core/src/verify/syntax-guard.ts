@@ -8,8 +8,8 @@
  * Uses `--reporter=json` for machine-parseable output.
  */
 
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { extname, join } from "node:path";
 import type { Result } from "../db/index";
 import type { LanguageProfile } from "../language/profile";
 import { TYPESCRIPT_PROFILE } from "../language/profile";
@@ -93,6 +93,27 @@ function isNonSyntaxBiomeCategory(category: string | undefined): boolean {
 	);
 }
 
+export type SyntaxToolUnavailable = Readonly<{
+	tool: string;
+	reason: string;
+}>;
+
+/**
+ * Returns the unavailable tool name and real failure reason when `syntaxGuard`
+ * failed solely because the checker executable could not be started.
+ */
+export function parseUnavailableSyntaxTool(
+	diagnostics: readonly SyntaxDiagnostic[],
+): SyntaxToolUnavailable | null {
+	if (diagnostics.length !== 1) return null;
+	const only = diagnostics[0];
+	if (!only || only.file !== "" || only.line !== 0) return null;
+	const match = /^Failed to run ([^:]+): (.+)$/.exec(only.message);
+	if (!match?.[1] || !match[2]) return null;
+	if (/^timed out after \d+ms$/.test(match[2])) return null;
+	return { tool: match[1], reason: match[2] };
+}
+
 /**
  * Returns the missing tool name when `syntaxGuard` failed solely because the
  * checker executable could not be started (for example Biome missing on PATH).
@@ -100,13 +121,85 @@ function isNonSyntaxBiomeCategory(category: string | undefined): boolean {
 export function isMissingToolDiagnostic(
 	diagnostics: readonly SyntaxDiagnostic[],
 ): string | null {
-	if (diagnostics.length !== 1) return null;
-	const only = diagnostics[0];
-	if (!only || only.file !== "" || only.line !== 0) return null;
-	const match = /^Failed to run ([^:]+): (.+)$/.exec(only.message);
-	if (!match?.[1] || !match[2]) return null;
-	if (/^timed out after \d+ms$/.test(match[2])) return null;
-	return match[1];
+	return parseUnavailableSyntaxTool(diagnostics)?.tool ?? null;
+}
+
+const BUN_LOADERS: Readonly<Record<string, "ts" | "tsx" | "js" | "jsx">> = {
+	".ts": "ts",
+	".mts": "ts",
+	".cts": "ts",
+	".tsx": "tsx",
+	".js": "js",
+	".mjs": "js",
+	".cjs": "js",
+	".jsx": "jsx",
+};
+
+/**
+ * Fallback syntax parser using Bun's native transpiler / JSON parser when
+ * Biome cannot run, so syntax errors still reject instead of falsely passing.
+ */
+export function parseFallbackSyntax(
+	files: readonly string[],
+	cwd: string,
+): { readonly parsedCount: number; readonly errors: SyntaxDiagnostic[] } {
+	let parsedCount = 0;
+	const errors: SyntaxDiagnostic[] = [];
+	const transpilers = new Map<string, Bun.Transpiler>();
+
+	for (const file of files) {
+		const ext = extname(file).toLowerCase();
+		const loader = BUN_LOADERS[ext];
+		if (!loader && ext !== ".json") continue;
+		const fullPath = join(cwd, file);
+		if (!existsSync(fullPath)) continue;
+		let source: string;
+		try {
+			source = readFileSync(fullPath, "utf-8");
+		} catch {
+			continue;
+		}
+		parsedCount++;
+		if (ext === ".json") {
+			try {
+				JSON.parse(source);
+			} catch (err) {
+				errors.push({
+					file,
+					line: 1,
+					column: 1,
+					message: `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+					severity: "error",
+				});
+			}
+			continue;
+		}
+		if (!loader) continue;
+		let transpiler = transpilers.get(loader);
+		if (!transpiler) {
+			transpiler = new Bun.Transpiler({ loader });
+			transpilers.set(loader, transpiler);
+		}
+		try {
+			transpiler.transformSync(source);
+		} catch (err) {
+			const e = err as {
+				message?: string;
+				line?: number;
+				column?: number;
+				position?: { line?: number; column?: number };
+			};
+			const rawLine = e.position?.line ?? e.line;
+			errors.push({
+				file,
+				line: typeof rawLine === "number" && rawLine > 0 ? rawLine : 1,
+				column: e.position?.column ?? e.column ?? 1,
+				message: e.message ?? "Syntax error",
+				severity: "error",
+			});
+		}
+	}
+	return { parsedCount, errors };
 }
 
 /**
