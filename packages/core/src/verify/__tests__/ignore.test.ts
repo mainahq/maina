@@ -216,10 +216,12 @@ describe("verify/ignore", () => {
 	});
 
 	describe("isMainaManagedFile (#711)", () => {
-		it("matches .maina runtime files and Maina-managed host/MCP files", () => {
+		it("matches .maina runtime files, deployed skills, and Maina-managed host/MCP files", () => {
 			expect(isMainaManagedFile(".maina/wiki/graph.html")).toBe(true);
 			expect(isMainaManagedFile(".maina\\wiki\\.state.json")).toBe(true);
 			expect(isMainaManagedFile(".maina/workflow/current.md")).toBe(true);
+			expect(isMainaManagedFile(".agents/skills/verify/SKILL.md")).toBe(true);
+			expect(isMainaManagedFile(".agents/skills/gate/SKILL.md")).toBe(true);
 			expect(isMainaManagedFile(".mcp.json")).toBe(true);
 			expect(isMainaManagedFile(".cursor/mcp.json")).toBe(true);
 			expect(isMainaManagedFile("AGENTS.md")).toBe(true);

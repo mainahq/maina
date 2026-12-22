@@ -8,13 +8,14 @@
  * Uses `--reporter=json` for machine-parseable output.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Result } from "../db/index";
 import type { LanguageProfile } from "../language/profile";
 import { TYPESCRIPT_PROFILE } from "../language/profile";
 import type { ProcessError, ProcessPort } from "../ports/process";
 import { systemProcess } from "../process/index";
+import { isMainaManagedFile } from "./ignore";
 import { parseCheckstyleOutput } from "./linters/checkstyle";
 import { parseClippyOutput } from "./linters/clippy";
 import { parseDotnetFormatOutput } from "./linters/dotnet-format";
@@ -83,6 +84,43 @@ function findBiomeBinary(cwd: string): string {
 }
 
 /**
+ * Parse errors (`parse`, or fatal errors with no category) are kept for
+ * Maina-managed files while formatting and lint notes from generated files are
+ * dropped (#711 / #720).
+ */
+function keepManagedDiagnostic(d: BiomeDiagnostic): boolean {
+	if (!isMainaManagedFile(d.location.path)) return true;
+	if (d.category === "parse") return true;
+	return d.category === undefined && d.severity === "error";
+}
+
+function validateManagedJsonFiles(
+	files: readonly string[],
+	cwd: string,
+): SyntaxDiagnostic[] {
+	const errors: SyntaxDiagnostic[] = [];
+	for (const file of files) {
+		if (!isMainaManagedFile(file) || !file.toLowerCase().endsWith(".json")) {
+			continue;
+		}
+		const fullPath = join(cwd, file);
+		if (!existsSync(fullPath)) continue;
+		try {
+			JSON.parse(readFileSync(fullPath, "utf-8"));
+		} catch (err) {
+			errors.push({
+				file,
+				line: 1,
+				column: 1,
+				message: `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+				severity: "error",
+			});
+		}
+	}
+	return errors;
+}
+
+/**
  * Parse Biome's JSON reporter output into structured SyntaxDiagnostic[].
  * Returns an empty array if the output cannot be parsed.
  */
@@ -98,7 +136,8 @@ export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
 				(d) =>
 					d.location?.path &&
 					d.location?.start &&
-					typeof d.location.start.line === "number",
+					typeof d.location.start.line === "number" &&
+					keepManagedDiagnostic(d),
 			)
 			.map((d) => ({
 				file: d.location.path,
@@ -154,9 +193,21 @@ export async function syntaxGuard(
 	const lang = profile ?? TYPESCRIPT_PROFILE;
 	const workDir = cwd;
 
+	const jsonErrors = validateManagedJsonFiles(files, workDir);
+
 	// Route to language-specific linter for non-TypeScript
 	if (lang.id !== "typescript") {
-		return runLanguageLinter(files, workDir, lang, processPort);
+		const lintResult = await runLanguageLinter(
+			files,
+			workDir,
+			lang,
+			processPort,
+		);
+		if (jsonErrors.length === 0) return lintResult;
+		return {
+			ok: false,
+			error: lintResult.ok ? jsonErrors : [...jsonErrors, ...lintResult.error],
+		};
 	}
 	const biomeBin = findBiomeBinary(workDir);
 
@@ -172,14 +223,20 @@ export async function syntaxGuard(
 		{ cwd: workDir },
 	);
 	// Biome not found or spawn failure
-	if (!result.ok) return failedToRun("biome", result.error);
-
-	if (result.value.exitCode === 0) {
-		return { ok: true, value: undefined };
+	if (!result.ok) {
+		if (jsonErrors.length > 0) {
+			return { ok: false, error: jsonErrors };
+		}
+		return failedToRun("biome", result.error);
 	}
 
 	// Parse diagnostics from JSON output
-	const allDiagnostics = parseBiomeOutput(result.value.stdout);
+	const allDiagnostics = [
+		...jsonErrors,
+		...(result.value.exitCode === 0
+			? []
+			: parseBiomeOutput(result.value.stdout)),
+	];
 
 	// Only reject on errors, not warnings
 	const errors = allDiagnostics.filter((d) => d.severity === "error");

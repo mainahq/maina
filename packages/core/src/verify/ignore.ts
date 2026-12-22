@@ -92,6 +92,7 @@ function pathSegments(p: string): string[] {
 const MAINA_MANAGED_FILES: ReadonlySet<string> = new Set([
 	".mcp.json",
 	".cursor/mcp.json",
+	".continue/config.json",
 	".cursor/rules/maina.mdc",
 	".cursorrules",
 	".windsurf/rules/maina.md",
@@ -99,12 +100,31 @@ const MAINA_MANAGED_FILES: ReadonlySet<string> = new Set([
 	".github/copilot-instructions.md",
 	"AGENTS.md",
 	"CLAUDE.md",
+	"GEMINI.md",
+	".clinerules",
+	".roo/rules/maina.md",
+	"CONVENTIONS.md",
+	".roo/mcp.json",
+	".amazonq/mcp.json",
+	".continue/mcpServers/maina.json",
+	".continue/config.yaml",
+	".aider.conf.yml",
 ]);
 
-/** Returns true for `.maina/` files and host/MCP files managed by `maina setup`. */
+/** Returns true for `.maina/` files, deployed skills, and host/MCP files managed by `maina setup`. */
 export function isMainaManagedFile(file: string): boolean {
 	const norm = normalize(file).replace(/^\.\//, "");
-	if (pathSegments(norm).includes(".maina")) return true;
+	const segments = pathSegments(norm);
+	if (segments.includes(".maina")) return true;
+	for (let i = 0; i + 3 < segments.length; i++) {
+		if (
+			segments[i] === ".agents" &&
+			segments[i + 1] === "skills" &&
+			segments[i + 3] === "SKILL.md"
+		) {
+			return true;
+		}
+	}
 	if (MAINA_MANAGED_FILES.has(norm)) return true;
 	for (const managed of MAINA_MANAGED_FILES) {
 		if (norm.endsWith(`/${managed}`)) return true;

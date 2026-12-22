@@ -14,6 +14,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Result } from "@mainahq/core";
+import { isMainaManagedFile } from "@mainahq/core";
 import { applyOps, type OnboardingFs, snapshotFiles } from "../apply";
 import {
 	type FileOp,
@@ -377,5 +378,16 @@ describe("planOnboarding — targets", () => {
 		runOnce(fs, { agents: ["claude"] });
 		expect(files.get("CLAUDE.md")).toContain("Ship small.");
 		expect(files.get("CLAUDE.md")).not.toContain("Tests first.");
+	});
+
+	test("isMainaManagedFile covers every setup onboarding target and deployed skills (#720)", () => {
+		const targets = [
+			...onboardingTargets({ legacyAgents: true }),
+			".agents/skills/verify/SKILL.md",
+			".agents/skills/gate/SKILL.md",
+		];
+		for (const target of targets) {
+			expect(isMainaManagedFile(target), target).toBe(true);
+		}
 	});
 });

@@ -52,7 +52,7 @@ import type { DetectedTool } from "./detect";
 import { detectTools } from "./detect";
 import type { Finding } from "./diff-filter";
 import { filterByDiff } from "./diff-filter";
-import { filterIgnoredFiles, isMainaManagedFile } from "./ignore";
+import { filterIgnoredFiles } from "./ignore";
 import { runMutation } from "./mutation";
 import { type EntityWithBody, graphReviewEntities } from "./review-entities";
 import { runSecretlint } from "./secretlint";
@@ -362,13 +362,7 @@ export async function runPipeline(
 	const languages = options.languages ?? detectLanguages(cwd);
 	const primaryLang = (languages[0] ?? "typescript") as LanguageId;
 	const profile = getProfile(primaryLang);
-	const syntaxFiles = files.filter((f) => !isMainaManagedFile(f));
-	const syntaxResult = await syntaxGuard(
-		syntaxFiles,
-		cwd,
-		profile,
-		processPort,
-	);
+	const syntaxResult = await syntaxGuard(files, cwd, profile, processPort);
 
 	if (!syntaxResult.ok) {
 		return {
