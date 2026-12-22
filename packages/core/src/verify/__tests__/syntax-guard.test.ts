@@ -287,7 +287,8 @@ describe("parseBiomeOutput", () => {
 					file: "",
 					line: 0,
 					column: 0,
-					message: 'Failed to run biome: Executable not found in $PATH: "biome"',
+					message:
+						'Failed to run biome: Executable not found in $PATH: "biome"',
 					severity: "error",
 				},
 			]),

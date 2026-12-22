@@ -120,6 +120,7 @@ What is released, and what the next release brings. The next release is read fro
 - The default gate now stops destructive repo, cloud and hook actions it used to allow: _(@mainahq/core)_
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. _(@mainahq/cli)_
 - `maina sync pull` no longer trusts the cloud's prompt `path`: it writes only flat `*.md` file names and refuses absolute paths, `..`, `/` or `\` separators, Windows drive, UNC and device forms, Windows reserved device names (`CON.md`, `NUL.md`, `COM1.md`, ...), `:` and control characters. _(@mainahq/cli, @mainahq/core)_
+- Skip missing Biome in `runPipeline()` with a clear install notice instead of failing as a syntax error, and treat Biome `format`, `lint/style/*`, and `assist/*` diagnostics as warnings rather than fatal syntax errors in `syntaxGuard` (fixes #715). _(@mainahq/core)_
 - The packaged skills now match what the tools do. _(@mainahq/skills)_
 - Add golden fixtures that pin the current output of every heuristic decision site (plan checklist, cross-artifact analyzer, spec quality, two-stage review, external-review categorisation, false-positive preferences, slop detector, AI output validation, wiki consult, relevance scoring, model tiers). _(@mainahq/core)_
 - Export the gate verdict catalog (`VERDICTS`, `Verdict`) from the package root, so the resident runtime (#297) validates `allow | ask | deny` against the same list as the policy schema instead of redefining it. _(@mainahq/core)_
