@@ -1538,7 +1538,7 @@ function gitClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	)
 		ctx.out.add("gate.self_override");
 	if (sub === UNKNOWN_WORD) ctx.out.add("shell.opaque");
-	else if (sub === "add") gitAdd(rest, dir, ctx);
+	else if (sub === "add" || sub === "stage") gitAdd(rest, dir, ctx);
 	else if (sub === "push") gitPush(rest, ctx);
 	else if (sub === "reset" && rest.includes("--hard"))
 		ctx.out.add("git.discard");
@@ -2093,6 +2093,8 @@ function onlyOptions(tokens: readonly string[]): boolean {
 	});
 }
 
+type FetchTool = "curl" | "wget" | "http";
+
 const CURL_DATA_FLAGS: ReadonlySet<string> = new Set([
 	"-d",
 	"--data",
@@ -2104,13 +2106,39 @@ const CURL_DATA_FLAGS: ReadonlySet<string> = new Set([
 
 const CURL_FORM_FLAGS: ReadonlySet<string> = new Set(["-F", "--form"]);
 
-const FETCH_FILE_FLAGS: ReadonlySet<string> = new Set([
+const CURL_FILE_FLAGS: ReadonlySet<string> = new Set([
 	"-T",
 	"--upload-file",
 	"-K",
 	"--config",
+]);
+
+const WGET_FILE_FLAGS: ReadonlySet<string> = new Set([
 	"--post-file",
 	"--body-file",
+	"--input-file",
+]);
+
+/** Curl short flags that consume the remainder of the token or the next argv word. */
+const CURL_SHORT_VALUE_FLAGS: ReadonlySet<string> = new Set([
+	"d",
+	"F",
+	"T",
+	"K",
+	"o",
+	"H",
+	"X",
+	"u",
+	"A",
+	"e",
+	"b",
+	"c",
+	"m",
+	"w",
+	"r",
+	"x",
+	"E",
+	"U",
 ]);
 
 function checkCurlAtTarget(
@@ -2125,7 +2153,7 @@ function checkCurlAtTarget(
 		return;
 	}
 	if (!allowNamed) return;
-	// `--data-urlencode name@file`, `-F k=@file`, `-F k=<file`
+	// `--data-urlencode name@file`, `-F k=@file`, `-F k=<file`, `gh api -F k=@file`
 	const formFile = value.match(/^[^=]+=[@<]([^;]+)/);
 	if (formFile?.[1] && formFile[1] !== "-") {
 		readTargets(formFile[1], cwd, ctx);
@@ -2138,11 +2166,40 @@ function checkCurlAtTarget(
 	}
 }
 
+function handleCurlShortCluster(
+	token: string,
+	nextVal: string | null | undefined,
+	cwd: string | null,
+	ctx: ShellCtx,
+	record: (target: string) => void,
+): { consumedNext: boolean; sawOutput: boolean } {
+	for (let j = 1; j < token.length; j++) {
+		const ch = token[j] as string;
+		if (!CURL_SHORT_VALUE_FLAGS.has(ch)) continue;
+		const hasInline = j + 1 < token.length;
+		const val = hasInline ? token.slice(j + 1) : nextVal;
+		const consumedNext = !hasInline && nextVal !== undefined;
+		if (ch === "o") {
+			if (val != null) record(val);
+			return { consumedNext, sawOutput: true };
+		}
+		if (ch === "d") {
+			if (val != null) checkCurlAtTarget(val, false, cwd, ctx);
+		} else if (ch === "F") {
+			if (val != null) checkCurlAtTarget(val, true, cwd, ctx);
+		} else if (ch === "T" || ch === "K") {
+			if (val != null && val !== "-") readTargets(val, cwd, ctx);
+		}
+		return { consumedNext, sawOutput: false };
+	}
+	return { consumedNext: false, sawOutput: false };
+}
+
 function fetchClassifier(
 	args: Argv,
 	cwd: string | null,
 	ctx: ShellCtx,
-	httpie = false,
+	tool: FetchTool = "curl",
 ): void {
 	ctx.out.add("network.fetch");
 	// Record where the fetch writes, for a later `sh <that file>`, and flag a
@@ -2174,39 +2231,58 @@ function fetchClassifier(
 			sawOutput = true;
 		} else if (a === "-O") {
 			sawOutput = true;
-		} else if (CURL_DATA_FLAGS.has(a)) {
-			const val = args[i + 1]?.text;
-			if (val != null)
-				checkCurlAtTarget(val, a === "--data-urlencode", cwd, ctx);
-			i++;
-		} else if (a.startsWith("-d@")) {
-			checkCurlAtTarget(a.slice(2), false, cwd, ctx);
-		} else if (/^--(data(-ascii|-binary|-urlencode)?|json)=/.test(a)) {
-			const eq = a.indexOf("=");
-			checkCurlAtTarget(
-				a.slice(eq + 1),
-				a.startsWith("--data-urlencode="),
-				cwd,
-				ctx,
-			);
-		} else if (CURL_FORM_FLAGS.has(a)) {
-			const val = args[i + 1]?.text;
-			if (val != null) checkCurlAtTarget(val, true, cwd, ctx);
-			i++;
-		} else if (a.startsWith("-F") && a.length > 2) {
-			checkCurlAtTarget(a.slice(2), true, cwd, ctx);
-		} else if (a.startsWith("--form=")) {
-			checkCurlAtTarget(a.slice("--form=".length), true, cwd, ctx);
-		} else if (FETCH_FILE_FLAGS.has(a)) {
-			const val = args[i + 1]?.text;
-			if (val != null && val !== "-") readTargets(val, cwd, ctx);
-			i++;
-		} else if (/^-[TK].+/.test(a)) {
-			readTargets(a.slice(2), cwd, ctx);
-		} else if (/^--(upload-file|config|post-file|body-file)=/.test(a)) {
-			const val = a.slice(a.indexOf("=") + 1);
-			if (val && val !== "-") readTargets(val, cwd, ctx);
-		} else if (httpie && !a.startsWith("-") && !/^[a-z]+:\/\//i.test(a)) {
+		} else if (tool === "curl") {
+			if (CURL_DATA_FLAGS.has(a)) {
+				const val = args[i + 1]?.text;
+				if (val != null)
+					checkCurlAtTarget(val, a === "--data-urlencode", cwd, ctx);
+				i++;
+			} else if (/^--(data(-ascii|-binary|-urlencode)?|json)=/.test(a)) {
+				const eq = a.indexOf("=");
+				checkCurlAtTarget(
+					a.slice(eq + 1),
+					a.startsWith("--data-urlencode="),
+					cwd,
+					ctx,
+				);
+			} else if (CURL_FORM_FLAGS.has(a)) {
+				const val = args[i + 1]?.text;
+				if (val != null) checkCurlAtTarget(val, true, cwd, ctx);
+				i++;
+			} else if (a.startsWith("--form=")) {
+				checkCurlAtTarget(a.slice("--form=".length), true, cwd, ctx);
+			} else if (CURL_FILE_FLAGS.has(a)) {
+				const val = args[i + 1]?.text;
+				if (val != null && val !== "-") readTargets(val, cwd, ctx);
+				i++;
+			} else if (/^--(upload-file|config)=/.test(a)) {
+				const val = a.slice(a.indexOf("=") + 1);
+				if (val && val !== "-") readTargets(val, cwd, ctx);
+			} else if (a.startsWith("-") && !a.startsWith("--") && a.length > 1) {
+				const handled = handleCurlShortCluster(
+					a,
+					args[i + 1]?.text,
+					cwd,
+					ctx,
+					record,
+				);
+				if (handled.sawOutput) sawOutput = true;
+				if (handled.consumedNext) i++;
+			}
+		} else if (tool === "wget") {
+			if (WGET_FILE_FLAGS.has(a)) {
+				const val = args[i + 1]?.text;
+				if (val != null && val !== "-") readTargets(val, cwd, ctx);
+				i++;
+			} else if (/^--(post-file|body-file|input-file)=/.test(a)) {
+				const val = a.slice(a.indexOf("=") + 1);
+				if (val && val !== "-") readTargets(val, cwd, ctx);
+			}
+		} else if (
+			tool === "http" &&
+			!a.startsWith("-") &&
+			!/^[a-z]+:\/\//i.test(a)
+		) {
 			// `http POST https://example.com @.env`, `field@.env`, `field=@.env`
 			checkCurlAtTarget(a, true, cwd, ctx);
 		}
@@ -2510,10 +2586,11 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 	},
 	pg_dump: (args, _cwd, ctx) => productionDbConn(args, ctx),
 	// Remote code / network.
-	curl: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, false),
-	wget: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, false),
-	http: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, true),
-	httpie: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, true),
+	curl: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, "curl"),
+	wget: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, "wget"),
+	http: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, "http"),
+	httpie: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, "http"),
+	https: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, "http"),
 	source: sourceClassifier,
 	".": sourceClassifier,
 };
@@ -2639,6 +2716,57 @@ function dockerClassifier(
 	for (const c of classifyDocker(args.map((a) => a.text))) ctx.out.add(c);
 }
 
+function scanGhFileFlags(
+	args: Argv,
+	directFlags: ReadonlySet<string>,
+	atFlags: ReadonlySet<string>,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	for (let i = 0; i < args.length; i++) {
+		const a = args[i]?.text;
+		if (a == null) continue;
+		if (directFlags.has(a)) {
+			const f = args[i + 1]?.text;
+			if (f != null && f !== "-") readTargets(f, cwd, ctx);
+			i++;
+			continue;
+		}
+		if (atFlags.has(a)) {
+			const v = args[i + 1]?.text;
+			if (v != null) checkCurlAtTarget(v, true, cwd, ctx);
+			i++;
+			continue;
+		}
+		const eq = a.indexOf("=");
+		if (eq > 0) {
+			const flag = a.slice(0, eq);
+			const val = a.slice(eq + 1);
+			if (directFlags.has(flag) && val && val !== "-")
+				readTargets(val, cwd, ctx);
+			else if (atFlags.has(flag) && val) checkCurlAtTarget(val, true, cwd, ctx);
+			continue;
+		}
+		if (a.length > 2 && a.startsWith("-") && !a.startsWith("--")) {
+			const short = a.slice(0, 2);
+			const tail = a.slice(2);
+			if (directFlags.has(short) && tail !== "-") readTargets(tail, cwd, ctx);
+			else if (atFlags.has(short)) checkCurlAtTarget(tail, true, cwd, ctx);
+		}
+	}
+}
+
+const GH_BODY_FILE_FLAGS: ReadonlySet<string> = new Set(["-F", "--body-file"]);
+const GH_SECRET_FILE_FLAGS: ReadonlySet<string> = new Set(["-f", "--file"]);
+const GH_GIST_ADD_FLAGS: ReadonlySet<string> = new Set(["-a", "--add"]);
+const GH_API_DIRECT_FLAGS: ReadonlySet<string> = new Set(["--input"]);
+const GH_API_FIELD_FLAGS: ReadonlySet<string> = new Set([
+	"-f",
+	"-F",
+	"--raw-field",
+	"--field",
+]);
+
 function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	const p = positional(args);
 	if (p[0] === "release" && (p[1] === "create" || p[1] === "upload"))
@@ -2648,8 +2776,10 @@ function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	// Deleting a hosted repository takes every ref, issue and release with it (#579).
 	if (p[0] === "repo" && p[1] === "delete" && !asksForHelp(args))
 		ctx.out.add("git.discard");
-	if (p[0] === "api" && ghApiDeletesRepo(literalArgs(args)))
-		ctx.out.add("git.discard");
+	if (p[0] === "api") {
+		if (ghApiDeletesRepo(literalArgs(args))) ctx.out.add("git.discard");
+		scanGhFileFlags(args, GH_API_DIRECT_FLAGS, GH_API_FIELD_FLAGS, cwd, ctx);
+	}
 	if (
 		p[0] === "auth" &&
 		p[1] === "status" &&
@@ -2664,20 +2794,17 @@ function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 		).slice(2);
 		for (const file of files) readTargets(file, cwd, ctx);
 	}
+	if (p[0] === "gist" && p[1] === "edit") {
+		scanGhFileFlags(args, GH_GIST_ADD_FLAGS, new Set(), cwd, ctx);
+	}
 	if ((p[0] === "secret" || p[0] === "variable") && p[1] === "set") {
-		for (let i = 0; i < args.length; i++) {
-			const a = args[i]?.text;
-			if (a === "-f" || a === "--file") {
-				const f = args[i + 1]?.text;
-				if (f != null && f !== "-") readTargets(f, cwd, ctx);
-				i++;
-			} else if (a?.startsWith("-f") && a.length > 2) {
-				readTargets(a.slice(2), cwd, ctx);
-			} else if (a?.startsWith("--file=")) {
-				const f = a.slice("--file=".length);
-				if (f && f !== "-") readTargets(f, cwd, ctx);
-			}
-		}
+		scanGhFileFlags(args, GH_SECRET_FILE_FLAGS, new Set(), cwd, ctx);
+	}
+	if (
+		(p[0] === "issue" || p[0] === "pr") &&
+		(p[1] === "create" || p[1] === "comment" || p[1] === "edit")
+	) {
+		scanGhFileFlags(args, GH_BODY_FILE_FLAGS, new Set(), cwd, ctx);
 	}
 }
 
@@ -2688,8 +2815,35 @@ const GH_GIST_CREATE_VALUE_OPTIONS: ReadonlySet<string> = new Set([
 	"--filename",
 ]);
 
-/** Archive creation/append/update reads its input operands (cloud #361). */
+const TAR_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"--exclude",
+	"--exclude-tag",
+	"--exclude-tag-all",
+	"--exclude-tag-under",
+	"--exclude-from",
+	"-X",
+	"--listed-incremental",
+	"-g",
+	"-V",
+	"--label",
+	"-b",
+	"--blocking-factor",
+	"-I",
+	"--use-compress-program",
+	"-L",
+	"--tape-length",
+	"--transform",
+	"--xform",
+	"--strip-components",
+	"--mode",
+	"--owner",
+	"--group",
+	"--mtime",
+]);
+
+/** Archive creation/append/update reads its input operands. */
 function tarClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
+	const startingCwd = cwd;
 	let dir = cwd;
 	let creating = false;
 	let afterDashDash = false;
@@ -2724,6 +2878,8 @@ function tarClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 			i++;
 		} else if (!afterDashDash && a.startsWith("--files-from=")) {
 			readTargets(a.slice("--files-from=".length), dir, ctx);
+		} else if (!afterDashDash && TAR_VALUE_OPTIONS.has(a)) {
+			i++;
 		} else if (
 			!afterDashDash &&
 			(isOldBundle || (a.startsWith("-") && !a.startsWith("--")))
@@ -2743,7 +2899,7 @@ function tarClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	}
 	if (creating) {
 		if (archive !== undefined && archive !== UNKNOWN_WORD && archive !== "-")
-			writeTargets([archive], dir, ctx);
+			writeTargets([archive], startingCwd, ctx);
 		for (const op of operands) readTargets(op, dir, ctx);
 	}
 }
