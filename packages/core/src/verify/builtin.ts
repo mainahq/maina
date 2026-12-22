@@ -279,7 +279,7 @@ const ENV_VAR_NAME_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
 /**
  * Identifiable route/endpoint context in a file path or line so arbitrary
- * slash-prefixed credentials (e.g. `api_key = "/xAgMEBQYHCAk..."`) are not
+ * slash-prefixed credentials (e.g. base64 tokens starting with `/`) are not
  * exempted as REST paths.
  */
 const ENDPOINT_CONTEXT_PATTERN =
