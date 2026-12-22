@@ -675,11 +675,42 @@ describe("runBuiltinChecks on non-code data files", () => {
 			),
 		).toEqual([]);
 
-		// URLs carrying embedded userinfo credentials must still be flagged.
-		const withCreds = checkSecrets(
-			"src/routes.ts",
-			'const token = "https://user:s3cret@api.mainahq.com/link/v1/token";\n',
-		);
-		expect(withCreds.map((f) => f.ruleId)).toEqual(["hardcoded-secret"]);
+		// URLs carrying credentials in userinfo, query, fragment, or webhook/token paths must still be flagged.
+		for (const [label, line] of [
+			[
+				"userinfo",
+				'const token = "https://user:s3cret@api.mainahq.com/link/v1/token";\n',
+			],
+			[
+				"query token",
+				'const token = "https://api.example.com/?access_token=abc123";\n',
+			],
+			[
+				"fragment token",
+				'const token = "https://api.example.com/#token=abc123";\n',
+			],
+			[
+				"slack webhook",
+				'const secret = "https://hooks.slack.com/services/T00000000/B00000000/X0Y1Z2A3B4C5D6E7F8";\n',
+			],
+			[
+				"opaque path token",
+				'const token = "https://api.example.com/callbacks/xK9mP2vQ8rL4nW7z";\n',
+			],
+			[
+				"slash-prefixed credential",
+				'const api_key = "/xAgMEBQYHCAkKCwwNDg8BAg";\n',
+			],
+			[
+				"slash-prefixed hex credential in route-less context",
+				'const api_key = "/deadbeef0123456789abcdef";\n',
+			],
+		] as const) {
+			const flagged = checkSecrets("src/config.ts", line);
+			expect({ label, rules: flagged.map((f) => f.ruleId) }).toEqual({
+				label,
+				rules: ["hardcoded-secret"],
+			});
+		}
 	});
 });

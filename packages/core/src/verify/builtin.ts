@@ -67,7 +67,7 @@ export function checkConsoleLogs(filePath: string, content: string): Finding[] {
 	if (isTestFile(filePath) || isDevToolingFile(filePath)) return [];
 
 	const findings: Finding[] = [];
-	const lines = content.split("\n");
+	const lines = content.split(/\r?\n/);
 	const consolePattern = /\bconsole\.(log|warn|error|debug|info)\s*\(/;
 
 	for (const [i, line] of lines.entries()) {
@@ -98,7 +98,7 @@ export function checkUnusedImports(
 	content: string,
 ): Finding[] {
 	const findings: Finding[] = [];
-	const lines = content.split("\n");
+	const lines = content.split(/\r?\n/);
 
 	// Match named imports: import { A, B } from "..." or import type { A } from "..."
 	const importLinePattern =
@@ -167,7 +167,7 @@ export function checkTodoComments(
 	content: string,
 ): Finding[] {
 	const findings: Finding[] = [];
-	const lines = content.split("\n");
+	const lines = content.split(/\r?\n/);
 	const todoPattern = /\b(TODO|FIXME|HACK)\b/;
 	// In JS/TS only comment text counts, so markers inside string, template
 	// and regex literals are skipped (#400). Other languages have their own
@@ -277,18 +277,62 @@ const NON_SECRET_VALUES = new Set([
  */
 const ENV_VAR_NAME_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
-/** Endpoint paths like `/link/v1/token` are route literals, not secrets (cloud #247). */
-const URL_PATH_PATTERN = /^\/[A-Za-z0-9._~/-]*$/;
+/**
+ * Identifiable route/endpoint context in a file path or line so arbitrary
+ * slash-prefixed credentials (e.g. `api_key = "/xAgMEBQYHCAk..."`) are not
+ * exempted as REST paths.
+ */
+const ENDPOINT_CONTEXT_PATTERN =
+	/(?:routes?|endpoints?|urls?|uris?|href|paths?|oauth2?|openapi|swagger)/i;
+
+const HEX_TOKEN_SEGMENT = /^[0-9a-f]{16,}$/i;
+const OPAQUE_URL_SEGMENT =
+	/^(?:[0-9a-f]{16,}|(?=.*[0-9])(?=.*[A-Za-z])[A-Za-z0-9._~-]{16,}|(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9._~-]{16,})$/;
+
+/** Endpoint paths like `/link/v1/token` in route contexts are not secrets (cloud #247). */
+function isSafeEndpointPath(
+	filePath: string,
+	line: string,
+	value: string,
+): boolean {
+	if (!value.startsWith("/") || value.includes("//")) return false;
+	const segments = value.slice(1).split("/").filter(Boolean);
+	if (segments.length < 2) return false;
+	const allRouteSegments = segments.every(
+		(seg) =>
+			seg.length <= 32 &&
+			/^(?:[a-z][a-z0-9._-]*|v\d+)$/.test(seg) &&
+			!HEX_TOKEN_SEGMENT.test(seg),
+	);
+	if (!allRouteSegments) return false;
+	return (
+		ENDPOINT_CONTEXT_PATTERN.test(filePath) ||
+		ENDPOINT_CONTEXT_PATTERN.test(line) ||
+		/^\/(?:api|v\d+|oauth2?|auth|link)\//i.test(value)
+	);
+}
 
 function isCredentialFreeHttpUrl(value: string): boolean {
 	if (!/^https?:\/\//i.test(value)) return false;
 	try {
 		const url = new URL(value);
-		return (
-			(url.protocol === "http:" || url.protocol === "https:") &&
-			url.username === "" &&
-			url.password === ""
-		);
+		if (
+			(url.protocol !== "http:" && url.protocol !== "https:") ||
+			url.username !== "" ||
+			url.password !== "" ||
+			url.search !== "" ||
+			url.hash !== ""
+		) {
+			return false;
+		}
+		if (
+			/\/(?:services|webhooks?)\//i.test(url.pathname) ||
+			/^(?:hooks\.slack\.com|discord(?:app)?\.com)$/i.test(url.hostname)
+		) {
+			return false;
+		}
+		const segments = url.pathname.split("/").filter(Boolean);
+		return !segments.some((seg) => OPAQUE_URL_SEGMENT.test(seg));
 	} catch {
 		return false;
 	}
@@ -305,12 +349,17 @@ const normalizeKey = (s: string): string =>
  * Rejects fixtures, schema type names, env var names, route paths,
  * credential-free http(s) URLs, and labels echoing the key ("Password").
  */
-function isRealSecretValue(key: string, value: string): boolean {
+function isRealSecretValue(
+	filePath: string,
+	line: string,
+	key: string,
+	value: string,
+): boolean {
 	return (
 		!TEST_VALUE_PATTERN.test(value) &&
 		!NON_SECRET_VALUES.has(value.toLowerCase()) &&
 		!ENV_VAR_NAME_PATTERN.test(value) &&
-		!URL_PATH_PATTERN.test(value) &&
+		!isSafeEndpointPath(filePath, line, value) &&
 		!isCredentialFreeHttpUrl(value) &&
 		normalizeKey(value) !== normalizeKey(key)
 	);
@@ -326,7 +375,7 @@ export function checkSecrets(filePath: string, content: string): Finding[] {
 	if (isTestFile(filePath)) return [];
 
 	const findings: Finding[] = [];
-	const lines = content.split("\n");
+	const lines = content.split(/\r?\n/);
 	const yaml = isYamlFile(filePath);
 
 	for (const [i, line] of lines.entries()) {
@@ -338,7 +387,7 @@ export function checkSecrets(filePath: string, content: string): Finding[] {
 		const yamlMatch = yaml ? line.match(YAML_UNQUOTED_SECRET_PATTERN) : null;
 		if (yamlMatch) candidates.push(yamlMatch);
 		const match = candidates.find(
-			(m) => m[1] && m[2] && isRealSecretValue(m[1], m[2]),
+			(m) => m[1] && m[2] && isRealSecretValue(filePath, line, m[1], m[2]),
 		);
 		if (match?.[1]) {
 			findings.push({
@@ -364,7 +413,7 @@ export function checkSecrets(filePath: string, content: string): Finding[] {
  */
 export function checkEmptyCatch(filePath: string, content: string): Finding[] {
 	const findings: Finding[] = [];
-	const lines = content.split("\n");
+	const lines = content.split(/\r?\n/);
 
 	for (const [i, line] of lines.entries()) {
 		// Match catch on same line: catch (e) {}
