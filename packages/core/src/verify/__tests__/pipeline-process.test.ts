@@ -99,8 +99,8 @@ describe("runPipeline over an injected ProcessPort", () => {
 
 		expect(result.syntaxPassed).toBe(true);
 		expect(result.passed).toBe(true);
-		expect(
-			proc.calls().some((c) => c.argv.includes("--reporter=json")),
-		).toBe(false);
+		expect(proc.calls().some((c) => c.argv.includes("--reporter=json"))).toBe(
+			false,
+		);
 	});
 });
