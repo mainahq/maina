@@ -4,8 +4,8 @@
 # this exact name.
 #
 # The server runs from a separate clone of v1/main, never from the pull
-# request, so a pull request can't change the code that checks it. The pull
-# request's own dependencies are not installed: CI type-checks and tests it.
+# request. The pull request's own dependencies are not installed: CI
+# type-checks and tests it.
 name: Copilot setup steps
 
 on:
@@ -23,6 +23,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # Copilot chooses the checkout depth. A diff needs the base branch and
       # the history back to where the pull request left it. origin/HEAD is what
@@ -48,7 +50,9 @@ jobs:
       # The settings name this command, so paths and flags stay in this file.
       # Bun reads bunfig.toml and .env from the folder it starts in, which is
       # the pull request; the two flags stop that. `impact` writes its index
-      # to .maina/graph, which must not end up in a commit.
+      # to .maina/graph, which must not end up in a commit. `verify` prefers
+      # tools in the repository's node_modules to its own, so the server does
+      # not start for a pull request that commits one.
       - name: Install the maina-mcp command
         run: |
           echo '.maina/graph/' >> .git/info/exclude
@@ -62,13 +66,22 @@ jobs:
           PATH="$PWD/bin:/usr/bin:/bin"
           export PATH
           cd "$GITHUB_WORKSPACE" || exit 1
+          if [ -n "\$(git ls-files ':(icase)*node_modules*')" ]; then
+            echo "maina-mcp: this pull request commits node_modules; not starting" >&2
+            exit 1
+          fi
           exec bun --no-env-file --config="$PWD/bin/bunfig.toml" "$PWD/packages/cli/src/index.ts" --mcp "\$@"
           EOF
           sudo chmod +x /usr/local/bin/maina-mcp
 
       # A broken server would only show up as a review that used no tools.
-      - name: Check that Biome and the server start
+      - name: Check that Biome and the server's tools are there
         run: |
           env -i PATH="$HOME/maina-tools/bin:/usr/bin:/bin" biome --version
-          init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"setup","version":"1"}}}'
-          echo "$init" | timeout 30 maina-mcp --tools verify,impact,review_triage | grep -q '"serverInfo"'
+          {
+            echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"setup","version":"1"}}}'
+            echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+            echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+            sleep 5
+          } | timeout 30 maina-mcp --tools verify,impact,review_triage \
+            | jq -se '[.[] | select(.id == 2) | .result.tools[] | select(.annotations.readOnlyHint) | .name] | sort == ["impact", "review_triage", "verify"]'
