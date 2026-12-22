@@ -129,3 +129,32 @@ describe("universal language", () => {
 		});
 	}
 });
+
+// GitHub Copilot reads review skills only from `.github/skills`. Ours sends
+// it to the triage skill for the steps, so the two cannot drift apart.
+describe("Copilot's code-review skill", () => {
+	const ROOT = join(SKILLS_DIR, "..", "..");
+	const skill = readFileSync(
+		join(ROOT, ".github", "skills", "code-review", "SKILL.md"),
+		"utf-8",
+	);
+
+	test("sends the reviewer to a skill that exists", () => {
+		const target = "packages/skills/triage/SKILL.md";
+		expect(skill).toContain(`\`${target}\``);
+		expect(existsSync(join(ROOT, target))).toBe(true);
+	});
+
+	test("the steps it takes from triage are still the review steps", () => {
+		const triage = readSkill("triage");
+		expect(triage).toContain("5. **Confirm each one before acting.**");
+		expect(triage).toContain("6. **Fix, then verify again.**");
+	});
+
+	test("names the tools Copilot is given, and no retired one", () => {
+		for (const tool of ["verify", "impact", "review_triage"]) {
+			expect(skill).toContain(`\`${tool}\``);
+		}
+		expect(findRetiredTools(skill)).toEqual([]);
+	});
+});
