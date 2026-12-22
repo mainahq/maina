@@ -126,7 +126,7 @@ function targetSpecs(options: PlanOptions): readonly TargetSpec[] {
 	const agents = new Set<AgentKind>(options.agents ?? ALL_AGENTS);
 	const mcpPaths = options.agents
 		? projectMcpServersFiles(
-				options.agents.filter(
+				[...agents].filter(
 					(a): a is "claude" | "cursor" => a === "claude" || a === "cursor",
 				),
 			)

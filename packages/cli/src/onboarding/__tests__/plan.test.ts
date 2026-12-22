@@ -372,6 +372,16 @@ describe("planOnboarding — targets", () => {
 		expect(paths).not.toContain(".windsurf/rules/maina.md");
 	});
 
+	test("duplicate agents do not plan duplicate MCP configs", () => {
+		const options: PlanOptions = { agents: ["claude", "claude"] };
+		const { fs } = memoryFs();
+		const paths = planOnboarding(factsFor(fs, options), options).map(
+			(o) => o.path,
+		);
+		expect(paths.filter((p) => p === ".mcp.json")).toEqual([".mcp.json"]);
+		expect(paths.filter((p) => p === "CLAUDE.md")).toEqual(["CLAUDE.md"]);
+	});
+
 	test("agent files quote the existing constitution, not a regenerated one", () => {
 		const { fs, files } = memoryFs({
 			".maina/constitution.md": "# Team constitution\n\n- Ship small.\n",

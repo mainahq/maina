@@ -54,10 +54,12 @@ export async function detectInstalledAgents(
 	const hasRepoPath = (segments: readonly string[][]): boolean =>
 		segments.some((parts) => safeExists(join(opts.cwd, ...parts)));
 
-	const registry = buildClientRegistry(
-		hostPathContext(opts.cwd, opts.home),
-		env,
-	);
+	const pathContext = {
+		...hostPathContext(opts.cwd, opts.home),
+		...(env.CODEX_HOME ? { codexHome: env.CODEX_HOME } : {}),
+		...(env.APPDATA ? { appData: env.APPDATA } : {}),
+	};
+	const registry = buildClientRegistry(pathContext, env);
 
 	const [
 		hasClaude,
@@ -106,7 +108,7 @@ export async function detectInstalledAgents(
 		hasCursor ||
 		envHasPrefix("CURSOR_", env) ||
 		hasAnyCli(["cursor"]) ||
-		hasRepoPath([[".cursor"]]);
+		hasRepoPath([[".cursor"], [".cursorrules"]]);
 	if (cursorDetected) detected.push("cursor");
 
 	const copilotDetected =
@@ -120,7 +122,7 @@ export async function detectInstalledAgents(
 		hasWindsurf ||
 		envHasPrefix("CODEIUM_", env) ||
 		hasAnyCli(["windsurf"]) ||
-		hasRepoPath([[".windsurf"]]);
+		hasRepoPath([[".windsurf"], [".windsurfrules"]]);
 	if (windsurfDetected) detected.push("windsurf");
 
 	return detected.length > 0 ? detected : ["agents"];

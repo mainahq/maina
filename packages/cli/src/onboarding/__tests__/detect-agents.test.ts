@@ -64,6 +64,26 @@ describe("detectInstalledAgents", () => {
 		expect(agents).toEqual(["copilot", "windsurf"]);
 	});
 
+	test("respects CODEX_HOME override from injected env and legacy .cursorrules/.windsurfrules repo signals", async () => {
+		const codexHome = mkdtempSync(join(tmpdir(), "maina-codex-home-"));
+		try {
+			mkdirSync(codexHome, { recursive: true });
+			writeFileSync(join(codexHome, "config.toml"), "model = 'gpt-5'\n");
+			writeFileSync(join(cwd, ".cursorrules"), "Be concise.\n");
+			writeFileSync(join(cwd, ".windsurfrules"), "Check tests.\n");
+
+			const agents = await detectInstalledAgents({
+				cwd,
+				home,
+				env: { CODEX_HOME: codexHome },
+				which: () => null,
+			});
+			expect(agents).toEqual(["agents", "cursor", "windsurf"]);
+		} finally {
+			rmSync(codexHome, { recursive: true, force: true });
+		}
+	});
+
 	test("setupAction with globalHosts writes only detected agents and matching MCP configs", async () => {
 		mkdirSync(join(home, ".claude"), { recursive: true });
 		const origCodeium = process.env.CODEIUM_API_KEY;
