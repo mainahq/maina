@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { filterIgnoredFiles, isIgnored, loadMainaIgnore } from "../ignore";
+import {
+	filterIgnoredFiles,
+	isIgnored,
+	isMainaManagedFile,
+	loadMainaIgnore,
+} from "../ignore";
 
 describe("verify/ignore", () => {
 	describe("isIgnored — directory patterns", () => {
@@ -207,6 +212,20 @@ describe("verify/ignore", () => {
 				"utf-8",
 			);
 			expect(loadMainaIgnore(TMP)).toEqual(["foo/", "*.snap"]);
+		});
+	});
+
+	describe("isMainaManagedFile (#711)", () => {
+		it("matches .maina runtime files and Maina-managed host/MCP files", () => {
+			expect(isMainaManagedFile(".maina/wiki/graph.html")).toBe(true);
+			expect(isMainaManagedFile(".maina\\wiki\\.state.json")).toBe(true);
+			expect(isMainaManagedFile(".maina/workflow/current.md")).toBe(true);
+			expect(isMainaManagedFile(".mcp.json")).toBe(true);
+			expect(isMainaManagedFile(".cursor/mcp.json")).toBe(true);
+			expect(isMainaManagedFile("AGENTS.md")).toBe(true);
+			expect(isMainaManagedFile("CLAUDE.md")).toBe(true);
+			expect(isMainaManagedFile("src/index.ts")).toBe(false);
+			expect(isMainaManagedFile("package.json")).toBe(false);
 		});
 	});
 });

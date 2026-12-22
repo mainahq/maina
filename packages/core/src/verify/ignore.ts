@@ -84,6 +84,35 @@ function pathSegments(p: string): string[] {
 // ─── Core Predicate ────────────────────────────────────────────────────────
 
 /**
+ * Files created or managed by `maina setup` / `maina wiki` whose generated
+ * Markdown, JSON, or HTML formatting is controlled by Maina rather than the
+ * user's code formatter. Skipping them in syntax/format checks stops
+ * `maina commit` from rejecting Maina's own files (#711).
+ */
+const MAINA_MANAGED_FILES: ReadonlySet<string> = new Set([
+	".mcp.json",
+	".cursor/mcp.json",
+	".cursor/rules/maina.mdc",
+	".cursorrules",
+	".windsurf/rules/maina.md",
+	".windsurfrules",
+	".github/copilot-instructions.md",
+	"AGENTS.md",
+	"CLAUDE.md",
+]);
+
+/** Returns true for `.maina/` files and host/MCP files managed by `maina setup`. */
+export function isMainaManagedFile(file: string): boolean {
+	const norm = normalize(file).replace(/^\.\//, "");
+	if (pathSegments(norm).includes(".maina")) return true;
+	if (MAINA_MANAGED_FILES.has(norm)) return true;
+	for (const managed of MAINA_MANAGED_FILES) {
+		if (norm.endsWith(`/${managed}`)) return true;
+	}
+	return false;
+}
+
+/**
  * Returns true when the file should be excluded from verify.
  *
  * Checks (in order):

@@ -69,4 +69,38 @@ describe("runPipeline over an injected ProcessPort", () => {
 		expect(spawned((a) => a.includes("--noEmit"))).toBe(true);
 		expect(spawned((a) => a[0] === "git" && a.includes("--follow"))).toBe(true);
 	});
+
+	test("Maina-managed setup and runtime files do not trigger syntax errors (#711)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "maina-pipeline-711-"));
+		dirs.push(root);
+		writeFileSync(join(root, ".mcp.json"), '{"mcpServers":{"maina":{}}}\n');
+		writeFileSync(join(root, "AGENTS.md"), "# Agents\n");
+		const proc = createFakeProcess(() => ({
+			ok: true,
+			value: { exitCode: 0, stdout: "", stderr: "" },
+		}));
+
+		const result = await runPipeline({
+			cwd: root,
+			files: [
+				".maina/constitution.md",
+				".maina/wiki/graph.html",
+				".maina/wiki/.state.json",
+				".maina/workflow/current.md",
+				".mcp.json",
+				".cursor/mcp.json",
+				"AGENTS.md",
+				"CLAUDE.md",
+			],
+			diffOnly: false,
+			languages: ["typescript"],
+			process: proc,
+		});
+
+		expect(result.syntaxPassed).toBe(true);
+		expect(result.passed).toBe(true);
+		expect(
+			proc.calls().some((c) => c.argv.includes("--reporter=json")),
+		).toBe(false);
+	});
 });
