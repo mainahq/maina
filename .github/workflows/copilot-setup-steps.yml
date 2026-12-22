@@ -52,32 +52,35 @@ jobs:
       # the pull request; the two flags stop that. `impact` writes its index
       # to .maina/graph, which must not end up in a commit. `verify` prefers
       # tools in the repository's node_modules to its own, so the server does
-      # not start for a pull request that commits one.
+      # not start for a pull request that commits one. The server gets an
+      # empty environment and a PATH with only what the three tools need, so
+      # `verify` skips every other checker.
       - name: Install the maina-mcp command
         run: |
           echo '.maina/graph/' >> .git/info/exclude
           cd "$HOME/maina-tools"
           bun install --frozen-lockfile --ignore-scripts
           mkdir bin
-          ln -s "$(command -v bun)" "$(command -v node)" ../node_modules/.bin/biome bin/
+          ln -s "$(command -v git)" "$(command -v node)" ../node_modules/.bin/biome bin/
           : > bin/bunfig.toml
           sudo tee /usr/local/bin/maina-mcp > /dev/null <<EOF
           #!/bin/sh
-          PATH="$PWD/bin:/usr/bin:/bin"
+          PATH="$PWD/bin"
           export PATH
           cd "$GITHUB_WORKSPACE" || exit 1
-          if [ -n "\$(git ls-files ':(icase)*node_modules*')" ]; then
+          committed=\$(git ls-files ':(icase)*node_modules*') || exit 1
+          if [ -n "\$committed" ]; then
             echo "maina-mcp: this pull request commits node_modules; not starting" >&2
             exit 1
           fi
-          exec bun --no-env-file --config="$PWD/bin/bunfig.toml" "$PWD/packages/cli/src/index.ts" --mcp "\$@"
+          exec /usr/bin/env -i HOME="$HOME" PATH="\$PATH" "$(command -v bun)" --no-env-file --config="$PWD/bin/bunfig.toml" "$PWD/packages/cli/src/index.ts" --mcp "\$@"
           EOF
           sudo chmod +x /usr/local/bin/maina-mcp
 
       # A broken server would only show up as a review that used no tools.
       - name: Check that Biome and the server's tools are there
         run: |
-          env -i PATH="$HOME/maina-tools/bin:/usr/bin:/bin" biome --version
+          env -i PATH="$HOME/maina-tools/bin" biome --version
           {
             echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"setup","version":"1"}}}'
             echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
