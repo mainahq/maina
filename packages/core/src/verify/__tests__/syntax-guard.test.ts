@@ -10,7 +10,11 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getProfile } from "../../language/profile";
-import { parseBiomeOutput, syntaxGuard } from "../syntax-guard";
+import {
+	isMissingToolDiagnostic,
+	parseBiomeOutput,
+	syntaxGuard,
+} from "../syntax-guard";
 
 // Tests run from the repository; pass it as the explicit root (#290).
 const ROOT = process.cwd();
@@ -239,5 +243,65 @@ describe("parseBiomeOutput", () => {
 	it("should return empty array for invalid JSON", () => {
 		const errors = parseBiomeOutput("not json at all");
 		expect(errors).toEqual([]);
+	});
+
+	it("downgrades format and style diagnostics so they do not masquerade as syntax errors (#715)", () => {
+		const json = JSON.stringify({
+			summary: { errors: 2, warnings: 0 },
+			diagnostics: [
+				{
+					severity: "error",
+					message: "Formatter would have printed the following content",
+					category: "format",
+					location: {
+						path: "/tmp/a.ts",
+						start: { line: 1, column: 1 },
+						end: { line: 1, column: 1 },
+					},
+					advices: [],
+				},
+				{
+					severity: "error",
+					message: "Template literals are preferred over string concatenation.",
+					category: "lint/style/useTemplate",
+					location: {
+						path: "/tmp/a.ts",
+						start: { line: 2, column: 1 },
+						end: { line: 2, column: 5 },
+					},
+					advices: [],
+				},
+			],
+			command: "check",
+		});
+
+		const parsed = parseBiomeOutput(json);
+		expect(parsed).toHaveLength(2);
+		expect(parsed.every((d) => d.severity === "warning")).toBe(true);
+	});
+
+	it("isMissingToolDiagnostic identifies spawn failures but not timeouts (#715)", () => {
+		expect(
+			isMissingToolDiagnostic([
+				{
+					file: "",
+					line: 0,
+					column: 0,
+					message: 'Failed to run biome: Executable not found in $PATH: "biome"',
+					severity: "error",
+				},
+			]),
+		).toBe("biome");
+		expect(
+			isMissingToolDiagnostic([
+				{
+					file: "",
+					line: 0,
+					column: 0,
+					message: "Failed to run biome: timed out after 30000ms",
+					severity: "error",
+				},
+			]),
+		).toBeNull();
 	});
 });

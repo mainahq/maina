@@ -82,6 +82,33 @@ function findBiomeBinary(cwd: string): string {
 	return "biome";
 }
 
+const NON_SYNTAX_BIOME_CATEGORIES: ReadonlySet<string> = new Set(["format"]);
+
+function isNonSyntaxBiomeCategory(category: string | undefined): boolean {
+	if (!category) return false;
+	return (
+		NON_SYNTAX_BIOME_CATEGORIES.has(category) ||
+		category.startsWith("lint/style/") ||
+		category.startsWith("assist/")
+	);
+}
+
+/**
+ * Returns the missing tool name when `syntaxGuard` failed solely because the
+ * checker executable could not be started (for example Biome missing on PATH).
+ */
+export function isMissingToolDiagnostic(
+	diagnostics: readonly SyntaxDiagnostic[],
+): string | null {
+	if (diagnostics.length !== 1) return null;
+	const only = diagnostics[0];
+	if (!only || only.file !== "" || only.line !== 0) return null;
+	const match = /^Failed to run ([^:]+): (.+)$/.exec(only.message);
+	if (!match?.[1] || !match[2]) return null;
+	if (/^timed out after \d+ms$/.test(match[2])) return null;
+	return match[1];
+}
+
 /**
  * Parse Biome's JSON reporter output into structured SyntaxDiagnostic[].
  * Returns an empty array if the output cannot be parsed.
@@ -106,7 +133,9 @@ export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
 				column: d.location.start.column,
 				message: d.message,
 				severity:
-					d.severity === "error" ? ("error" as const) : ("warning" as const),
+					d.severity === "error" && !isNonSyntaxBiomeCategory(d.category)
+						? ("error" as const)
+						: ("warning" as const),
 			}));
 	} catch {
 		return [];

@@ -69,4 +69,40 @@ describe("runPipeline over an injected ProcessPort", () => {
 		expect(spawned((a) => a.includes("--noEmit"))).toBe(true);
 		expect(spawned((a) => a[0] === "git" && a.includes("--follow"))).toBe(true);
 	});
+
+	test("missing Biome skips the syntax guard with an install notice instead of blocking (#715)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "maina-pipeline-715-"));
+		dirs.push(root);
+		writeFileSync(join(root, "a.ts"), "export const a = 1;\n");
+		const proc = createFakeProcess((argv) => {
+			if (argv[0] === "biome") {
+				return {
+					ok: false,
+					error: {
+						kind: "spawn_failed",
+						message: 'Executable not found in $PATH: "biome"',
+					},
+				};
+			}
+			return {
+				ok: true,
+				value: { exitCode: 0, stdout: "", stderr: "" },
+			};
+		});
+
+		const result = await runPipeline({
+			cwd: root,
+			files: ["a.ts"],
+			diffOnly: false,
+			languages: ["typescript"],
+			process: proc,
+		});
+
+		expect(result.syntaxPassed).toBe(true);
+		expect(result.passed).toBe(true);
+		const biomeReport = result.tools.find((t) => t.tool === "biome");
+		expect(biomeReport).toBeDefined();
+		expect(biomeReport?.skipped).toBe(true);
+		expect(biomeReport?.notice).toContain("Biome is not installed");
+	});
 });

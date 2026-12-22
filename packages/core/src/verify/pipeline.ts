@@ -60,7 +60,7 @@ import { runSemgrep } from "./semgrep";
 import { detectSlop } from "./slop";
 import { runSonar } from "./sonar";
 import type { SyntaxDiagnostic } from "./syntax-guard";
-import { syntaxGuard } from "./syntax-guard";
+import { isMissingToolDiagnostic, syntaxGuard } from "./syntax-guard";
 import { detectDocClaims } from "./tools/doc-claims";
 import {
 	AFFECTED_TESTS_TOOL,
@@ -363,8 +363,11 @@ export async function runPipeline(
 	const primaryLang = (languages[0] ?? "typescript") as LanguageId;
 	const profile = getProfile(primaryLang);
 	const syntaxResult = await syntaxGuard(files, cwd, profile, processPort);
+	const missingSyntaxTool = syntaxResult.ok
+		? null
+		: isMissingToolDiagnostic(syntaxResult.error);
 
-	if (!syntaxResult.ok) {
+	if (!syntaxResult.ok && missingSyntaxTool === null) {
 		return {
 			status: "failed",
 			passed: false,
@@ -556,6 +559,19 @@ export async function runPipeline(
 	}
 
 	const toolReports = await Promise.all(toolPromises);
+	if (missingSyntaxTool !== null) {
+		const notice =
+			missingSyntaxTool === "biome"
+				? "Biome is not installed — skipping Biome check (typecheck and built-in checks still run). Install with: bun add -D @biomejs/biome"
+				: `${missingSyntaxTool} is not installed — skipping syntax check.`;
+		toolReports.unshift({
+			tool: missingSyntaxTool,
+			findings: [],
+			skipped: true,
+			duration: 0,
+			notice,
+		});
+	}
 
 	// ── Step 4b: Warn if all external tools were skipped ─────────────────
 	const builtInTools = new Set([
