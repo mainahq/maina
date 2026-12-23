@@ -39,7 +39,7 @@ What is released, and what the next release brings. The next release is read fro
 
 - New `maina acp --agent <name>` runs maina as an ACP agent for editors such as Zed and JetBrains IDEs. _(@mainahq/cli)_
 - New `maina run <task>` runs a coding agent on a task in its own worktree, inside maina's OS sandbox. _(@mainahq/cli, @mainahq/core)_
-- Core gains the building blocks for independent review, holdout scenarios, stop outcomes, a repo brain and evidence passed by reference: _(@mainahq/core)_
+- Core gains the building blocks for independent review, holdout scenarios, stop outcomes, a repo brain and evidence passed by reference: _(@mainahq/core)_
 - Agent status line: `maina statusline install|remove|preview`. _(@mainahq/cli)_
 - Weekly digest: `maina digest [--week yyyy-ww] [--send] [--card-labels] [--json]`. _(@mainahq/cli, @mainahq/core)_
 - Terminal notifications for agent hooks: when the gate asks about an agent's action, or verify on session stop finishes, maina raises a desktop notification in the terminal the agent runs in. _(@mainahq/cli)_
@@ -47,7 +47,7 @@ What is released, and what the next release brings. The next release is read fro
 - `budget.dailyUsd` and `budget.perTaskUsd` are now enforced across calls. _(@mainahq/core, @mainahq/mcp)_
 - Policy confidence thresholds now resolve per backend. _(@mainahq/cli, @mainahq/core)_
 - Decisions can now carry diagnostics from a model backend. _(@mainahq/cli, @mainahq/core)_
-- New `maina cloud` commands enrol this machine with Maina Cloud over Maina Link: _(@mainahq/cli, @mainahq/core)_
+- New `maina cloud` commands enrol this machine with Maina Cloud over Maina Link: _(@mainahq/cli, @mainahq/core)_
 - Maina Link event uplink. _(@mainahq/cli)_
 - Maina Link event producers. _(@mainahq/cli, @mainahq/core)_
 - Managed policy from Maina Cloud. _(@mainahq/cli, @mainahq/core)_
@@ -72,14 +72,14 @@ What is released, and what the next release brings. The next release is read fro
 - New code-graph queries over the incremental store. _(@mainahq/core)_
 - The context engine's semantic layer now reads the code graph instead of regex-parsing imports (FR-GRAPH-5). _(@mainahq/core)_
 - `maina verify` now checks the whole working tree by default: staged, unstaged and untracked changes against the base branch, so an unsaved-to-index edit with a finding is reported instead of passing silently. _(@mainahq/cli, @mainahq/core, @mainahq/mcp)_
-- verify: findings and the review are now triaged through `decide` (#329). _(@mainahq/cli, @mainahq/core)_
-- verify: type and test checks now cover the change's blast radius, read from the code graph (#330). _(@mainahq/cli, @mainahq/core)_
+- verify: findings and the review are now triaged through `decide` (#329). _(@mainahq/cli, @mainahq/core)_
+- verify: type and test checks now cover the change's blast radius, read from the code graph (#330). _(@mainahq/cli, @mainahq/core)_
 - Spec workflow upgrade. _(@mainahq/core)_
 - Spec Kit interop. _(@mainahq/cli, @mainahq/core)_
 - Model routing now comes from the `task.tier` decision with its confidence: an easy task keeps the cheaper tier when the decision is at or above the policy threshold, an uncertain one goes to the top tier. _(@mainahq/core)_
 - MCP prompts (FR-MCP-3): the server now serves three prompts. _(@mainahq/mcp)_
-- PR receipt check run and sticky comment v2 (#348). _(@mainahq/cli, @mainahq/core)_
-- Teammate discovery from PRs and repo policy (#349, FR-RET-4). _(@mainahq/cli, @mainahq/core)_
+- PR receipt check run and sticky comment v2 (#348). _(@mainahq/cli, @mainahq/core)_
+- Teammate discovery from PRs and repo policy (#349, FR-RET-4). _(@mainahq/cli, @mainahq/core)_
 - A `maina.config.ts` (or `.js`) with one invalid or unknown key no longer resets the whole config to the defaults. _(@mainahq/cli, @mainahq/core)_
 - Decision log privacy: input, schema and option hashes can now be keyed by a per-repo random salt (`loadLogSalt`, stored in `.maina/private/log-salt`, which ignores itself in git and is never shared), so a list of repo files no longer reveals which path a hash stands for. _(@mainahq/core)_
 - An agent can no longer override its own gate. _(@mainahq/cli, @mainahq/core)_
@@ -114,20 +114,21 @@ What is released, and what the next release brings. The next release is read fro
 - The `hardcoded-secret` check no longer flags an environment variable or CI secret name used as a value, such as `secret: ANTHROPIC_API_KEY` in a GitHub Actions matrix. _(@mainahq/core)_
 - Agent hooks now show the gate message for an ask or deny in Claude Code, Codex and Cursor: the verdict, the reason, a confidence band and the override (`maina allow <id> [--always]`), in place of the bare reason. _(@mainahq/cli)_
 - The standalone `maina` runtime that host plugins run now embeds the tree-sitter runtime and the grammars it uses (bash for the gate, plus the code-graph languages). _(@mainahq/core)_
-- Quieter, more honest verify tools, and `maina decide` now applies the policy's confidence threshold. _(@mainahq/cli, @mainahq/core)_
+- Quieter, more honest verify tools, and `maina decide` now applies the policy's confidence threshold. _(@mainahq/cli, @mainahq/core)_
 - `maina verify` no longer reports a bundler query import such as `./table.json?url` or `./icon.svg?raw` as a hallucinated import: the slop check resolves the file without its `?…` or `#…` suffix (#554). _(@mainahq/core)_
 - On Windows, the standalone `maina` runtime's hooks now get their gate answer from the resident runtime. _(@mainahq/cli)_
-- The default gate now stops destructive repo, cloud and hook actions it used to allow: _(@mainahq/core)_
+- The default gate now stops destructive repo, cloud and hook actions it used to allow: _(@mainahq/core)_
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. _(@mainahq/cli)_
 - `maina sync pull` no longer trusts the cloud's prompt `path`: it writes only flat `*.md` file names and refuses absolute paths, `..`, `/` or `\` separators, Windows drive, UNC and device forms, Windows reserved device names (`CON.md`, `NUL.md`, `COM1.md`, ...), `:` and control characters. _(@mainahq/cli, @mainahq/core)_
 - Set a non-zero exit code (`process.exitCode = 1`) when non-JSON `maina commit` aborts (fixes #712). _(@mainahq/cli)_
 - Refuse `maina digest --dogfood` when an existing `docs/dogfood/<yyyy-ww>.md` report records more gate decisions than the current checkout, unless `--force` is passed (fixes #714). _(@mainahq/cli)_
+- Track wget and curl output file downloads for follow-up execution and outside-workspace writes, and handle glued flags and additional file-upload arguments across gh, wget, and curl. _(@mainahq/core)_
 - Classify `gh api` deletions of protected branch refs as `git.push.force`, and `gh workflow run` / `gh api` workflow dispatches or release creations as `package.publish` / `deploy`. _(@mainahq/core)_
 - Tighten file-read checks in the gate. _(@mainahq/core)_
 - When Biome cannot start, fall back to Bun's native parser for JS/TS files and report non-TS/unparsed runs as `skipped` (never `passed`, omitting `Verified-by`) when no parser or typechecker ran; report the actual spawn failure reason and only list checks that ran in the notice; treat Biome `format`, `lint/style/*`, and `assist/*` diagnostics as warnings rather than syntax errors (fixes #715). _(@mainahq/core)_
 - Scope `maina setup` instruction files and project MCP targets to the coding agents detected in the host environment or repository (falling back to `AGENTS.md` when none are found), while preserving explicit `--agents` overrides. _(@mainahq/cli)_
 - Write `.maina/.gitignore` during `scaffold()` to ignore local runtime/wiki state files (`feedback.db`, `workflow/`, `wiki/.state.json`, `wiki/graph.html`, etc.), and drop Biome format/lint noise on Maina-managed setup, skills, and runtime files while keeping parse errors so committing `maina setup` outputs passes safely (fixes #711; existing repos with committed runtime files can untrack them with `git rm --cached`). _(@mainahq/core)_
-- The packaged skills now match what the tools do. _(@mainahq/skills)_
+- The packaged skills now match what the tools do. _(@mainahq/skills)_
 - Add golden fixtures that pin the current output of every heuristic decision site (plan checklist, cross-artifact analyzer, spec quality, two-stage review, external-review categorisation, false-positive preferences, slop detector, AI output validation, wiki consult, relevance scoring, model tiers). _(@mainahq/core)_
 - Export the gate verdict catalog (`VERDICTS`, `Verdict`) from the package root, so the resident runtime (#297) validates `allow | ask | deny` against the same list as the policy schema instead of redefining it. _(@mainahq/core)_
 - MCP error isolation and real version (FR-MCP-5): a tool whose capability throws (or rejects) now answers with a structured `{ data: null, error: { kind: "failed", message }, meta }` result instead of an unstructured SDK error, and the server keeps serving the next call. _(@mainahq/mcp)_
@@ -144,13 +145,13 @@ What is released, and what the next release brings. The next release is read fro
 - Gate: a write or delete whose target the shell walk cannot resolve now classifies as `shell.opaque`, so the default policy asks (FR-GATE-2, FR-GATE-4). _(@mainahq/core)_
 - The gate now classes writes, moves, links and deletes that land in an installed maina plugin as `gate.self_override`, on Claude Code, Cursor and Codex. _(@mainahq/core)_
 - MCP server hardening (#542): an allow-list that names no known tool now serves an empty `tools/list` (with a stderr notice) instead of answering method-not-found; `maina --mcp` and `maina mcp` log a stray async throw or unhandled rejection on stderr and keep serving instead of exiting (a failure to start stays fatal); a prompt whose render throws answers a `failed` error naming the prompt, like a tool. _(@mainahq/cli, @mainahq/mcp)_
-- The gate now classes two more CLI commands as `gate.self_override` when an agent runs them, because they write Codex's `config.toml` (a gate control file) from inside the CLI, where the gate cannot see the write: _(@mainahq/core)_
-- Core now has the TypeScript side of the System 1 input contract (encoding v1), so the future `system1` backend sends the model the same text it was trained on: _(@mainahq/core)_
+- The gate now classes two more CLI commands as `gate.self_override` when an agent runs them, because they write Codex's `config.toml` (a gate control file) from inside the CLI, where the gate cannot see the write: _(@mainahq/core)_
+- Core now has the TypeScript side of the System 1 input contract (encoding v1), so the future `system1` backend sends the model the same text it was trained on: _(@mainahq/core)_
 - The weekly digest's gate-log parser now reads the dogfood hook's new per-call fields: `root`, `host`, `permissionMode` and `decisionIds`. _(@mainahq/core)_
 - `diff.sensitive` now has a caller and a heuristic. _(@mainahq/core)_
 - `system1` now only serves the ten decision types the model covers (`action.risk`, `diff.sensitive`, `diff.needs_review`, `task.tier`, `finding.real` and every `spec.*` check; `SYSTEM1_TYPES`). _(@mainahq/core)_
 - `@mainahq/core` now exports `OUTCOME_ERROR`, `DEFAULT_ERROR_COSTS` and the `ErrorKind` type. _(@mainahq/core)_
-- The gate now asks before two kinds of destructive action that the default policy used to allow. _(@mainahq/core)_
+- The gate now asks before two kinds of destructive action that the default policy used to allow. _(@mainahq/core)_
 - The gate's bash parser no longer drops the words that follow a redirect in the middle of a command. _(@mainahq/core)_
 - The gate now reads the remaining ways a command can run on another machine, or through another program on this one. _(@mainahq/core)_
 
