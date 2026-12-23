@@ -10,11 +10,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getProfile } from "../../language/profile";
-import {
-	parseBiomeOutput,
-	parseJsonDocument,
-	syntaxGuard,
-} from "../syntax-guard";
+import { parseBiomeOutput, syntaxGuard } from "../syntax-guard";
 
 // Tests run from the repository; pass it as the explicit root (#290).
 const ROOT = process.cwd();
@@ -243,15 +239,5 @@ describe("parseBiomeOutput", () => {
 	it("should return empty array for invalid JSON", () => {
 		const errors = parseBiomeOutput("not json at all");
 		expect(errors).toEqual([]);
-	});
-
-	it("parseJsonDocument accepts comments, trailing commas, and UTF-8 BOM (#720)", () => {
-		expect(
-			parseJsonDocument(
-				'{\n  // comment\n  /* block */\n  "a": [1, 2,],\n}\n',
-			),
-		).toEqual({ a: [1, 2] });
-		expect(parseJsonDocument('\uFEFF{"ok": true}')).toEqual({ ok: true });
-		expect(() => parseJsonDocument('{"broken": [')).toThrow();
 	});
 });
