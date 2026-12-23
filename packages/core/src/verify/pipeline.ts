@@ -59,8 +59,12 @@ import { runSecretlint } from "./secretlint";
 import { runSemgrep } from "./semgrep";
 import { detectSlop } from "./slop";
 import { runSonar } from "./sonar";
-import type { SyntaxDiagnostic } from "./syntax-guard";
-import { syntaxGuard } from "./syntax-guard";
+import type { SyntaxDiagnostic, SyntaxToolUnavailable } from "./syntax-guard";
+import {
+	parseFallbackSyntax,
+	parseUnavailableSyntaxTool,
+	syntaxGuard,
+} from "./syntax-guard";
 import { detectDocClaims } from "./tools/doc-claims";
 import {
 	AFFECTED_TESTS_TOOL,
@@ -292,12 +296,19 @@ function blastRadius(
 	);
 }
 
-/** failed on any error finding; passed only with evidence; else skipped. */
+/** failed on any error finding; passed only with parse/file evidence; else skipped. */
 function deriveStatus(
 	findings: readonly Finding[],
 	reports: readonly ToolReport[],
+	syntaxVerified: boolean,
 ): VerifyStatus {
 	if (findings.some((f) => f.severity === "error")) return "failed";
+	if (!syntaxVerified) {
+		const typecheckRan = reports.some(
+			(r) => r.tool === "typecheck" && !r.skipped,
+		);
+		if (!typecheckRan) return "skipped";
+	}
 	const ranOnScope = reports.some(
 		(r) => FILE_EVIDENCE_TOOLS.has(r.tool) && !r.skipped,
 	);
@@ -363,8 +374,12 @@ export async function runPipeline(
 	const primaryLang = (languages[0] ?? "typescript") as LanguageId;
 	const profile = getProfile(primaryLang);
 	const syntaxResult = await syntaxGuard(files, cwd, profile, processPort);
+	const unavailableSyntaxTool: SyntaxToolUnavailable | null = syntaxResult.ok
+		? null
+		: parseUnavailableSyntaxTool(syntaxResult.error);
+	let syntaxVerified = syntaxResult.ok;
 
-	if (!syntaxResult.ok) {
+	if (!syntaxResult.ok && unavailableSyntaxTool === null) {
 		return {
 			status: "failed",
 			passed: false,
@@ -379,6 +394,29 @@ export async function runPipeline(
 			cacheHits: 0,
 			cacheMisses: 0,
 		};
+	}
+
+	if (unavailableSyntaxTool !== null && primaryLang === "typescript") {
+		const fallback = parseFallbackSyntax(files, cwd);
+		if (fallback.errors.length > 0) {
+			return {
+				status: "failed",
+				passed: false,
+				scope,
+				syntaxPassed: false,
+				syntaxErrors: fallback.errors,
+				tools: [],
+				findings: [],
+				hiddenCount: 0,
+				detectedTools: [],
+				duration: Math.round(performance.now() - start),
+				cacheHits: 0,
+				cacheMisses: 0,
+			};
+		}
+		if (fallback.parsedCount > 0) {
+			syntaxVerified = true;
+		}
 	}
 
 	// ── Step 3: Auto-detect tools ─────────────────────────────────────────
@@ -556,6 +594,29 @@ export async function runPipeline(
 	}
 
 	const toolReports = await Promise.all(toolPromises);
+	if (unavailableSyntaxTool !== null) {
+		const ranChecks = toolReports.filter((r) => !r.skipped).map((r) => r.tool);
+		const summary =
+			ranChecks.length > 0
+				? ` Checks that ran: ${ranChecks.join(", ")}.`
+				: " No file checks ran.";
+		const notFound =
+			/executable not found|enoent|no such file|cannot find/i.test(
+				unavailableSyntaxTool.reason,
+			);
+		const hint =
+			unavailableSyntaxTool.tool === "biome" && notFound
+				? " Install with: bun add -D @biomejs/biome."
+				: "";
+		const notice = `Could not run ${unavailableSyntaxTool.tool} (${unavailableSyntaxTool.reason}) — skipped ${unavailableSyntaxTool.tool} check.${summary}${hint}`;
+		toolReports.unshift({
+			tool: unavailableSyntaxTool.tool,
+			findings: [],
+			skipped: true,
+			duration: 0,
+			notice,
+		});
+	}
 
 	// ── Step 4b: Warn if all external tools were skipped ─────────────────
 	const builtInTools = new Set([
@@ -655,7 +716,7 @@ export async function runPipeline(
 	shownFindings.push(...aiTriaged.kept);
 
 	// ── Step 8: Determine status ──────────────────────────────────────────
-	const status = deriveStatus(shownFindings, reports);
+	const status = deriveStatus(shownFindings, reports, syntaxVerified);
 
 	// ── Step 9: Return unified result ─────────────────────────────────────
 	const cacheStats = slopCache.stats();
