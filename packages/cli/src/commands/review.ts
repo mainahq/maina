@@ -133,7 +133,9 @@ function displayReview(result: ComprehensiveReviewResult): void {
 			? "READY"
 			: result.verdict === "with-fixes"
 				? "WITH FIXES"
-				: "NOT READY";
+				: result.verdict === "incomplete"
+					? "INCOMPLETE"
+					: "NOT READY";
 	log.info(`Verdict: ${verdictIcon} — ${result.verdictReason}`);
 }
 

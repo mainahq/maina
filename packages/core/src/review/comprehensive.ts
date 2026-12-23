@@ -1,4 +1,5 @@
 import { relative } from "node:path";
+import { checkSecrets } from "../verify/builtin";
 import type { Finding } from "../verify/diff-filter";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -41,7 +42,7 @@ export interface ComprehensiveReviewResult {
 		ratio: string;
 		gaps: string[];
 	};
-	verdict: "ready" | "with-fixes" | "not-ready";
+	verdict: "ready" | "with-fixes" | "not-ready" | "incomplete";
 	verdictReason: string;
 }
 
@@ -51,6 +52,10 @@ export interface ComprehensiveReviewOptions {
 	repoRoot: string;
 	planContent?: string | null;
 	pipelineFindings?: Finding[];
+	/** Set when an AI model actually reviewed the diff. */
+	aiReviewed?: boolean;
+	/** Set when a security/verify pipeline scan ran on the change. */
+	securityChecked?: boolean;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -183,6 +188,41 @@ export function comprehensiveReview(
 		}
 	}
 
+	// ── Deterministic security checks ───────────────────────────────────
+
+	const SQL_INTERPOLATION =
+		/(?:`[^`]*\b(?:SELECT\b[^`]*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^`]*\$\{[^}]+\}|["']\s*(?:SELECT\b[^"']*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^"']*["']\s*\+)/i;
+
+	for (const line of addedLines) {
+		for (const secret of checkSecrets(line.file, line.content)) {
+			findings.push({
+				severity: "critical",
+				category: "security",
+				file: line.file,
+				line: line.line,
+				issue: secret.message,
+				why: "Hardcoded secrets in source code can leak credentials.",
+				fix: "Move credentials to environment variables or a secret manager",
+			});
+		}
+		if (
+			!line.file.includes(".test.") &&
+			!line.file.includes("__tests__") &&
+			SQL_INTERPOLATION.test(line.content)
+		) {
+			findings.push({
+				severity: "important",
+				category: "security",
+				file: line.file,
+				line: line.line,
+				issue:
+					"Possible SQL injection from string interpolation or concatenation",
+				why: "Interpolating variables directly into SQL statements allows SQL injection.",
+				fix: "Use parameterized queries or prepared statements",
+			});
+		}
+	}
+
 	// ── Pipeline findings (from maina verify) ───────────────────────────
 
 	if (pipelineFindings && pipelineFindings.length > 0) {
@@ -234,13 +274,6 @@ export function comprehensiveReview(
 		archNotes.push(
 			`${throwCount} throw statement(s) found — consider Result<T,E> pattern`,
 		);
-	}
-
-	if (separationOk) {
-		strengths.push("Clean separation of concerns across packages");
-	}
-	if (errorHandlingOk) {
-		strengths.push("Consistent error handling (no throws in production)");
 	}
 
 	// ── Testing assessment ──────────────────────────────────────────────
@@ -318,7 +351,12 @@ export function comprehensiveReview(
 		(f) => f.severity === "important",
 	).length;
 
-	let verdict: "ready" | "with-fixes" | "not-ready";
+	const hasFullChecks =
+		options.aiReviewed === true ||
+		options.securityChecked === true ||
+		pipelineFindings !== undefined;
+
+	let verdict: "ready" | "with-fixes" | "not-ready" | "incomplete";
 	let verdictReason: string;
 
 	if (criticalCount > 0) {
@@ -327,6 +365,10 @@ export function comprehensiveReview(
 	} else if (importantCount > 0) {
 		verdict = "with-fixes";
 		verdictReason = `${importantCount} important issue(s) should be addressed`;
+	} else if (!hasFullChecks) {
+		verdict = "incomplete";
+		verdictReason =
+			"Only fixed pattern checks ran (no AI model or security scanner); run `maina verify` before marking ready";
 	} else {
 		verdict = "ready";
 		verdictReason = "No critical or important issues found";
