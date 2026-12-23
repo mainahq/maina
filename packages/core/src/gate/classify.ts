@@ -150,12 +150,13 @@ function classifyRead(
 // ── Gate control files (#447) ───────────────────────────────────────────────
 
 /**
- * Files that configure the gate itself: a maina policy (`.maina/policy*`, in
- * the repo or the user's home) and the host hook configs that run maina
- * (`.claude/settings*.json`, `.cursor/hooks.json`, `.codex/hooks.json`,
- * `.codex/config.toml`). An agent writing, moving or deleting one could
- * override its own gate, so each is `gate.self_override`. So is anything in
- * an installed maina plugin (#533). The match ignores letter case: macOS and
+ * Files that configure or back the gate itself: a maina policy
+ * (`.maina/policy*`), the append-only decision log (`.maina/decisions.db*`),
+ * and the host hook configs that run maina (`.claude/settings*.json`,
+ * `.cursor/hooks.json`, `.codex/hooks.json`, `.codex/config.toml`). An agent
+ * writing, truncating, moving or deleting one could override or erase its own
+ * gate record, so each is `gate.self_override`. So is anything in an
+ * installed maina plugin (#533). The match ignores letter case: macOS and
  * Windows file systems do, so `.Claude/Settings.json` is the same file there.
  */
 function isGateControlFile(path: string): boolean {
@@ -164,7 +165,11 @@ function isGateControlFile(path: string): boolean {
 	const name = segments.at(-1) ?? "";
 	switch (segments.at(-2)) {
 		case ".maina":
-			return name.startsWith("policy");
+			return (
+				name.startsWith("policy") ||
+				name === "decisions.db" ||
+				name.startsWith("decisions.db-")
+			);
 		case ".claude":
 			return /^settings(\.[^.]+)*\.json$/.test(name);
 		case ".cursor":
@@ -1756,6 +1761,9 @@ function hooksPathValue(value: string, ctx: ShellCtx): void {
 /** Names a control dir may hold; `isGateControlFile` picks the dir's own. */
 const GATE_CONTROL_NAMES = [
 	"policy.json",
+	"decisions.db",
+	"decisions.db-wal",
+	"decisions.db-shm",
 	"settings.json",
 	"settings.local.json",
 	"hooks.json",
@@ -2263,6 +2271,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		flagUnresolvedTarget(args, ctx);
 		writeTargets(positional(args), cwd, ctx);
 	},
+	truncate: truncateClassifier,
 	touch: (args, cwd, ctx) => writeTargets(positional(args), cwd, ctx),
 	install: (args, cwd, ctx) => {
 		flagUnresolvedDestination(args, ctx);
@@ -2476,6 +2485,39 @@ function writeTargets(
 function readTargets(target: string, cwd: string | null, ctx: ShellCtx): void {
 	const resolved = resolvePath(target, cwd, ctx.gate.home);
 	if (isSecretPath(resolved ?? target)) ctx.out.add("secrets.read");
+}
+
+function truncateClassifier(
+	args: Argv,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	flagUnresolvedTarget(args, ctx);
+	const targets: string[] = [];
+	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
+	let pastFlags = false;
+	for (let i = 0; i < words.length; i++) {
+		const w = words[i] as string;
+		if (pastFlags) {
+			if (w !== UNKNOWN_WORD) targets.push(w);
+			continue;
+		}
+		if (w === "--") {
+			pastFlags = true;
+			continue;
+		}
+		if (w === "-s" || w === "--size" || w === "-r" || w === "--reference") {
+			i++;
+			continue;
+		}
+		if (/^-[co]*[sr]$/.test(w)) {
+			i++;
+			continue;
+		}
+		if (w.startsWith("-")) continue;
+		if (w !== UNKNOWN_WORD) targets.push(w);
+	}
+	writeTargets(targets, cwd, ctx);
 }
 
 function sedClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
