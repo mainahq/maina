@@ -157,6 +157,12 @@ describe("scaffold", () => {
 			expect(existsSync(join(cwd, ".maina/prompts/commit.md"))).toBe(false);
 			// Other items still written.
 			expect(existsSync(join(cwd, ".maina/config.yml"))).toBe(true);
+			expect(existsSync(join(cwd, ".maina/.gitignore"))).toBe(true);
+			const ignore = readFileSync(join(cwd, ".maina/.gitignore"), "utf-8");
+			expect(ignore).toContain("workflow/");
+			expect(ignore).toContain("wiki/.state.json");
+			expect(ignore).toContain("wiki/graph.html");
+			expect(ignore).toContain("*.db");
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });
 		}

@@ -1145,6 +1145,7 @@ export {
 	type FilterIgnoredResult,
 	filterIgnoredFiles,
 	isIgnored,
+	isMainaManagedFile,
 	loadMainaIgnore,
 } from "./verify/ignore";
 // Verify — Mutation
