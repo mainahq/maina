@@ -73,4 +73,51 @@ describe("comprehensiveReview (#713)", () => {
 		expect(result.verdict).toBe("ready");
 		expect(result.strengths).toEqual([]);
 	});
+
+	test("skips parameterized tagged templates and non-SQL prose while still flagging raw uppercase SQL", () => {
+		const diff = [
+			"diff --git a/src/queries.ts b/src/queries.ts",
+			"--- a/src/queries.ts",
+			"+++ b/src/queries.ts",
+			"@@ -0,0 +1,4 @@",
+			`+export const tagged = sql\`SELECT * FROM users WHERE id = \${id}\`;`,
+			`+export const prismaTagged = await prisma.$queryRaw\`SELECT * FROM users WHERE id = \${id}\`;`,
+			`+export const prose = \`Select a file from \${folder}\`;`,
+			'+export const safeConcat = "Select a file from " + folder;',
+		].join("\n");
+
+		const safeResult = comprehensiveReview({
+			diff,
+			files: ["/repo/src/queries.ts"],
+			repoRoot: "/repo",
+			pipelineFindings: [],
+		});
+
+		expect(safeResult.verdict).toBe("ready");
+		expect(
+			safeResult.findings.some((f) => f.issue.includes("SQL injection")),
+		).toBe(false);
+
+		const unsafeDiff = [
+			"diff --git a/src/unsafe.ts b/src/unsafe.ts",
+			"--- a/src/unsafe.ts",
+			"+++ b/src/unsafe.ts",
+			"@@ -0,0 +1,2 @@",
+			`+export const unsafe = \`DELETE FROM users WHERE id = \${id}\`;`,
+			'+export const concat = "INSERT INTO audit VALUES (" + entry;',
+		].join("\n");
+
+		const unsafeResult = comprehensiveReview({
+			diff: unsafeDiff,
+			files: ["/repo/src/unsafe.ts"],
+			repoRoot: "/repo",
+			pipelineFindings: [],
+		});
+
+		expect(unsafeResult.verdict).toBe("with-fixes");
+		expect(
+			unsafeResult.findings.filter((f) => f.issue.includes("SQL injection"))
+				.length,
+		).toBe(2);
+	});
 });

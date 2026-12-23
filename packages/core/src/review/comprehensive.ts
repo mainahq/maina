@@ -60,6 +60,50 @@ export interface ComprehensiveReviewOptions {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+const NON_TAG_KEYWORDS: ReadonlySet<string> = new Set([
+	"await",
+	"case",
+	"default",
+	"delete",
+	"do",
+	"else",
+	"export",
+	"in",
+	"of",
+	"return",
+	"throw",
+	"typeof",
+	"void",
+	"yield",
+]);
+
+const SQL_KEYWORDS =
+	/\b(?:SELECT\b[\s\S]*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/;
+
+const SQL_STRING_CONCAT =
+	/["']\s*(?:SELECT\b[^"']*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^"']*["']\s*\+/;
+
+function isTaggedTemplatePrefix(prefix: string): boolean {
+	if (!prefix) return false;
+	const match = /([A-Za-z_$][\w$]*)(?:\s*<[^`\n]+>)?\s*$/.exec(prefix);
+	if (!match?.[1]) return false;
+	return !NON_TAG_KEYWORDS.has(match[1]);
+}
+
+function hasRawSqlInterpolation(content: string): boolean {
+	if (SQL_STRING_CONCAT.test(content)) return true;
+	const templatePattern = /([A-Za-z_$][\w$]*(?:\s*<[^`\n]+>)?\s*)?`([^`]*)`/g;
+	for (const match of content.matchAll(templatePattern)) {
+		const prefix = match[1] ?? "";
+		const body = match[2] ?? "";
+		if (isTaggedTemplatePrefix(prefix)) continue;
+		if (/\$\{[^}]+\}/.test(body) && SQL_KEYWORDS.test(body)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function extractAddedLines(
 	diff: string,
 ): Array<{ file: string; line: number; content: string }> {
@@ -190,9 +234,6 @@ export function comprehensiveReview(
 
 	// ── Deterministic security checks ───────────────────────────────────
 
-	const SQL_INTERPOLATION =
-		/(?:`[^`]*\b(?:SELECT\b[^`]*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^`]*\$\{[^}]+\}|["']\s*(?:SELECT\b[^"']*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^"']*["']\s*\+)/i;
-
 	for (const line of addedLines) {
 		for (const secret of checkSecrets(line.file, line.content)) {
 			findings.push({
@@ -208,7 +249,7 @@ export function comprehensiveReview(
 		if (
 			!line.file.includes(".test.") &&
 			!line.file.includes("__tests__") &&
-			SQL_INTERPOLATION.test(line.content)
+			hasRawSqlInterpolation(line.content)
 		) {
 			findings.push({
 				severity: "important",

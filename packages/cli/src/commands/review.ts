@@ -4,9 +4,12 @@ import {
 	type ComprehensiveReviewResult,
 	checkAIAvailability,
 	comprehensiveReview,
+	type Finding,
 	getChangedFiles,
 	getDiff,
 	recordFeedbackWithCompression,
+	runPipeline,
+	systemProcess,
 } from "@mainahq/core";
 import { Command } from "commander";
 import { processEnv } from "../env";
@@ -27,7 +30,7 @@ interface ReviewActionResult {
 	result?: ComprehensiveReviewResult;
 }
 
-interface ReviewDeps {
+export interface ReviewDeps {
 	getDiff: (
 		ref1: string | undefined,
 		ref2: string | undefined,
@@ -38,12 +41,14 @@ interface ReviewDeps {
 		cwd: string,
 	) => Promise<string[]>;
 	comprehensiveReview: typeof comprehensiveReview;
+	runPipeline?: typeof runPipeline;
 }
 
 const defaultDeps: ReviewDeps = {
 	getDiff,
 	getChangedFiles,
 	comprehensiveReview,
+	runPipeline,
 };
 
 // ── Display ─────────────────────────────────────────────────────────────────
@@ -141,7 +146,7 @@ function displayReview(result: ComprehensiveReviewResult): void {
 
 // ── Core Action ─────────────────────────────────────────────────────────────
 
-async function reviewAction(
+export async function reviewAction(
 	options: ReviewActionOptions,
 	deps: ReviewDeps = defaultDeps,
 ): Promise<ReviewActionResult> {
@@ -173,12 +178,45 @@ async function reviewAction(
 		}
 	}
 
+	// Run verify pipeline checks so clean changes can reach READY and verify
+	// findings flow into the verdict rather than always stopping at INCOMPLETE.
+	let pipelineFindings: Finding[] | undefined;
+	let securityChecked = false;
+	if (deps.runPipeline && files.length > 0) {
+		const pipelineResult = await deps.runPipeline({
+			files,
+			baseBranch: base,
+			cwd,
+			mainaDir: join(cwd, ".maina"),
+			env: process.env,
+			process: systemProcess,
+		});
+		const syntaxFindings: Finding[] =
+			!pipelineResult.syntaxPassed && pipelineResult.syntaxErrors
+				? pipelineResult.syntaxErrors.map((e) => ({
+						file: e.file,
+						line: e.line,
+						column: e.column,
+						severity: "error" as const,
+						tool: "syntax-guard",
+						message: e.message,
+					}))
+				: [];
+		const combined = [...syntaxFindings, ...pipelineResult.findings];
+		if (pipelineResult.status !== "skipped" || combined.length > 0) {
+			pipelineFindings = combined;
+			securityChecked = pipelineResult.status !== "skipped";
+		}
+	}
+
 	// Run comprehensive review
 	const result = deps.comprehensiveReview({
 		diff,
 		files: files.map((f) => join(cwd, f)),
 		repoRoot: cwd,
 		planContent,
+		...(pipelineFindings !== undefined ? { pipelineFindings } : {}),
+		...(securityChecked ? { securityChecked } : {}),
 	});
 
 	return { reviewed: true, result };

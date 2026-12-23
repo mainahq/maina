@@ -171,7 +171,7 @@ afterAll(() => {
 
 // ── Import the module under test AFTER mocks ─────────────────────────────────
 
-const { commitAction } = await import("../commit");
+const { commitAction, commitCommand } = await import("../commit");
 type CommitDepsType = CommitDeps;
 
 // Mock git commit dependency
@@ -631,5 +631,42 @@ describe("CommitGate", () => {
 		expect(recordedOutcomes.length).toBeGreaterThanOrEqual(1);
 		const lastOutcome = recordedOutcomes.at(-1);
 		expect(lastOutcome?.outcome.accepted).toBe(false);
+	});
+
+	test("should set non-zero exit code when non-JSON commit aborts (#712)", async () => {
+		const prev = process.exitCode;
+		try {
+			mockStagedFiles = [];
+			process.exitCode = 0;
+			await commitCommand({ ...mockDeps }).parseAsync(["-m", "wip"], {
+				from: "user",
+			});
+			expect(process.exitCode).toBe(1);
+
+			mockStagedFiles = ["src/bad.ts"];
+			mockPipelineResult = {
+				...mockPipelineResult,
+				passed: false,
+				syntaxPassed: false,
+			};
+			process.exitCode = 0;
+			await commitCommand({ ...mockDeps }).parseAsync(["-m", "wip"], {
+				from: "user",
+			});
+			expect(process.exitCode).toBe(1);
+
+			mockPipelineResult = {
+				...mockPipelineResult,
+				passed: true,
+				syntaxPassed: true,
+			};
+			process.exitCode = 0;
+			await commitCommand({ ...mockDeps }).parseAsync(["-m", "feat: ok"], {
+				from: "user",
+			});
+			expect(process.exitCode).toBe(0);
+		} finally {
+			process.exitCode = prev;
+		}
 	});
 });
