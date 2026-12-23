@@ -1543,6 +1543,7 @@ function gitClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	)
 		ctx.out.add("gate.self_override");
 	if (sub === UNKNOWN_WORD) ctx.out.add("shell.opaque");
+	else if (sub === "add" || sub === "stage") gitAdd(rest, dir, ctx);
 	else if (sub === "push") gitPush(rest, ctx);
 	else if (sub === "reset" && rest.includes("--hard"))
 		ctx.out.add("git.discard");
@@ -1574,6 +1575,35 @@ function gitClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	else if (sub === "filter-branch") ctx.out.add("git.discard");
 	else if (sub === "update-ref" && rest.includes("-d"))
 		ctx.out.add("git.discard");
+}
+
+/** `git add` on secret files stages them into git history (cloud #361). */
+function gitAdd(
+	rest: readonly string[],
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	let afterDashDash = false;
+	for (let i = 0; i < rest.length; i++) {
+		const a = rest[i] as string;
+		if (!afterDashDash && a === "--") {
+			afterDashDash = true;
+			continue;
+		}
+		if (!afterDashDash && a.startsWith("-")) {
+			if (a === "--pathspec-from-file") {
+				const f = rest[i + 1];
+				if (f !== undefined && f !== UNKNOWN_WORD && f !== "-")
+					readTargets(f, cwd, ctx);
+				i++;
+			} else if (a.startsWith("--pathspec-from-file=")) {
+				const f = a.slice("--pathspec-from-file=".length);
+				if (f !== "" && f !== "-") readTargets(f, cwd, ctx);
+			}
+			continue;
+		}
+		if (a !== UNKNOWN_WORD) readTargets(a, cwd, ctx);
+	}
 }
 
 /**
@@ -2071,7 +2101,114 @@ function onlyOptions(tokens: readonly string[]): boolean {
 	});
 }
 
-function fetchClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
+type FetchTool = "curl" | "wget" | "http";
+
+const CURL_DATA_FLAGS: ReadonlySet<string> = new Set([
+	"-d",
+	"--data",
+	"--data-ascii",
+	"--data-binary",
+	"--data-urlencode",
+	"--json",
+]);
+
+const CURL_FORM_FLAGS: ReadonlySet<string> = new Set(["-F", "--form"]);
+
+const CURL_FILE_FLAGS: ReadonlySet<string> = new Set([
+	"-T",
+	"--upload-file",
+	"-K",
+	"--config",
+]);
+
+const WGET_FILE_FLAGS: ReadonlySet<string> = new Set([
+	"--post-file",
+	"--body-file",
+	"--input-file",
+]);
+
+/** Curl short flags that consume the remainder of the token or the next argv word. */
+const CURL_SHORT_VALUE_FLAGS: ReadonlySet<string> = new Set([
+	"d",
+	"F",
+	"T",
+	"K",
+	"o",
+	"H",
+	"X",
+	"u",
+	"A",
+	"e",
+	"b",
+	"c",
+	"m",
+	"w",
+	"r",
+	"x",
+	"E",
+	"U",
+]);
+
+function checkCurlAtTarget(
+	value: string,
+	allowNamed: boolean,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	if (value.startsWith("@")) {
+		const file = value.slice(1);
+		if (file && file !== "-") readTargets(file, cwd, ctx);
+		return;
+	}
+	if (!allowNamed) return;
+	// `--data-urlencode name@file`, `-F k=@file`, `-F k=<file`, `gh api -F k=@file`
+	const formFile = value.match(/^[^=]+=[@<]([^;]+)/);
+	if (formFile?.[1] && formFile[1] !== "-") {
+		readTargets(formFile[1], cwd, ctx);
+		return;
+	}
+	const at = value.indexOf("@");
+	if (at > 0) {
+		const file = value.slice(at + 1);
+		if (file && file !== "-") readTargets(file, cwd, ctx);
+	}
+}
+
+function handleCurlShortCluster(
+	token: string,
+	nextVal: string | null | undefined,
+	cwd: string | null,
+	ctx: ShellCtx,
+	record: (target: string) => void,
+): { consumedNext: boolean; sawOutput: boolean } {
+	for (let j = 1; j < token.length; j++) {
+		const ch = token[j] as string;
+		if (!CURL_SHORT_VALUE_FLAGS.has(ch)) continue;
+		const hasInline = j + 1 < token.length;
+		const val = hasInline ? token.slice(j + 1) : nextVal;
+		const consumedNext = !hasInline && nextVal !== undefined;
+		if (ch === "o") {
+			if (val != null) record(val);
+			return { consumedNext, sawOutput: true };
+		}
+		if (ch === "d") {
+			if (val != null) checkCurlAtTarget(val, false, cwd, ctx);
+		} else if (ch === "F") {
+			if (val != null) checkCurlAtTarget(val, true, cwd, ctx);
+		} else if (ch === "T" || ch === "K") {
+			if (val != null && val !== "-") readTargets(val, cwd, ctx);
+		}
+		return { consumedNext, sawOutput: false };
+	}
+	return { consumedNext: false, sawOutput: false };
+}
+
+function fetchClassifier(
+	args: Argv,
+	cwd: string | null,
+	ctx: ShellCtx,
+	tool: FetchTool = "curl",
+): void {
 	ctx.out.add("network.fetch");
 	// Record where the fetch writes, for a later `sh <that file>`, and flag a
 	// write outside the workspace.
@@ -2091,14 +2228,72 @@ function fetchClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	let sawOutput = false;
 	for (let i = 0; i < args.length; i++) {
 		const a = args[i]?.text;
+		if (a == null) continue;
 		if (a === "-o" || a === "--output" || a === "--output-document") {
 			const target = args[i + 1]?.text;
 			if (target != null) record(target);
 			sawOutput = true;
-		} else if (a != null && /^--output(-document)?=/.test(a)) {
+			i++;
+		} else if (/^--output(-document)?=/.test(a)) {
 			record(a.slice(a.indexOf("=") + 1));
 			sawOutput = true;
-		} else if (a === "-O") sawOutput = true;
+		} else if (a === "-O") {
+			sawOutput = true;
+		} else if (tool === "curl") {
+			if (CURL_DATA_FLAGS.has(a)) {
+				const val = args[i + 1]?.text;
+				if (val != null)
+					checkCurlAtTarget(val, a === "--data-urlencode", cwd, ctx);
+				i++;
+			} else if (/^--(data(-ascii|-binary|-urlencode)?|json)=/.test(a)) {
+				const eq = a.indexOf("=");
+				checkCurlAtTarget(
+					a.slice(eq + 1),
+					a.startsWith("--data-urlencode="),
+					cwd,
+					ctx,
+				);
+			} else if (CURL_FORM_FLAGS.has(a)) {
+				const val = args[i + 1]?.text;
+				if (val != null) checkCurlAtTarget(val, true, cwd, ctx);
+				i++;
+			} else if (a.startsWith("--form=")) {
+				checkCurlAtTarget(a.slice("--form=".length), true, cwd, ctx);
+			} else if (CURL_FILE_FLAGS.has(a)) {
+				const val = args[i + 1]?.text;
+				if (val != null && val !== "-") readTargets(val, cwd, ctx);
+				i++;
+			} else if (/^--(upload-file|config)=/.test(a)) {
+				const val = a.slice(a.indexOf("=") + 1);
+				if (val && val !== "-") readTargets(val, cwd, ctx);
+			} else if (a.startsWith("-") && !a.startsWith("--") && a.length > 1) {
+				const handled = handleCurlShortCluster(
+					a,
+					args[i + 1]?.text,
+					cwd,
+					ctx,
+					record,
+				);
+				if (handled.sawOutput) sawOutput = true;
+				if (handled.consumedNext) i++;
+			}
+		} else if (tool === "wget") {
+			if (WGET_FILE_FLAGS.has(a)) {
+				const val = args[i + 1]?.text;
+				if (val != null && val !== "-") readTargets(val, cwd, ctx);
+				i++;
+			} else if (/^--(post-file|body-file|input-file)=/.test(a)) {
+				const val = a.slice(a.indexOf("=") + 1);
+				if (val && val !== "-") readTargets(val, cwd, ctx);
+			}
+		} else if (
+			tool === "http" &&
+			!a.startsWith("-") &&
+			!/^[a-z]+:\/\//i.test(a)
+		) {
+			// `http POST https://example.com @.env`, `field@.env`, `field=@.env`
+			checkCurlAtTarget(a, true, cwd, ctx);
+		}
 	}
 	// `wget URL` with no output flag saves to the URL's basename; only a
 	// script-shaped name matters for the download-then-run check.
@@ -2172,11 +2367,16 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 	doas: (_args, _cwd, ctx) => ctx.out.add("privilege.escalate"),
 	su: (_args, _cwd, ctx) => ctx.out.add("privilege.escalate"),
 	pkexec: (_args, _cwd, ctx) => ctx.out.add("privilege.escalate"),
+	tar: tarClassifier,
 	dd: (args, cwd, ctx) => {
 		// `dd of=$T`: an output the gate cannot resolve (#455).
 		if (args.some((a) => a.text === null && a.raw.startsWith("of=")))
 			ctx.out.add("shell.opaque");
 		for (const a of literalArgs(args)) {
+			if (a.startsWith("if=")) {
+				readTargets(a.slice(3), cwd, ctx);
+				continue;
+			}
 			if (!a.startsWith("of=")) continue;
 			const target = a.slice(3);
 			if (isBlockDevice(target)) ctx.out.add("system.destructive");
@@ -2395,10 +2595,11 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 	},
 	pg_dump: (args, _cwd, ctx) => productionDbConn(args, ctx),
 	// Remote code / network.
-	curl: fetchClassifier,
-	wget: fetchClassifier,
-	http: fetchClassifier,
-	httpie: fetchClassifier,
+	curl: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, "curl"),
+	wget: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, "wget"),
+	http: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, "http"),
+	httpie: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, "http"),
+	https: (args, cwd, ctx) => fetchClassifier(args, cwd, ctx, "http"),
 	source: sourceClassifier,
 	".": sourceClassifier,
 };
@@ -2557,7 +2758,58 @@ function dockerClassifier(
 	for (const c of classifyDocker(args.map((a) => a.text))) ctx.out.add(c);
 }
 
-function ghClassifier(args: Argv, _cwd: string | null, ctx: ShellCtx): void {
+function scanGhFileFlags(
+	args: Argv,
+	directFlags: ReadonlySet<string>,
+	atFlags: ReadonlySet<string>,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	for (let i = 0; i < args.length; i++) {
+		const a = args[i]?.text;
+		if (a == null) continue;
+		if (directFlags.has(a)) {
+			const f = args[i + 1]?.text;
+			if (f != null && f !== "-") readTargets(f, cwd, ctx);
+			i++;
+			continue;
+		}
+		if (atFlags.has(a)) {
+			const v = args[i + 1]?.text;
+			if (v != null) checkCurlAtTarget(v, true, cwd, ctx);
+			i++;
+			continue;
+		}
+		const eq = a.indexOf("=");
+		if (eq > 0) {
+			const flag = a.slice(0, eq);
+			const val = a.slice(eq + 1);
+			if (directFlags.has(flag) && val && val !== "-")
+				readTargets(val, cwd, ctx);
+			else if (atFlags.has(flag) && val) checkCurlAtTarget(val, true, cwd, ctx);
+			continue;
+		}
+		if (a.length > 2 && a.startsWith("-") && !a.startsWith("--")) {
+			const short = a.slice(0, 2);
+			const tail = a.slice(2);
+			if (directFlags.has(short) && tail !== "-") readTargets(tail, cwd, ctx);
+			else if (atFlags.has(short)) checkCurlAtTarget(tail, true, cwd, ctx);
+		}
+	}
+}
+
+const GH_BODY_FILE_FLAGS: ReadonlySet<string> = new Set(["-F", "--body-file"]);
+const GH_SECRET_FILE_FLAGS: ReadonlySet<string> = new Set(["-f", "--file"]);
+const GH_GIST_ADD_FLAGS: ReadonlySet<string> = new Set(["-a", "--add"]);
+const GH_API_DIRECT_FLAGS: ReadonlySet<string> = new Set(["--input"]);
+const GH_API_FIELD_FLAGS: ReadonlySet<string> = new Set([
+	"-f",
+	"-F",
+	"--raw-field",
+	"--field",
+]);
+
+function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	const p = positional(args);
 	if (p[0] === "release" && (p[1] === "create" || p[1] === "upload"))
 		ctx.out.add("package.publish");
@@ -2566,14 +2818,132 @@ function ghClassifier(args: Argv, _cwd: string | null, ctx: ShellCtx): void {
 	// Deleting a hosted repository takes every ref, issue and release with it (#579).
 	if (p[0] === "repo" && p[1] === "delete" && !asksForHelp(args))
 		ctx.out.add("git.discard");
-	if (p[0] === "api" && ghApiDeletesRepo(literalArgs(args)))
-		ctx.out.add("git.discard");
+	if (p[0] === "api") {
+		if (ghApiDeletesRepo(literalArgs(args))) ctx.out.add("git.discard");
+		scanGhFileFlags(args, GH_API_DIRECT_FLAGS, GH_API_FIELD_FLAGS, cwd, ctx);
+	}
 	if (
 		p[0] === "auth" &&
 		p[1] === "status" &&
 		literalArgs(args).includes("--show-token")
 	)
 		ctx.out.add("secrets.read");
+	if (p[0] === "gist" && p[1] === "create") {
+		const files = commandWords(
+			args,
+			GH_GIST_CREATE_VALUE_OPTIONS,
+			args.length,
+		).slice(2);
+		for (const file of files) readTargets(file, cwd, ctx);
+	}
+	if (p[0] === "gist" && p[1] === "edit") {
+		scanGhFileFlags(args, GH_GIST_ADD_FLAGS, new Set(), cwd, ctx);
+	}
+	if ((p[0] === "secret" || p[0] === "variable") && p[1] === "set") {
+		scanGhFileFlags(args, GH_SECRET_FILE_FLAGS, new Set(), cwd, ctx);
+	}
+	if (
+		(p[0] === "issue" || p[0] === "pr") &&
+		(p[1] === "create" || p[1] === "comment" || p[1] === "edit")
+	) {
+		scanGhFileFlags(args, GH_BODY_FILE_FLAGS, new Set(), cwd, ctx);
+	}
+}
+
+const GH_GIST_CREATE_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"-d",
+	"--desc",
+	"-f",
+	"--filename",
+]);
+
+const TAR_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"--exclude",
+	"--exclude-tag",
+	"--exclude-tag-all",
+	"--exclude-tag-under",
+	"--exclude-from",
+	"-X",
+	"--listed-incremental",
+	"-g",
+	"-V",
+	"--label",
+	"-b",
+	"--blocking-factor",
+	"-I",
+	"--use-compress-program",
+	"-L",
+	"--tape-length",
+	"--transform",
+	"--xform",
+	"--strip-components",
+	"--mode",
+	"--owner",
+	"--group",
+	"--mtime",
+]);
+
+/** Archive creation/append/update reads its input operands. */
+function tarClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
+	const startingCwd = cwd;
+	let dir = cwd;
+	let creating = false;
+	let afterDashDash = false;
+	let archive: string | undefined;
+	const operands: string[] = [];
+	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
+	for (let i = 0; i < words.length; i++) {
+		const a = words[i] as string;
+		const isOldBundle = !afterDashDash && i === 0 && /^[A-Za-z]+$/.test(a);
+		if (!afterDashDash && a === "--") {
+			afterDashDash = true;
+			continue;
+		}
+		if (!afterDashDash && (a === "-C" || a === "--directory")) {
+			const next = words[i + 1];
+			dir =
+				next === undefined || next === UNKNOWN_WORD
+					? null
+					: resolvePath(next, dir, ctx.gate.home);
+			i++;
+		} else if (!afterDashDash && a.startsWith("--directory=")) {
+			dir = resolvePath(a.slice("--directory=".length), dir, ctx.gate.home);
+		} else if (!afterDashDash && (a === "-f" || a === "--file")) {
+			archive = words[i + 1];
+			i++;
+		} else if (!afterDashDash && a.startsWith("--file=")) {
+			archive = a.slice("--file=".length);
+		} else if (!afterDashDash && (a === "-T" || a === "--files-from")) {
+			const f = words[i + 1];
+			if (f !== undefined && f !== UNKNOWN_WORD && f !== "-")
+				readTargets(f, dir, ctx);
+			i++;
+		} else if (!afterDashDash && a.startsWith("--files-from=")) {
+			readTargets(a.slice("--files-from=".length), dir, ctx);
+		} else if (!afterDashDash && TAR_VALUE_OPTIONS.has(a)) {
+			i++;
+		} else if (
+			!afterDashDash &&
+			(isOldBundle || (a.startsWith("-") && !a.startsWith("--")))
+		) {
+			const flags = isOldBundle ? a : a.slice(1);
+			if (/[cru]/.test(flags)) creating = true;
+			if (flags.endsWith("f")) {
+				archive = words[i + 1];
+				i++;
+			}
+		} else if (!afterDashDash && a.startsWith("--")) {
+			if (a === "--create" || a === "--append" || a === "--update")
+				creating = true;
+		} else if (a !== UNKNOWN_WORD) {
+			operands.push(a);
+		}
+	}
+	if (creating) {
+		if (archive !== undefined && archive !== UNKNOWN_WORD && archive !== "-")
+			writeTargets([archive], startingCwd, ctx);
+		for (const op of operands) readTargets(op, dir, ctx);
+	}
 }
 
 /** `repos/<owner>/<repo>` itself, optionally as a full API URL: the repository, not a sub-resource. */
