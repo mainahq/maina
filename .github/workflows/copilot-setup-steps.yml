@@ -1,0 +1,90 @@
+# What Copilot gets before it starts work here: Maina's MCP server, so its
+# pull request reviews can call `verify`, `impact` and `review_triage`.
+# Copilot only uses this file from the default branch, and only a job with
+# this exact name.
+#
+# The server runs from a separate clone of v1/main, never from the pull
+# request. The pull request's own dependencies are not installed: CI
+# type-checks and tests it.
+name: Copilot setup steps
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/copilot-setup-steps.yml]
+  pull_request:
+    paths: [.github/workflows/copilot-setup-steps.yml]
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Copilot chooses the checkout depth. A diff needs the base branch and
+      # the history back to where the pull request left it. origin/HEAD is what
+      # Maina compares with when a call names no base.
+      - name: Fetch branches and history
+        run: |
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --unshallow --no-tags origin
+          fi
+          git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+          git remote set-head origin v1/main
+
+      - name: Get Maina from v1/main
+        id: maina
+        run: |
+          git clone --depth 1 --branch v1/main https://github.com/mainahq/maina "$HOME/maina-tools"
+          echo "bun-version=$(cat "$HOME/maina-tools/.bun-version")" >> "$GITHUB_OUTPUT"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.maina.outputs.bun-version }}
+
+      # The settings name this command, so paths and flags stay in this file.
+      # Bun reads bunfig.toml and .env from the folder it starts in, which is
+      # the pull request; the two flags stop that. `impact` writes its index
+      # to .maina/graph, which must not end up in a commit. `verify` prefers
+      # tools in the repository's node_modules to its own, so the server does
+      # not start for a pull request that commits one. The server gets an
+      # empty environment and a PATH with only what the three tools need, so
+      # `verify` skips every other checker.
+      - name: Install the maina-mcp command
+        run: |
+          echo '.maina/graph/' >> .git/info/exclude
+          cd "$HOME/maina-tools"
+          bun install --frozen-lockfile --ignore-scripts
+          mkdir bin
+          ln -s "$(command -v git)" "$(command -v node)" ../node_modules/.bin/biome bin/
+          : > bin/bunfig.toml
+          sudo tee /usr/local/bin/maina-mcp > /dev/null <<EOF
+          #!/bin/sh
+          PATH="$PWD/bin"
+          export PATH
+          cd "$GITHUB_WORKSPACE" || exit 1
+          committed=\$(git ls-files ':(icase)*node_modules*') || exit 1
+          if [ -n "\$committed" ]; then
+            echo "maina-mcp: this pull request commits node_modules; not starting" >&2
+            exit 1
+          fi
+          exec /usr/bin/env -i HOME="$HOME" PATH="\$PATH" "$(command -v bun)" --no-env-file --config="$PWD/bin/bunfig.toml" "$PWD/packages/cli/src/index.ts" --mcp "\$@"
+          EOF
+          sudo chmod +x /usr/local/bin/maina-mcp
+
+      # A broken server would only show up as a review that used no tools.
+      - name: Check that Biome and the server's tools are there
+        run: |
+          env -i PATH="$HOME/maina-tools/bin" biome --version
+          {
+            echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"setup","version":"1"}}}'
+            echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+            echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+            sleep 5
+          } | timeout 30 maina-mcp --tools verify,impact,review_triage \
+            | jq -se '[.[] | select(.id == 2) | .result.tools[] | select(.annotations.readOnlyHint) | .name] | sort == ["impact", "review_triage", "verify"]'
