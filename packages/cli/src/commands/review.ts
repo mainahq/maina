@@ -4,9 +4,12 @@ import {
 	type ComprehensiveReviewResult,
 	checkAIAvailability,
 	comprehensiveReview,
+	type Finding,
 	getChangedFiles,
 	getDiff,
 	recordFeedbackWithCompression,
+	runPipeline,
+	systemProcess,
 } from "@mainahq/core";
 import { Command } from "commander";
 import { processEnv } from "../env";
@@ -27,7 +30,7 @@ interface ReviewActionResult {
 	result?: ComprehensiveReviewResult;
 }
 
-interface ReviewDeps {
+export interface ReviewDeps {
 	getDiff: (
 		ref1: string | undefined,
 		ref2: string | undefined,
@@ -38,12 +41,14 @@ interface ReviewDeps {
 		cwd: string,
 	) => Promise<string[]>;
 	comprehensiveReview: typeof comprehensiveReview;
+	runPipeline?: typeof runPipeline;
 }
 
 const defaultDeps: ReviewDeps = {
 	getDiff,
 	getChangedFiles,
 	comprehensiveReview,
+	runPipeline,
 };
 
 // ── Display ─────────────────────────────────────────────────────────────────
@@ -133,13 +138,15 @@ function displayReview(result: ComprehensiveReviewResult): void {
 			? "READY"
 			: result.verdict === "with-fixes"
 				? "WITH FIXES"
-				: "NOT READY";
+				: result.verdict === "incomplete"
+					? "INCOMPLETE"
+					: "NOT READY";
 	log.info(`Verdict: ${verdictIcon} — ${result.verdictReason}`);
 }
 
 // ── Core Action ─────────────────────────────────────────────────────────────
 
-async function reviewAction(
+export async function reviewAction(
 	options: ReviewActionOptions,
 	deps: ReviewDeps = defaultDeps,
 ): Promise<ReviewActionResult> {
@@ -171,12 +178,52 @@ async function reviewAction(
 		}
 	}
 
+	// Pass verify findings into comprehensiveReview, but only treat full security
+	// checks as having run when `semgrep` or `ai-review` actually ran unskipped.
+	let pipelineFindings: Finding[] | undefined;
+	let securityChecked = false;
+	let aiReviewed = false;
+	if (deps.runPipeline && files.length > 0) {
+		const pipelineResult = await deps.runPipeline({
+			files,
+			baseBranch: base,
+			cwd,
+			mainaDir: join(cwd, ".maina"),
+			env: process.env,
+			process: systemProcess,
+		});
+		const syntaxFindings: Finding[] =
+			!pipelineResult.syntaxPassed && pipelineResult.syntaxErrors
+				? pipelineResult.syntaxErrors.map((e) => ({
+						file: e.file,
+						line: e.line,
+						column: e.column,
+						severity: "error" as const,
+						tool: "syntax-guard",
+						message: e.message,
+					}))
+				: [];
+		const combined = [...syntaxFindings, ...pipelineResult.findings];
+		if (combined.length > 0) {
+			pipelineFindings = combined;
+		}
+		aiReviewed = pipelineResult.tools.some(
+			(t) => t.tool === "ai-review" && !t.skipped,
+		);
+		securityChecked = pipelineResult.tools.some(
+			(t) => (t.tool === "semgrep" || t.tool === "ai-review") && !t.skipped,
+		);
+	}
+
 	// Run comprehensive review
 	const result = deps.comprehensiveReview({
 		diff,
 		files: files.map((f) => join(cwd, f)),
 		repoRoot: cwd,
 		planContent,
+		...(pipelineFindings !== undefined ? { pipelineFindings } : {}),
+		...(securityChecked ? { securityChecked: true } : {}),
+		...(aiReviewed ? { aiReviewed: true } : {}),
 	});
 
 	return { reviewed: true, result };

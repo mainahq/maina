@@ -1,4 +1,5 @@
 import { relative } from "node:path";
+import { checkSecrets } from "../verify/builtin";
 import type { Finding } from "../verify/diff-filter";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -41,7 +42,7 @@ export interface ComprehensiveReviewResult {
 		ratio: string;
 		gaps: string[];
 	};
-	verdict: "ready" | "with-fixes" | "not-ready";
+	verdict: "ready" | "with-fixes" | "not-ready" | "incomplete";
 	verdictReason: string;
 }
 
@@ -51,9 +52,57 @@ export interface ComprehensiveReviewOptions {
 	repoRoot: string;
 	planContent?: string | null;
 	pipelineFindings?: Finding[];
+	/** Set when an AI model actually reviewed the diff. */
+	aiReviewed?: boolean;
+	/** Set when a security/verify pipeline scan ran on the change. */
+	securityChecked?: boolean;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+const NON_TAG_KEYWORDS: ReadonlySet<string> = new Set([
+	"await",
+	"case",
+	"default",
+	"delete",
+	"do",
+	"else",
+	"export",
+	"in",
+	"of",
+	"return",
+	"throw",
+	"typeof",
+	"void",
+	"yield",
+]);
+
+const SQL_KEYWORDS =
+	/\b(?:SELECT\b[\s\S]*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/;
+
+const SQL_STRING_CONCAT =
+	/(?:"\s*(?:SELECT\b[^"]*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^"]*"\s*\+|'\s*(?:SELECT\b[^']*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^']*'\s*\+)/;
+
+function isTaggedTemplatePrefix(prefix: string): boolean {
+	if (!prefix) return false;
+	const match = /([A-Za-z_$][\w$]*)(?:\s*<[^`\n]+>)?\s*$/.exec(prefix);
+	if (!match?.[1]) return false;
+	return !NON_TAG_KEYWORDS.has(match[1]);
+}
+
+function hasRawSqlInterpolation(content: string): boolean {
+	if (SQL_STRING_CONCAT.test(content)) return true;
+	const templatePattern = /([A-Za-z_$][\w$]*(?:\s*<[^`\n]+>)?\s*)?`([^`]*)`/g;
+	for (const match of content.matchAll(templatePattern)) {
+		const prefix = match[1] ?? "";
+		const body = match[2] ?? "";
+		if (isTaggedTemplatePrefix(prefix)) continue;
+		if (/\$\{[^}]+\}/.test(body) && SQL_KEYWORDS.test(body)) {
+			return true;
+		}
+	}
+	return false;
+}
 
 function extractAddedLines(
 	diff: string,
@@ -183,6 +232,38 @@ export function comprehensiveReview(
 		}
 	}
 
+	// ── Deterministic security checks ───────────────────────────────────
+
+	for (const line of addedLines) {
+		for (const secret of checkSecrets(line.file, line.content)) {
+			findings.push({
+				severity: "critical",
+				category: "security",
+				file: line.file,
+				line: line.line,
+				issue: secret.message,
+				why: "Hardcoded secrets in source code can leak credentials.",
+				fix: "Move credentials to environment variables or a secret manager",
+			});
+		}
+		if (
+			!line.file.includes(".test.") &&
+			!line.file.includes("__tests__") &&
+			hasRawSqlInterpolation(line.content)
+		) {
+			findings.push({
+				severity: "important",
+				category: "security",
+				file: line.file,
+				line: line.line,
+				issue:
+					"Possible SQL injection from string interpolation or concatenation",
+				why: "Interpolating variables directly into SQL statements allows SQL injection.",
+				fix: "Use parameterized queries or prepared statements",
+			});
+		}
+	}
+
 	// ── Pipeline findings (from maina verify) ───────────────────────────
 
 	if (pipelineFindings && pipelineFindings.length > 0) {
@@ -234,13 +315,6 @@ export function comprehensiveReview(
 		archNotes.push(
 			`${throwCount} throw statement(s) found — consider Result<T,E> pattern`,
 		);
-	}
-
-	if (separationOk) {
-		strengths.push("Clean separation of concerns across packages");
-	}
-	if (errorHandlingOk) {
-		strengths.push("Consistent error handling (no throws in production)");
 	}
 
 	// ── Testing assessment ──────────────────────────────────────────────
@@ -318,7 +392,10 @@ export function comprehensiveReview(
 		(f) => f.severity === "important",
 	).length;
 
-	let verdict: "ready" | "with-fixes" | "not-ready";
+	const hasFullChecks =
+		options.aiReviewed === true || options.securityChecked === true;
+
+	let verdict: "ready" | "with-fixes" | "not-ready" | "incomplete";
 	let verdictReason: string;
 
 	if (criticalCount > 0) {
@@ -327,6 +404,10 @@ export function comprehensiveReview(
 	} else if (importantCount > 0) {
 		verdict = "with-fixes";
 		verdictReason = `${importantCount} important issue(s) should be addressed`;
+	} else if (!hasFullChecks) {
+		verdict = "incomplete";
+		verdictReason =
+			"Only fixed pattern checks ran (no semgrep security scan or AI model review ran)";
 	} else {
 		verdict = "ready";
 		verdictReason = "No critical or important issues found";
