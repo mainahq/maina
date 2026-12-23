@@ -136,7 +136,7 @@ const BUN_LOADERS: Readonly<Record<string, "ts" | "tsx" | "js" | "jsx">> = {
 };
 
 /** Parses a JSON or JSONC document after stripping any leading UTF-8 BOM. */
-export function parseJsonDocument(source: string): unknown {
+function parseJsonDocument(source: string): unknown {
 	return Bun.JSONC.parse(source.replace(/^\uFEFF/, ""));
 }
 
