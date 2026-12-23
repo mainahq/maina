@@ -215,7 +215,7 @@ const within = <T>(promise: Promise<T>, ms = 5000): Promise<T | "timeout"> =>
 
 /** A permission request line, as an agent sends it. */
 function permissionLine(
-	id: number | string,
+	id: number | string | null,
 	toolCall: Record<string, unknown>,
 	options: readonly PermissionOption[] = ONCE,
 ): string {
@@ -786,6 +786,103 @@ describe("proxy: what the agent asks the editor to do goes through the gate", ()
 			await editor.hangUp();
 			await within(proxy.done);
 		}
+	});
+
+	test("judges id: null requests and refuses invalid ids and JSON-RPC batches", async () => {
+		const pipes = editorPipes();
+		const fake = inProcessAgent();
+		const proxy = startProxy(
+			{ editor: pipes.io, agent: FAKE, root: ROOT, bridge },
+			{ spawn: fake.spawn },
+		);
+		const editor = rawEditor(pipes);
+		const { agent } = fake;
+		await openSession(editor, agent);
+
+		// 1. session/request_permission with id: null goes through the gate and drops allow_always
+		await agent.send(
+			permissionLine(null, {
+				toolCallId: "t-null-ask",
+				kind: "execute",
+				title: "run it",
+			}),
+		);
+		const ask = JSON.parse((await editor.next()) as string) as {
+			id: unknown;
+			params: RequestPermissionRequest;
+		};
+		expect(ask.id).toBeNull();
+		expect(ask.params.options.map((o) => o.kind)).toEqual([
+			"allow_once",
+			"reject_once",
+		]);
+		await editor.send(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: null,
+				result: { outcome: { outcome: "selected", optionId: "yes" } },
+			}),
+		);
+		expect(JSON.parse((await agent.next()) as string)).toMatchObject({
+			jsonrpc: "2.0",
+			id: null,
+			result: { outcome: { outcome: "selected", optionId: "yes" } },
+		});
+
+		// 2. terminal/create with id: null and a denied command is refused before reaching editor
+		await agent.send(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: null,
+				method: "terminal/create",
+				params: { sessionId: "s-1", command: "rm", args: ["-rf", ".maina"] },
+			}),
+		);
+		expect(JSON.parse((await agent.next()) as string)).toMatchObject({
+			jsonrpc: "2.0",
+			id: null,
+			error: { code: -32000 },
+		});
+
+		// 3. Invalid request id (boolean / object) is refused before reaching editor
+		for (const badId of [true, { bad: 1 }]) {
+			await agent.send(
+				JSON.stringify({
+					jsonrpc: "2.0",
+					id: badId,
+					method: "terminal/create",
+					params: { sessionId: "s-1", command: "ls" },
+				}),
+			);
+			expect(JSON.parse((await agent.next()) as string)).toMatchObject({
+				jsonrpc: "2.0",
+				id: null,
+				error: { code: -32000 },
+			});
+		}
+
+		// 4. JSON-RPC array batch is refused before reaching editor
+		await agent.send(
+			JSON.stringify([
+				{
+					jsonrpc: "2.0",
+					id: 1,
+					method: "terminal/create",
+					params: { sessionId: "s-1", command: "rm", args: ["-rf", ".maina"] },
+				},
+			]),
+		);
+		expect(JSON.parse((await agent.next()) as string)).toMatchObject({
+			jsonrpc: "2.0",
+			id: null,
+			error: { code: -32000 },
+		});
+
+		// None of steps 2-4 ever reached the editor.
+		expect(await editor.next(200)).toBe("timeout");
+
+		await editor.hangUp();
+		await within(proxy.done);
 	});
 });
 

@@ -134,18 +134,22 @@ const isRecord = (value: unknown): value is Json =>
 const str = (value: unknown): string | undefined =>
 	typeof value === "string" && value !== "" ? value : undefined;
 
-function parse(line: string): Json | undefined {
+function parseJson(line: string): unknown {
 	try {
-		const value: unknown = JSON.parse(line);
-		return isRecord(value) ? value : undefined;
+		return JSON.parse(line);
 	} catch {
 		return undefined;
 	}
 }
 
-/** A JSON-RPC id as a map key: `1` and `"1"` are different ids. */
+function parse(line: string): Json | undefined {
+	const value = parseJson(line);
+	return isRecord(value) ? value : undefined;
+}
+
+/** A JSON-RPC id as a map key: `1`, `"1"` and `null` are distinct ids. */
 const idKey = (id: unknown): string | undefined =>
-	typeof id === "string" || typeof id === "number"
+	typeof id === "string" || typeof id === "number" || id === null
 		? JSON.stringify(id)
 		: undefined;
 
@@ -675,8 +679,21 @@ export function fromAgent(
 	state: ProxyState,
 	line: string,
 ): Step {
-	const message = parse(line);
-	if (message === undefined) return forward(state, "editor", line);
+	const parsed = parseJson(line);
+	if (Array.isArray(parsed)) {
+		return {
+			state,
+			out: [
+				{
+					to: "agent",
+					line: refusalLine(null, "JSON-RPC batches are not supported"),
+				},
+			],
+		};
+	}
+	if (!isRecord(parsed)) return forward(state, "editor", line);
+	const message = parsed;
+	const hasId = Object.hasOwn(message, "id");
 	const key = idKey(message.id);
 	const method = str(message.method);
 
@@ -684,6 +701,12 @@ export function fromAgent(
 		const next =
 			key === undefined ? state : recordResponse(state, key, message);
 		return forward(next, "editor", line);
+	}
+	if (hasId && key === undefined) {
+		return {
+			state,
+			out: [{ to: "agent", line: refusalLine(null, "invalid request id") }],
+		};
 	}
 	if (method === "session/request_permission" && key !== undefined) {
 		try {
@@ -713,7 +736,7 @@ export function fromAgent(
 			};
 		}
 	}
-	if (method === "session/update" && key === undefined) {
+	if (method === "session/update" && !hasId) {
 		const params = isRecord(message.params) ? message.params : {};
 		return forward(recordUpdate(state, params), "editor", line);
 	}
