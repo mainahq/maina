@@ -81,7 +81,7 @@ const SQL_KEYWORDS =
 	/\b(?:SELECT\b[\s\S]*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/;
 
 const SQL_STRING_CONCAT =
-	/["']\s*(?:SELECT\b[^"']*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^"']*["']\s*\+/;
+	/(?:"\s*(?:SELECT\b[^"]*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^"]*"\s*\+|'\s*(?:SELECT\b[^']*\bFROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^']*'\s*\+)/;
 
 function isTaggedTemplatePrefix(prefix: string): boolean {
 	if (!prefix) return false;
@@ -393,9 +393,7 @@ export function comprehensiveReview(
 	).length;
 
 	const hasFullChecks =
-		options.aiReviewed === true ||
-		options.securityChecked === true ||
-		pipelineFindings !== undefined;
+		options.aiReviewed === true || options.securityChecked === true;
 
 	let verdict: "ready" | "with-fixes" | "not-ready" | "incomplete";
 	let verdictReason: string;
@@ -409,7 +407,7 @@ export function comprehensiveReview(
 	} else if (!hasFullChecks) {
 		verdict = "incomplete";
 		verdictReason =
-			"Only fixed pattern checks ran (no AI model or security scanner); run `maina verify` before marking ready";
+			"Only fixed pattern checks ran (no semgrep security scan or AI model review ran)";
 	} else {
 		verdict = "ready";
 		verdictReason = "No critical or important issues found";

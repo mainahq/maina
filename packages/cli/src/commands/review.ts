@@ -178,10 +178,11 @@ export async function reviewAction(
 		}
 	}
 
-	// Run verify pipeline checks so clean changes can reach READY and verify
-	// findings flow into the verdict rather than always stopping at INCOMPLETE.
+	// Pass verify findings into comprehensiveReview, but only treat full security
+	// checks as having run when `semgrep` or `ai-review` actually ran unskipped.
 	let pipelineFindings: Finding[] | undefined;
 	let securityChecked = false;
+	let aiReviewed = false;
 	if (deps.runPipeline && files.length > 0) {
 		const pipelineResult = await deps.runPipeline({
 			files,
@@ -203,10 +204,15 @@ export async function reviewAction(
 					}))
 				: [];
 		const combined = [...syntaxFindings, ...pipelineResult.findings];
-		if (pipelineResult.status !== "skipped" || combined.length > 0) {
+		if (combined.length > 0) {
 			pipelineFindings = combined;
-			securityChecked = pipelineResult.status !== "skipped";
 		}
+		aiReviewed = pipelineResult.tools.some(
+			(t) => t.tool === "ai-review" && !t.skipped,
+		);
+		securityChecked = pipelineResult.tools.some(
+			(t) => (t.tool === "semgrep" || t.tool === "ai-review") && !t.skipped,
+		);
 	}
 
 	// Run comprehensive review
@@ -216,7 +222,8 @@ export async function reviewAction(
 		repoRoot: cwd,
 		planContent,
 		...(pipelineFindings !== undefined ? { pipelineFindings } : {}),
-		...(securityChecked ? { securityChecked } : {}),
+		...(securityChecked ? { securityChecked: true } : {}),
+		...(aiReviewed ? { aiReviewed: true } : {}),
 	});
 
 	return { reviewed: true, result };

@@ -54,7 +54,7 @@ describe("comprehensiveReview (#713)", () => {
 		expect(result.verdictReason).toContain("Only fixed pattern checks ran");
 	});
 
-	test("reports ready when AI or security checks ran with no critical or important findings", () => {
+	test("reports incomplete when pipelineFindings are empty without semgrep or AI, and ready when securityChecked", () => {
 		const diff = [
 			"diff --git a/src/hello.ts b/src/hello.ts",
 			"--- a/src/hello.ts",
@@ -63,15 +63,24 @@ describe("comprehensiveReview (#713)", () => {
 			'+export const greeting = "hello";',
 		].join("\n");
 
-		const result = comprehensiveReview({
+		const incomplete = comprehensiveReview({
 			diff,
 			files: ["/repo/src/hello.ts"],
 			repoRoot: "/repo",
 			pipelineFindings: [],
 		});
+		expect(incomplete.verdict).toBe("incomplete");
+		expect(incomplete.verdictReason).toContain("semgrep");
+		expect(incomplete.verdictReason).not.toContain("maina verify");
 
-		expect(result.verdict).toBe("ready");
-		expect(result.strengths).toEqual([]);
+		const ready = comprehensiveReview({
+			diff,
+			files: ["/repo/src/hello.ts"],
+			repoRoot: "/repo",
+			securityChecked: true,
+		});
+		expect(ready.verdict).toBe("ready");
+		expect(ready.strengths).toEqual([]);
 	});
 
 	test("skips parameterized tagged templates and non-SQL prose while still flagging raw uppercase SQL", () => {
@@ -90,7 +99,7 @@ describe("comprehensiveReview (#713)", () => {
 			diff,
 			files: ["/repo/src/queries.ts"],
 			repoRoot: "/repo",
-			pipelineFindings: [],
+			securityChecked: true,
 		});
 
 		expect(safeResult.verdict).toBe("ready");
@@ -102,22 +111,23 @@ describe("comprehensiveReview (#713)", () => {
 			"diff --git a/src/unsafe.ts b/src/unsafe.ts",
 			"--- a/src/unsafe.ts",
 			"+++ b/src/unsafe.ts",
-			"@@ -0,0 +1,2 @@",
+			"@@ -0,0 +1,3 @@",
 			`+export const unsafe = \`DELETE FROM users WHERE id = \${id}\`;`,
 			'+export const concat = "INSERT INTO audit VALUES (" + entry;',
+			`+export const quotedSql = "SELECT * FROM users WHERE id = '" + id + "'";`,
 		].join("\n");
 
 		const unsafeResult = comprehensiveReview({
 			diff: unsafeDiff,
 			files: ["/repo/src/unsafe.ts"],
 			repoRoot: "/repo",
-			pipelineFindings: [],
+			securityChecked: true,
 		});
 
 		expect(unsafeResult.verdict).toBe("with-fixes");
 		expect(
 			unsafeResult.findings.filter((f) => f.issue.includes("SQL injection"))
 				.length,
-		).toBe(2);
+		).toBe(3);
 	});
 });

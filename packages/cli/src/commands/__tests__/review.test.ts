@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { comprehensiveReview } from "@mainahq/core";
+import { comprehensiveReview, type ToolReport } from "@mainahq/core";
 import { type ReviewDeps, reviewAction } from "../review";
 
 const CLEAN_DIFF = [
@@ -10,9 +10,19 @@ const CLEAN_DIFF = [
 	'+export const greeting = "hello";',
 ].join("\n");
 
+function tool(name: string, skipped: boolean): ToolReport {
+	return {
+		tool: name,
+		skipped,
+		findings: [],
+		duration: 1,
+	};
+}
+
 function makeDeps(
 	status: "passed" | "failed" | "skipped",
 	overrides: {
+		tools?: ToolReport[];
 		findings?: Array<{
 			file: string;
 			line: number;
@@ -43,7 +53,7 @@ function makeDeps(
 			...(overrides.syntaxErrors
 				? { syntaxErrors: overrides.syntaxErrors }
 				: {}),
-			tools: [],
+			tools: overrides.tools ?? [],
 			findings: overrides.findings ?? [],
 			hiddenCount: 0,
 			detectedTools: [],
@@ -55,16 +65,40 @@ function makeDeps(
 }
 
 describe("reviewAction verify pipeline wiring (#735)", () => {
-	test("reaches READY on clean changes when verify pipeline passes", async () => {
-		const res = await reviewAction(
-			{ cwd: "/repo" },
-			makeDeps("passed", { findings: [] }),
-		);
-		expect(res.reviewed).toBe(true);
-		expect(res.result?.verdict).toBe("ready");
+	test("reaches READY when non-skipped semgrep or ai-review ran cleanly", async () => {
+		for (const tools of [
+			[tool("biome", false), tool("semgrep", false), tool("ai-review", true)],
+			[tool("biome", false), tool("semgrep", true), tool("ai-review", false)],
+		]) {
+			const res = await reviewAction(
+				{ cwd: "/repo" },
+				makeDeps("passed", { tools, findings: [] }),
+			);
+			expect(res.reviewed).toBe(true);
+			expect(res.result?.verdict).toBe("ready");
+		}
 	});
 
-	test("marks NOT READY when verify pipeline finds errors or syntax fails", async () => {
+	test("stays INCOMPLETE when biome passes but semgrep and ai-review are skipped or absent", async () => {
+		for (const [status, tools] of [
+			[
+				"passed",
+				[tool("biome", false), tool("semgrep", true), tool("ai-review", true)],
+			],
+			["skipped", [tool("ruff", true)]],
+		] as const) {
+			const res = await reviewAction(
+				{ cwd: "/repo" },
+				makeDeps(status, { tools: [...tools], findings: [] }),
+			);
+			expect(res.reviewed).toBe(true);
+			expect(res.result?.verdict).toBe("incomplete");
+			expect(res.result?.verdictReason).toContain("semgrep");
+			expect(res.result?.verdictReason).not.toContain("maina verify");
+		}
+	});
+
+	test("marks NOT READY when verify pipeline finds errors or syntax fails even with scanners skipped", async () => {
 		const syntaxFail = await reviewAction(
 			{ cwd: "/repo" },
 			makeDeps("failed", {
@@ -85,26 +119,18 @@ describe("reviewAction verify pipeline wiring (#735)", () => {
 		const lintFail = await reviewAction(
 			{ cwd: "/repo" },
 			makeDeps("failed", {
+				tools: [tool("biome", false), tool("semgrep", true)],
 				findings: [
 					{
 						file: "src/hello.ts",
 						line: 1,
 						severity: "error",
-						tool: "semgrep",
+						tool: "biome",
 						message: "Unsafe call",
 					},
 				],
 			}),
 		);
 		expect(lintFail.result?.verdict).toBe("not-ready");
-	});
-
-	test("stays INCOMPLETE when verify pipeline skips without findings", async () => {
-		const res = await reviewAction(
-			{ cwd: "/repo" },
-			makeDeps("skipped", { findings: [] }),
-		);
-		expect(res.reviewed).toBe(true);
-		expect(res.result?.verdict).toBe("incomplete");
 	});
 });
