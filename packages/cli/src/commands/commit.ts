@@ -607,7 +607,7 @@ export async function commitAction(
 
 // ── Commander Command ────────────────────────────────────────────────────────
 
-export function commitCommand(): Command {
+export function commitCommand(deps?: CommitDeps): Command {
 	return new Command("commit")
 		.description("Verify and commit staged changes")
 		.option("-m, --message <msg>", "Commit message")
@@ -620,12 +620,15 @@ export function commitCommand(): Command {
 				intro("maina commit");
 			}
 
-			const result = await commitAction({
-				message: options.message,
-				skip: options.skip,
-				noVerify: !options.verify, // Commander parses --no-verify as verify: false
-				json: options.json,
-			});
+			const result = await commitAction(
+				{
+					message: options.message,
+					skip: options.skip,
+					noVerify: !options.verify, // Commander parses --no-verify as verify: false
+					json: options.json,
+				},
+				deps,
+			);
 
 			if (options.json) {
 				const jsonOutput = {
@@ -647,6 +650,7 @@ export function commitCommand(): Command {
 				outro("Committed!");
 			} else {
 				outro(`Aborted: ${result.reason}`);
+				process.exitCode = exitCodeFromResult({ passed: false });
 			}
 		});
 }
