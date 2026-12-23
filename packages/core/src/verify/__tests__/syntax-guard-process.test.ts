@@ -119,6 +119,46 @@ describe("syntaxGuard over an injected ProcessPort", () => {
 		expect(result.error[0]?.message).toStartWith("Failed to run biome:");
 	});
 
+	test("biome format and lint/style diagnostics do not block syntaxGuard (#715)", async () => {
+		const proc = createFakeProcess({
+			[`biome ${BIOME_ARGS} src/a.ts`]: {
+				exitCode: 1,
+				stdout: JSON.stringify({
+					summary: { changed: 1, unchanged: 0, errors: 2, warnings: 0 },
+					diagnostics: [
+						{
+							severity: "error",
+							message: "Formatter would have printed the following content",
+							category: "format",
+							location: {
+								path: "src/a.ts",
+								start: { line: 1, column: 1 },
+								end: { line: 1, column: 1 },
+							},
+							advices: [],
+						},
+						{
+							severity: "error",
+							message:
+								"Template literals are preferred over string concatenation.",
+							category: "lint/style/useTemplate",
+							location: {
+								path: "src/a.ts",
+								start: { line: 2, column: 1 },
+								end: { line: 2, column: 5 },
+							},
+							advices: [],
+						},
+					],
+					command: "check",
+				}),
+			},
+		});
+
+		const result = await syntaxGuard(["src/a.ts"], root, undefined, proc);
+		expect(result.ok).toBe(true);
+	});
+
 	test("go vet stderr is parsed through the port", async () => {
 		const proc = createFakeProcess({
 			"go vet main.go": {
