@@ -14,6 +14,9 @@ import type { CommitDeps } from "../commit";
 // ── Mock State ───────────────────────────────────────────────────────────────
 
 let mockStagedFiles: string[] = ["src/index.ts"];
+/** Staged files that still exist; `undefined` means all of them do. */
+let mockCheckableFiles: string[] | undefined;
+let pipelineFiles: readonly string[] | undefined;
 let mockBranch = "main";
 let mockStatus: "passed" | "failed" | "skipped" | undefined;
 let mockPipelineResult = {
@@ -78,13 +81,17 @@ mock.module("@mainahq/core", () => ({
 		}),
 	},
 	getStagedFiles: async () => mockStagedFiles,
+	getCheckableStagedFiles: async () => mockCheckableFiles ?? mockStagedFiles,
 	getCurrentBranch: async () => mockBranch,
 	getDiff: async () => "+ some diff content",
 	// Core derives `status` (#328); most fixtures here only set `passed`.
-	runPipeline: async () => ({
-		status: mockStatus ?? (mockPipelineResult.passed ? "passed" : "failed"),
-		...mockPipelineResult,
-	}),
+	runPipeline: async (options: { files?: readonly string[] }) => {
+		pipelineFiles = options.files;
+		return {
+			status: mockStatus ?? (mockPipelineResult.passed ? "passed" : "failed"),
+			...mockPipelineResult,
+		};
+	},
 	runHooks: async () => mockHookResult,
 	generateCommitMessage: async () => null, // no AI in tests by default
 	checkAIAvailability: () => ({ available: true, method: "host-delegation" }),
@@ -196,6 +203,8 @@ beforeEach(() => {
 
 	// Reset mock state
 	mockStagedFiles = ["src/index.ts"];
+	mockCheckableFiles = undefined;
+	pipelineFiles = undefined;
 	mockBranch = "main";
 	mockStatus = undefined;
 	mockPipelineResult = {
@@ -253,6 +262,36 @@ describe("commit message format warning", () => {
 
 		expect(result.committed).toBe(true);
 		expect(loggedWarnings).toContain(FORMAT_WARNING);
+	});
+});
+
+describe("staged deletions (#724)", () => {
+	test("deleted files are not handed to the verify pipeline", async () => {
+		mockStagedFiles = ["src/gone.ts", "src/index.ts"];
+		mockCheckableFiles = ["src/index.ts"];
+
+		const result = await commitAction(
+			{ message: "fix(core): drop gone", cwd: tmpDir },
+			mockDeps,
+		);
+
+		expect(pipelineFiles).toEqual(["src/index.ts"]);
+		expect(result.committed).toBe(true);
+	});
+
+	test("a deletion-only commit still goes through, unverified", async () => {
+		mockStagedFiles = ["src/gone.ts"];
+		mockCheckableFiles = [];
+		mockStatus = "skipped";
+
+		const result = await commitAction(
+			{ message: "fix(core): drop gone", cwd: tmpDir },
+			mockDeps,
+		);
+
+		expect(pipelineFiles).toEqual([]);
+		expect(result.committed).toBe(true);
+		expect(trailerCalls).toBe(0);
 	});
 });
 

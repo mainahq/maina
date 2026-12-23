@@ -113,9 +113,9 @@ runs maina's own gate as a `PreToolUse` hook (`scripts/dogfood/hook.ts`): the
 Claude Code adapter and the fail-closed hook client from source, the same path
 as `maina hook --host claude PreToolUse`. The first call spawns the resident runtime; if it
 cannot answer in time, the rules-only gate runs in process and never allows.
-The hook only tightens: `ask` and `deny` are passed on, an `allow` stays silent
-so Claude Code's own permission flow applies, and it fails closed to `ask` if
-it cannot run. To override a deny, start Claude Code with
+Every verdict is passed on, `allow` included: when the gate allows a call,
+Claude Code does not show its own permission prompt for it. The hook fails
+closed to `ask` if it cannot run. To override a deny, start Claude Code with
 `MAINA_DOGFOOD_OVERRIDE=1` (denies become `ask`). The runtime appends its
 gate decisions to the decision log, `.maina/decisions.db` (hashes and labels
 only); the hook also keeps a local trail with the command text in

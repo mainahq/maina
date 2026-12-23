@@ -314,6 +314,23 @@ export async function getStagedFiles(
 	return output.split("\n").filter((line) => line.trim().length > 0);
 }
 
+/**
+ * Staged files a tool can check: `getStagedFiles` without the deletions
+ * (`--diff-filter=d`), since a deleted path has nothing left to read.
+ */
+export async function getCheckableStagedFiles(
+	cwd: string,
+	git: GitPort = systemGit,
+): Promise<string[]> {
+	const output = await exec(
+		["diff", "--cached", "--name-only", "--diff-filter=d"],
+		cwd,
+		git,
+	);
+	if (!output) return [];
+	return output.split("\n").filter((line) => line.trim().length > 0);
+}
+
 export async function getTrackedFiles(
 	cwd: string,
 	git: GitPort = systemGit,
