@@ -2036,3 +2036,75 @@ describe("remote and indirect execution paths the gate did not read (#622)", () 
 		}
 	});
 });
+
+describe("gh workflow and gh api branch/release checks", () => {
+	const verdictOf = (
+		event: Parameters<typeof classifyAction>[0],
+		c: GateContext = ctx,
+	): string => evaluateRules(event, DEFAULT_POLICY, c).kind;
+
+	test("gh api DELETE of a protected branch asks like git push --delete", () => {
+		const repoCtx: GateContext = {
+			...ctx,
+			protectedBranches: ["main", "master", "v1/main"],
+		};
+		for (const command of [
+			"gh api -X DELETE repos/mainahq/maina/git/refs/heads/main",
+			"gh api --method=delete /repos/mainahq/maina/git/refs/heads/master",
+			"gh api -XDELETE repos/mainahq/maina/git/refs/heads/v1/main",
+			"gh api -X DELETE repos/mainahq/maina/git/refs/heads/v1%2Fmain",
+			"gh api --method DELETE https://api.github.com/repos/mainahq/maina/git/ref/heads/v1/main",
+		]) {
+			expect(classesOf(command, repoCtx), command).toContain("git.push.force");
+			expect(verdictOf(shellEvent(command), repoCtx), command).toBe("ask");
+		}
+		for (const command of [
+			"gh api -X DELETE repos/mainahq/maina/git/refs/heads/fix/typo",
+			"gh api repos/mainahq/maina/git/refs/heads/main",
+			"gh api -X GET repos/mainahq/maina/git/refs/heads/v1/main",
+		]) {
+			expect(classesOf(command, repoCtx), command).not.toContain(
+				"git.push.force",
+			);
+		}
+	});
+
+	test("starting a release or deploy workflow via gh or gh api asks", () => {
+		for (const [command, cls] of [
+			["gh workflow run release.yml --ref v1/main", "package.publish"],
+			["gh workflow run release.yml", "package.publish"],
+			["gh workflow run --ref=v1/main publish.yaml", "package.publish"],
+			["gh workflow run deploy.yml --ref main", "deploy"],
+			[
+				"gh api -X POST repos/mainahq/maina/actions/workflows/release.yml/dispatches -f ref=v1/main",
+				"package.publish",
+			],
+			[
+				"gh api repos/mainahq/maina/actions/workflows/release.yml/dispatches -f ref=v1/main",
+				"package.publish",
+			],
+			[
+				"gh api -X POST repos/mainahq/maina/actions/workflows/deploy.yml/dispatches -f ref=main",
+				"deploy",
+			],
+			[
+				"gh api -X POST repos/mainahq/maina/releases -f tag_name=v1.0.0",
+				"package.publish",
+			],
+		] as const) {
+			expect(classesOf(command), command).toContain(cls);
+			expect(verdictOf(shellEvent(command)), command).toBe("ask");
+		}
+		for (const command of [
+			"gh workflow run ci.yml --ref fix/123",
+			"gh workflow run release.yml --help",
+			"gh api repos/mainahq/maina/actions/workflows/ci.yml/dispatches -f ref=fix/123",
+			"gh api -X GET repos/mainahq/maina/actions/workflows/release.yml/dispatches",
+			"gh api repos/mainahq/maina/releases",
+		]) {
+			const got = classesOf(command);
+			expect(got, command).not.toContain("package.publish");
+			expect(got, command).not.toContain("deploy");
+		}
+	});
+});
