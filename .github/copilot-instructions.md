@@ -2,6 +2,10 @@
 
 You are working on a codebase verified by [Maina](https://mainahq.com), the verification-first developer OS. Maina MCP tools are available to you — use them.
 
+## Reviewing a Pull Request
+
+Use the `code-review` skill in `.github/skills/code-review`. The rest of this file is for writing code.
+
 ## Workflow
 
 When fixing an issue or implementing a feature:

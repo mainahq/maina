@@ -129,11 +129,16 @@ const BUN_LOADERS: Readonly<Record<string, "ts" | "tsx" | "js" | "jsx">> = {
 	".mts": "ts",
 	".cts": "ts",
 	".tsx": "tsx",
-	".js": "js",
+	".js": "jsx",
 	".mjs": "js",
 	".cjs": "js",
 	".jsx": "jsx",
 };
+
+/** Parses a JSON or JSONC document after stripping any leading UTF-8 BOM. */
+export function parseJsonDocument(source: string): unknown {
+	return Bun.JSONC.parse(source.replace(/^\uFEFF/, ""));
+}
 
 /**
  * Fallback syntax parser using Bun's native transpiler / JSON parser when
@@ -162,7 +167,7 @@ export function parseFallbackSyntax(
 		parsedCount++;
 		if (ext === ".json") {
 			try {
-				JSON.parse(source);
+				parseJsonDocument(source);
 			} catch (err) {
 				errors.push({
 					file,
