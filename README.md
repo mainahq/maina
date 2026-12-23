@@ -12,7 +12,7 @@
 curl -fsSL https://api.mainahq.com/install | bash
 ```
 
-One command. Zero config. No API key, no login. In under 60 seconds: tailored `.maina/constitution.md`, five agent instruction files (`AGENTS.md`, Cursor, Claude, Copilot, Windsurf) with non-destructive managed regions, a seeded codebase wiki, and a real `maina verify` finding surfaced inline.
+One command. Zero config. No API key, no login. In under 60 seconds: tailored `.maina/constitution.md`, agent instruction files for detected tools (falling back to `AGENTS.md` when none are found) with non-destructive managed regions, a seeded codebase wiki, and a real `maina verify` finding surfaced inline.
 
 <details>
 <summary>Alternate install paths</summary>
