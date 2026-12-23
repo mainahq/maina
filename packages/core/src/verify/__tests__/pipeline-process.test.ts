@@ -207,4 +207,40 @@ describe("runPipeline over an injected ProcessPort", () => {
 		expect(badCode.syntaxPassed).toBe(false);
 		expect(badCode.passed).toBe(false);
 	});
+
+	test("valid Maina-managed JSON with comments, trailing commas, or UTF-8 BOM passes across languages (#720)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "maina-pipeline-720-jsonc-"));
+		dirs.push(root);
+		mkdirSync(join(root, ".cursor"), { recursive: true });
+		writeFileSync(
+			join(root, ".cursor", "mcp.json"),
+			'{\n  // Maina MCP entry\n  "mcpServers": {\n    "maina": { "command": "npx", },\n  },\n}\n',
+		);
+		writeFileSync(join(root, ".mcp.json"), '\uFEFF{"mcpServers": {}}\n');
+
+		const proc = createFakeProcess(() => ({
+			ok: true,
+			value: { exitCode: 0, stdout: "", stderr: "" },
+		}));
+
+		const tsResult = await runPipeline({
+			cwd: root,
+			files: [".cursor/mcp.json", ".mcp.json"],
+			diffOnly: false,
+			languages: ["typescript"],
+			process: proc,
+		});
+		expect(tsResult.syntaxPassed).toBe(true);
+		expect(tsResult.passed).toBe(true);
+
+		const pyResult = await runPipeline({
+			cwd: root,
+			files: [".cursor/mcp.json", ".mcp.json"],
+			diffOnly: false,
+			languages: ["python"],
+			process: proc,
+		});
+		expect(pyResult.syntaxPassed).toBe(true);
+		expect(pyResult.passed).toBe(true);
+	});
 });

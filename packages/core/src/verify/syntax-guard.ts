@@ -94,6 +94,11 @@ function keepManagedDiagnostic(d: BiomeDiagnostic): boolean {
 	return d.category === undefined && d.severity === "error";
 }
 
+/** Parses a JSON or JSONC document after stripping any leading UTF-8 BOM. */
+export function parseJsonDocument(source: string): unknown {
+	return Bun.JSONC.parse(source.replace(/^\uFEFF/, ""));
+}
+
 function validateManagedJsonFiles(
 	files: readonly string[],
 	cwd: string,
@@ -106,7 +111,7 @@ function validateManagedJsonFiles(
 		const fullPath = join(cwd, file);
 		if (!existsSync(fullPath)) continue;
 		try {
-			JSON.parse(readFileSync(fullPath, "utf-8"));
+			parseJsonDocument(readFileSync(fullPath, "utf-8"));
 		} catch (err) {
 			errors.push({
 				file,
