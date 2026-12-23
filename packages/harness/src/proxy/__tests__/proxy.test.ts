@@ -414,7 +414,7 @@ describe("proxy: permission requests go through the gate", () => {
 		await within(proxy.done);
 	});
 
-	test("a request the gate cannot read goes to the editor (fail closed to ask), and the proxy keeps going", async () => {
+	test("a request the gate cannot read goes to the editor without allow_always, and the proxy keeps going", async () => {
 		bridge.records.length = 0;
 		const pipes = editorPipes();
 		const fake = inProcessAgent();
@@ -426,14 +426,41 @@ describe("proxy: permission requests go through the gate", () => {
 		const { agent } = fake;
 		await openSession(editor, agent);
 
-		// `locations` is not a list: the normaliser cannot read the call.
+		// `locations` is not a list: the normaliser throws in `fromAgent`'s catch.
 		const junk = permissionLine(11, {
 			toolCallId: "t-junk",
 			kind: "edit",
 			locations: 42,
 		});
 		await agent.send(junk);
-		expect(await editor.next()).toBe(junk);
+		const forwardedCatch = JSON.parse((await editor.next()) as string) as {
+			id: number;
+			params: RequestPermissionRequest;
+		};
+		expect(forwardedCatch.id).toBe(11);
+		expect(forwardedCatch.params.options.map((o) => o.kind)).toEqual([
+			"allow_once",
+			"reject_once",
+		]);
+
+		// Missing `sessionId`: hits `gatePermission`'s early return, still strips `allow_always`.
+		const earlyReturn = JSON.stringify({
+			jsonrpc: "2.0",
+			id: 12,
+			method: "session/request_permission",
+			params: { toolCall: { toolCallId: "t-early" }, options: ONCE },
+		});
+		await agent.send(earlyReturn);
+		const forwardedEarly = JSON.parse((await editor.next()) as string) as {
+			id: number;
+			params: RequestPermissionRequest;
+		};
+		expect(forwardedEarly.id).toBe(12);
+		expect(forwardedEarly.params.options.map((o) => o.kind)).toEqual([
+			"allow_once",
+			"reject_once",
+		]);
+
 		const marker = '{"jsonrpc":"2.0","method":"_test/after"}';
 		await agent.send(marker);
 		expect(await editor.next()).toBe(marker);
@@ -556,6 +583,160 @@ describe("proxy: what the agent asks the editor to do goes through the gate", ()
 		expect(toEditor).toBe(line);
 		expect(toAgent).toBe("timeout");
 		expect(bridge.records).toEqual([]);
+	});
+
+	test("an ask on terminal/create asks the editor first, forwards on allow, refuses on reject, and logs", async () => {
+		for (const decision of ["allow_once", "reject_once"] as const) {
+			bridge.records.length = 0;
+			const pipes = editorPipes();
+			const fake = inProcessAgent();
+			const proxy = startProxy(
+				{ editor: pipes.io, agent: FAKE, root: ROOT, bridge },
+				{ spawn: fake.spawn },
+			);
+			const editor = rawEditor(pipes);
+			const { agent } = fake;
+			await openSession(editor, agent);
+
+			const req = JSON.stringify({
+				jsonrpc: "2.0",
+				id: "term-ask",
+				method: "terminal/create",
+				params: {
+					sessionId: "s-1",
+					command: "git",
+					args: ["push", "origin", "main"],
+				},
+			});
+			await agent.send(req);
+
+			const prompt = JSON.parse((await editor.next()) as string) as {
+				id: string;
+				method: string;
+				params: RequestPermissionRequest;
+			};
+			expect(prompt.method).toBe("session/request_permission");
+			expect(prompt.params.options.map((o) => o.kind)).toEqual([
+				"allow_once",
+				"reject_once",
+			]);
+			expect(bridge.records).toHaveLength(0);
+
+			await editor.send(
+				JSON.stringify({
+					jsonrpc: "2.0",
+					id: prompt.id,
+					result: { outcome: { outcome: "selected", optionId: decision } },
+				}),
+			);
+
+			if (decision === "allow_once") {
+				expect(await editor.next()).toBe(req);
+				expect(await agent.next(200)).toBe("timeout");
+			} else {
+				expect(await editor.next(200)).toBe("timeout");
+				const refusal = JSON.parse((await agent.next()) as string);
+				expect(refusal).toMatchObject({
+					jsonrpc: "2.0",
+					id: "term-ask",
+					error: { code: -32000 },
+				});
+			}
+			expect(bridge.records).toEqual([
+				expect.objectContaining({
+					source: "acp",
+					sessionId: "s-1",
+					verdict: "ask",
+					answer: decision,
+				}),
+			]);
+
+			await editor.hangUp();
+			await within(proxy.done);
+		}
+	});
+
+	test("an ask on fs/write_text_file and fs/read_text_file outside the root asks the editor and logs", async () => {
+		for (const call of [
+			{
+				id: "write-ask",
+				method: "fs/write_text_file",
+				params: {
+					sessionId: "s-1",
+					path: "/outside-workspace/notes.txt",
+					content: "hi",
+				},
+				decision: "reject_once" as const,
+			},
+			{
+				id: "read-ask",
+				method: "fs/read_text_file",
+				params: {
+					sessionId: "s-1",
+					path: "/outside-workspace/secret.txt",
+				},
+				decision: "allow_once" as const,
+			},
+		]) {
+			bridge.records.length = 0;
+			const pipes = editorPipes();
+			const fake = inProcessAgent();
+			const proxy = startProxy(
+				{ editor: pipes.io, agent: FAKE, root: ROOT, bridge },
+				{ spawn: fake.spawn },
+			);
+			const editor = rawEditor(pipes);
+			const { agent } = fake;
+			await openSession(editor, agent);
+
+			const req = JSON.stringify({
+				jsonrpc: "2.0",
+				id: call.id,
+				method: call.method,
+				params: call.params,
+			});
+			await agent.send(req);
+
+			const prompt = JSON.parse((await editor.next()) as string) as {
+				id: string;
+				method: string;
+				params: RequestPermissionRequest;
+			};
+			expect(prompt.method).toBe("session/request_permission");
+			expect(prompt.params.options.map((o) => o.kind)).toEqual([
+				"allow_once",
+				"reject_once",
+			]);
+
+			await editor.send(
+				JSON.stringify({
+					jsonrpc: "2.0",
+					id: prompt.id,
+					result: { outcome: { outcome: "selected", optionId: call.decision } },
+				}),
+			);
+
+			if (call.decision === "allow_once") {
+				expect(await editor.next()).toBe(req);
+			} else {
+				expect(await editor.next(200)).toBe("timeout");
+				expect(JSON.parse((await agent.next()) as string)).toMatchObject({
+					id: call.id,
+					error: { code: -32000 },
+				});
+			}
+			expect(bridge.records).toEqual([
+				expect.objectContaining({
+					source: "acp",
+					sessionId: "s-1",
+					verdict: "ask",
+					answer: call.decision,
+				}),
+			]);
+
+			await editor.hangUp();
+			await within(proxy.done);
+		}
 	});
 });
 
