@@ -20,10 +20,10 @@
  * An editor that offers `fs` and `terminal` also does the agent's writes,
  * reads and commands for it (`fs/write_text_file`, `fs/read_text_file`,
  * `terminal/create`). An agent the editor put in a permissive mode sends
- * no permission request first, so the gate judges these too: a deny is
- * answered with an error by the proxy and logged, and the editor never
- * sees it; anything else is forwarded as it is (an ask was, or will be,
- * the permission request's to settle).
+ * no permission request first, so the gate judges these too: an allow passes
+ * through; a deny is refused with an error and logged; an ask pauses the
+ * call and asks the person via `session/request_permission` (without standing
+ * allows) before either forwarding or refusing it, and logs the answer.
  *
  * Along the way the router keeps what a receipt needs: the sessions, their
  * prompt turns and stop reasons, the tool calls and files each touched
@@ -97,6 +97,8 @@ type Asked = Readonly<{
 	host: string;
 	request: PermissionRequest;
 	judged: Judgement;
+	/** Set when the gate paused a direct editor call to ask first. */
+	clientCall?: Readonly<{ line: string; id: unknown }>;
 }>;
 
 export type ProxyState = Readonly<{
@@ -107,6 +109,7 @@ export type ProxyState = Readonly<{
 	sessions: ReadonlyMap<string, SessionLog>;
 	asked: ReadonlyMap<string, Asked>;
 	permissions: readonly PermissionEntry[];
+	nextAskSeq: number;
 }>;
 
 type Step = Readonly<{ state: ProxyState; out: readonly Outgoing[] }>;
@@ -121,6 +124,7 @@ export function initialProxyState(agent: string, root: string): ProxyState {
 		sessions: new Map(),
 		asked: new Map(),
 		permissions: [],
+		nextAskSeq: 1,
 	};
 }
 
@@ -130,18 +134,22 @@ const isRecord = (value: unknown): value is Json =>
 const str = (value: unknown): string | undefined =>
 	typeof value === "string" && value !== "" ? value : undefined;
 
-function parse(line: string): Json | undefined {
+function parseJson(line: string): unknown {
 	try {
-		const value: unknown = JSON.parse(line);
-		return isRecord(value) ? value : undefined;
+		return JSON.parse(line);
 	} catch {
 		return undefined;
 	}
 }
 
-/** A JSON-RPC id as a map key: `1` and `"1"` are different ids. */
+function parse(line: string): Json | undefined {
+	const value = parseJson(line);
+	return isRecord(value) ? value : undefined;
+}
+
+/** A JSON-RPC id as a map key: `1`, `"1"` and `null` are distinct ids. */
 const idKey = (id: unknown): string | undefined =>
-	typeof id === "string" || typeof id === "number"
+	typeof id === "string" || typeof id === "number" || id === null
 		? JSON.stringify(id)
 		: undefined;
 
@@ -291,6 +299,19 @@ export function fromEditor(
 		"editor",
 		answer,
 	);
+	if (asked.clientCall !== undefined) {
+		return answer === "allow_once"
+			? forward(next, "editor", asked.clientCall.line)
+			: {
+					state: next,
+					out: [
+						{
+							to: "agent",
+							line: refusalLine(asked.clientCall.id, asked.judged.reason),
+						},
+					],
+				};
+	}
 	return forward(next, "agent", line);
 }
 
@@ -380,15 +401,20 @@ const answerLine = (id: unknown, optionId: string | undefined): string =>
 
 const STANDING_ALLOW = "allow_always";
 
-/** The request as the editor sees it: no standing allow on offer. */
-function askLine(line: string, message: Json, params: Json): string {
-	const options = params.options as readonly PermissionOption[];
-	if (!options.some((o) => o.kind === STANDING_ALLOW)) return line;
+/** Removes any standing allow (`allow_always`) option before reaching the editor. */
+function stripStandingAllow(line: string, message: Json): string {
+	const params = isRecord(message.params) ? message.params : undefined;
+	if (params === undefined || !Array.isArray(params.options)) return line;
+	if (!params.options.some((o) => isRecord(o) && o.kind === STANDING_ALLOW)) {
+		return line;
+	}
 	return JSON.stringify({
 		...message,
 		params: {
 			...params,
-			options: options.filter((o) => o.kind !== STANDING_ALLOW),
+			options: params.options.filter(
+				(o) => !isRecord(o) || o.kind !== STANDING_ALLOW,
+			),
 		},
 	});
 }
@@ -409,8 +435,8 @@ function gatePermission(
 		str(toolCall.toolCallId) === undefined ||
 		!Array.isArray(params.options)
 	) {
-		// Not a request the gate can read: the editor answers it.
-		return forward(state, "editor", line);
+		// Not a request the gate can read: the editor answers it, still without standing allow.
+		return forward(state, "editor", stripStandingAllow(line, message));
 	}
 	const session = sessionOf(state, sessionId);
 	const ctx = contextOf(state, session);
@@ -439,7 +465,7 @@ function gatePermission(
 	// An ask, or an allow with no allow-once to answer it: the person decides.
 	return {
 		state: { ...next, asked: new Map(next.asked).set(key, asked) },
-		out: [{ to: "editor", line: askLine(line, message, params) }],
+		out: [{ to: "editor", line: stripStandingAllow(line, message) }],
 	};
 }
 
@@ -448,6 +474,11 @@ const CLIENT_METHODS: ReadonlySet<string> = new Set([
 	"fs/write_text_file",
 	"fs/read_text_file",
 ]);
+
+const CLIENT_ASK_OPTIONS: readonly PermissionOption[] = [
+	{ optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+	{ optionId: "reject_once", name: "Reject", kind: "reject_once" },
+];
 
 /** A JSON-RPC error answer: the gate refused what the agent asked the editor. */
 const refusalLine = (id: unknown, reason: string): string =>
@@ -461,6 +492,31 @@ const refusalLine = (id: unknown, reason: string): string =>
  * An agent's request that the editor act for it, as the tool call the gate
  * would see; undefined for any other method.
  */
+const MAX_ASK_TITLE_LENGTH = 200;
+
+function formatShellArg(arg: string): string {
+	return arg.length === 0 || /[\s"'\\]/.test(arg) ? JSON.stringify(arg) : arg;
+}
+
+function formatTerminalCommand(
+	cmd: string | undefined,
+	args: unknown,
+	fallback: string,
+): string {
+	const argList = Array.isArray(args)
+		? args.filter((a): a is string => typeof a === "string").map(formatShellArg)
+		: [];
+	const parts = cmd ? [cmd, ...argList] : argList;
+	return parts.length > 0 ? parts.join(" ") : fallback;
+}
+
+function formatAskTitle(baseTitle: string, reason: string | undefined): string {
+	if (!reason || reason.trim().length === 0) return baseTitle;
+	if (baseTitle.includes(reason)) return baseTitle;
+	const combined = `${baseTitle} — ${reason}`;
+	return combined.length <= MAX_ASK_TITLE_LENGTH ? combined : baseTitle;
+}
+
 function clientCall(
 	method: string,
 	params: Json,
@@ -469,13 +525,16 @@ function clientCall(
 	switch (method) {
 		case "terminal/create": {
 			const cwd = str(params.cwd);
+			const cmd = str(params.command);
 			return {
 				toolCallId,
 				kind: "execute",
+				title: formatTerminalCommand(cmd, params.args, method),
 				rawInput: {
 					command: params.command,
 					args: params.args,
 					...(cwd === undefined ? {} : { cwd }),
+					...(params.env === undefined ? {} : { env: params.env }),
 				},
 			};
 		}
@@ -484,20 +543,28 @@ function clientCall(
 			return {
 				toolCallId,
 				kind: "edit",
+				title: path ?? method,
 				rawInput: { path },
 				...(path !== undefined && typeof params.content === "string"
 					? { content: [{ type: "diff", path, newText: params.content }] }
 					: {}),
 			};
 		}
-		case "fs/read_text_file":
-			return { toolCallId, kind: "read", rawInput: { path: str(params.path) } };
+		case "fs/read_text_file": {
+			const path = str(params.path);
+			return {
+				toolCallId,
+				kind: "read",
+				title: path ?? method,
+				rawInput: { path },
+			};
+		}
 		default:
 			return undefined;
 	}
 }
 
-/** The gate on what the agent asks the editor to do: only a deny is held. */
+/** The gate on what the agent asks the editor to do: allow passes, deny refuses, ask prompts the editor first. */
 function gateClientCall(
 	bridge: GateBridge,
 	state: ProxyState,
@@ -507,45 +574,104 @@ function gateClientCall(
 	key: string,
 ): Step {
 	const params = isRecord(message.params) ? message.params : {};
-	const sessionId = str(params.sessionId);
-	const call =
-		sessionId === undefined
-			? undefined
-			: clientCall(method, params, `${method}:${key}`);
-	if (sessionId === undefined || call === undefined) {
-		return forward(state, "editor", line);
+	const sessionId = str(params.sessionId) ?? "unknown";
+	const call = clientCall(method, params, `${method}:${key}`);
+	if (call === undefined) {
+		return {
+			state,
+			out: [
+				{
+					to: "agent",
+					line: refusalLine(message.id, "unsupported client call"),
+				},
+			],
+		};
 	}
 	const session = sessionOf(state, sessionId);
 	const ctx = contextOf(state, session);
 	const { gate, opaque } = gateEvents(call, ctx);
 	const judged = judgeActions(bridge, gate, opaque);
-	if (judged.verdict !== "deny") return forward(state, "editor", line);
-	logPermission(bridge, {
-		source: "acp",
-		host: ctx.host,
-		sessionId,
+	if (judged.verdict === "allow") return forward(state, "editor", line);
+
+	if (judged.verdict === "deny") {
+		logPermission(bridge, {
+			source: "acp",
+			host: ctx.host,
+			sessionId,
+			toolCallId: call.toolCallId,
+			gate,
+			opaque,
+			...judged,
+			answer: "error",
+		});
+		return {
+			state: {
+				...state,
+				permissions: [
+					...state.permissions,
+					{
+						sessionId,
+						toolCallId: call.toolCallId,
+						verdict: judged.verdict,
+						reason: judged.reason,
+						answeredBy: "gate",
+						answer: "error",
+					},
+				],
+			},
+			out: [{ to: "agent", line: refusalLine(message.id, judged.reason) }],
+		};
+	}
+
+	// Verdict is "ask": ask the person in the editor before forwarding the direct call.
+	let seq = state.nextAskSeq;
+	while (state.asked.has(idKey(`__maina_ask_${seq}`) as string)) seq++;
+	const askId = `__maina_ask_${seq}`;
+	const askKey = idKey(askId) as string;
+	const promptTitle = formatAskTitle(call.title ?? method, judged.reason);
+	const promptCall: ToolCallUpdate = {
+		...call,
+		title: promptTitle,
+	};
+	const request: PermissionRequest = {
 		toolCallId: call.toolCallId,
+		call: {
+			toolCallId: call.toolCallId,
+			title: promptTitle,
+			kind: call.kind ?? "other",
+			status: "pending",
+			locations: [],
+			diffs: [],
+			...(call.rawInput === undefined ? {} : { rawInput: call.rawInput }),
+		},
 		gate,
 		opaque,
-		...judged,
-		answer: "error",
+		options: CLIENT_ASK_OPTIONS,
+	};
+	const asked: Asked = {
+		sessionId,
+		host: ctx.host,
+		request,
+		judged,
+		clientCall: { line, id: message.id },
+	};
+	const permissionLine = JSON.stringify({
+		jsonrpc: "2.0",
+		id: askId,
+		method: "session/request_permission",
+		params: {
+			sessionId,
+			toolCall: promptCall,
+			options: CLIENT_ASK_OPTIONS,
+		},
 	});
 	return {
 		state: {
 			...state,
-			permissions: [
-				...state.permissions,
-				{
-					sessionId,
-					toolCallId: call.toolCallId,
-					verdict: judged.verdict,
-					reason: judged.reason,
-					answeredBy: "gate",
-					answer: "error",
-				},
-			],
+			nextAskSeq: seq + 1,
+			asked: new Map(state.asked).set(askKey, asked),
 		},
-		out: [{ to: "agent", line: refusalLine(message.id, judged.reason) }],
+		out: [{ to: "editor", line: permissionLine }],
 	};
 }
 
@@ -554,8 +680,21 @@ export function fromAgent(
 	state: ProxyState,
 	line: string,
 ): Step {
-	const message = parse(line);
-	if (message === undefined) return forward(state, "editor", line);
+	const parsed = parseJson(line);
+	if (Array.isArray(parsed)) {
+		return {
+			state,
+			out: [
+				{
+					to: "agent",
+					line: refusalLine(null, "JSON-RPC batches are not supported"),
+				},
+			],
+		};
+	}
+	if (!isRecord(parsed)) return forward(state, "editor", line);
+	const message = parsed;
+	const hasId = Object.hasOwn(message, "id");
 	const key = idKey(message.id);
 	const method = str(message.method);
 
@@ -564,24 +703,41 @@ export function fromAgent(
 			key === undefined ? state : recordResponse(state, key, message);
 		return forward(next, "editor", line);
 	}
+	if (hasId && key === undefined) {
+		return {
+			state,
+			out: [{ to: "agent", line: refusalLine(null, "invalid request id") }],
+		};
+	}
 	if (method === "session/request_permission" && key !== undefined) {
 		try {
 			return gatePermission(bridge, state, line, message, key);
 		} catch {
 			// A request the gate cannot read fails closed to `ask`: the person
-			// in the editor decides.
-			return forward(state, "editor", line);
+			// in the editor decides, with standing allows removed.
+			return forward(state, "editor", stripStandingAllow(line, message));
 		}
 	}
 	if (key !== undefined && CLIENT_METHODS.has(method)) {
 		try {
 			return gateClientCall(bridge, state, line, message, method, key);
 		} catch {
-			// The gate could not judge it: the editor, and the person, decide.
-			return forward(state, "editor", line);
+			// A direct client call the gate could not inspect fails closed.
+			return {
+				state,
+				out: [
+					{
+						to: "agent",
+						line: refusalLine(
+							message.id,
+							"the gate could not inspect this request",
+						),
+					},
+				],
+			};
 		}
 	}
-	if (method === "session/update" && key === undefined) {
+	if (method === "session/update" && !hasId) {
 		const params = isRecord(message.params) ? message.params : {};
 		return forward(recordUpdate(state, params), "editor", line);
 	}

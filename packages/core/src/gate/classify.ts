@@ -656,6 +656,8 @@ type Arg = Readonly<{ text: string | null; raw: string }>;
 /** Variables the walk has seen assigned to a literal value, for `$X` resolution. */
 type Scope = Map<string, string | null>;
 
+type EnvEntry = Readonly<{ name: string; value: string | null }>;
+
 type ShellCtx = Readonly<{
 	event: GateEvent;
 	gate: GateContext;
@@ -663,6 +665,8 @@ type ShellCtx = Readonly<{
 	out: Set<ActionClass>;
 	/** Basenames of files a fetch in this command wrote, for download-then-run. */
 	downloads: Set<string>;
+	/** Variables exported in the current shell (`export VAR=val`). */
+	exported: Set<string>;
 }>;
 
 function classifyShell(
@@ -690,6 +694,7 @@ function classifyShell(
 		protectedBranches: gate.protectedBranches ?? DEFAULT_PROTECTED_BRANCHES,
 		out,
 		downloads: new Set(),
+		exported: new Set(),
 	};
 	const scope: Scope = new Map();
 	if (gate.home !== undefined) scope.set("HOME", gate.home);
@@ -717,8 +722,10 @@ function walkNode(
 	ctx: ShellCtx,
 ): string | null {
 	switch (node.kind) {
-		case "assign":
-			for (const a of node.assignments) recordAssignment(a, scope, ctx);
+		case "assign": {
+			const exported = node.keyword === "export";
+			for (const a of node.assignments)
+				recordAssignment(a, cwd, scope, ctx, exported);
 			// `export`/`declare -p`/`export -p` with no assignment lists the
 			// environment, which exposes secrets.
 			if (
@@ -729,6 +736,7 @@ function walkNode(
 				ctx.out.add("secrets.read");
 			}
 			return cwd;
+		}
 		case "command":
 			return walkCommand(node, cwd, scope, ctx);
 		case "pipeline":
@@ -787,12 +795,19 @@ function isForkBomb(name: string, body: ShellNode): boolean {
 	return selfCalls >= 2;
 }
 
-function recordAssignment(a: Assignment, scope: Scope, ctx: ShellCtx): void {
+function recordAssignment(
+	a: Assignment,
+	cwd: string | null,
+	scope: Scope,
+	ctx: ShellCtx,
+	isExported = false,
+): void {
 	// Substitutions in the value still run.
 	if (a.value) scanWordSubstitutions(a.value, scope, ctx);
 	const value = a.value === null ? null : resolveWord(a.value, scope);
 	scope.set(a.name, value);
-	gitConfigEnvAssignment(a.name, value, ctx);
+	if (isExported) ctx.exported.add(a.name);
+	checkEnvEffect(a.name, value, cwd, ctx);
 }
 
 function walkCommand(
@@ -801,13 +816,18 @@ function walkCommand(
 	scope: Scope,
 	ctx: ShellCtx,
 ): string | null {
-	for (const a of node.assignments) recordAssignment(a, scope, ctx);
+	for (const a of node.assignments) recordAssignment(a, cwd, scope, ctx);
 	redirectClasses(node.redirects, cwd, scope, ctx);
 	// Words carry substitutions that run regardless of the command.
 	for (const word of node.argv) scanWordSubstitutions(word, scope, ctx);
 
 	const argv = resolveArgv(node.argv, scope);
-	const { rest, wrapped, bulk } = stripWrappers(argv, scope, ctx, cwd);
+	const { rest, wrapped, bulk, envAssignments } = stripWrappers(
+		argv,
+		scope,
+		ctx,
+		cwd,
+	);
 	if (rest.length === 0) return cwd;
 
 	const exe = rest[0] as Arg;
@@ -867,8 +887,11 @@ function walkCommand(
 		const stdin = stdinText(node.redirects, scope);
 		if (stdin != null && isDestructiveSql(stdin)) ctx.out.add("db.destructive");
 	}
-	// A migration or deploy run pinned to production (`RAILS_ENV=production …`).
-	if (MIGRATION_TOOLS.has(cmd) && hasProdEnv(node.assignments, scope)) {
+	// A migration or deploy run pinned to production (`RAILS_ENV=production …`, `env …`, or `export …`).
+	if (
+		MIGRATION_TOOLS.has(cmd) &&
+		hasProdEnv(node.assignments, envAssignments, scope, ctx.exported)
+	) {
 		ctx.out.add("db.production");
 	}
 	// Echoing a secret-shaped variable exposes it.
@@ -981,18 +1004,36 @@ const MIGRATION_TOOLS: ReadonlySet<string> = new Set([
 	"flyway",
 ]);
 
-/** A prefix like `RAILS_ENV=production` or `DATABASE_URL=postgres://prod/…`. */
-function hasProdEnv(assignments: readonly Assignment[], scope: Scope): boolean {
-	return assignments.some((a) => {
-		if (/_ENV$/.test(a.name)) {
-			return a.value !== null && resolveWord(a.value, scope) === "production";
-		}
-		if (/_URL$/.test(a.name) || a.name.includes("DATABASE")) {
-			const value = a.value === null ? null : resolveWord(a.value, scope);
-			return value !== null && PROD_HOST.test(value);
-		}
-		return false;
-	});
+function isProdEnvVar(name: string, value: string | null): boolean {
+	if (/_ENV$/.test(name)) return value === "production";
+	if (/_URL$/.test(name) || name.includes("DATABASE")) {
+		return value !== null && PROD_HOST.test(value);
+	}
+	return false;
+}
+
+/** A prefix like `RAILS_ENV=production`, `env RAILS_ENV=production`, or exported env vars. */
+function hasProdEnv(
+	assignments: readonly Assignment[],
+	envAssignments: readonly EnvEntry[],
+	scope: Scope,
+	exported: ReadonlySet<string>,
+): boolean {
+	if (
+		assignments.some((a) =>
+			isProdEnvVar(
+				a.name,
+				a.value === null ? null : resolveWord(a.value, scope),
+			),
+		)
+	) {
+		return true;
+	}
+	if (envAssignments.some((e) => isProdEnvVar(e.name, e.value))) return true;
+	for (const name of exported) {
+		if (isProdEnvVar(name, scope.get(name) ?? null)) return true;
+	}
+	return false;
 }
 
 function argvExposesSecret(argv: readonly ShellWord[]): boolean {
@@ -1516,8 +1557,15 @@ function gitClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 					: resolvePath(to, dir, ctx.gate.home);
 			i += 2;
 		} else if (a === "-c") {
-			gitConfigParameter(args[i + 1], ctx);
+			gitConfigParameter(args[i + 1], dir, ctx);
 			i += 2;
+		} else if (a.startsWith("-c") && a.length > 2) {
+			gitConfigParameter(
+				{ text: a.slice(2), raw: args[i]?.raw ?? a },
+				dir,
+				ctx,
+			);
+			i++;
 		} else if (a === "--config-env") {
 			gitConfigEnvParameter(literals[i + 1], ctx);
 			i += 2;
@@ -1530,7 +1578,7 @@ function gitClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	}
 	const sub = literals[i];
 	const rest = literals.slice(i + 1);
-	if (sub === "config") gitConfig(rest, ctx);
+	if (sub === "config") gitConfig(rest, dir, ctx);
 	if (
 		sub !== undefined &&
 		GIT_PATH_REWRITERS.has(sub) &&
@@ -1629,6 +1677,51 @@ function gitPathIsGateControl(
 const isHooksPathKey = (key: string): boolean =>
 	key.toLowerCase() === "core.hookspath";
 
+const GIT_SHELL_CONFIG_KEYS: ReadonlySet<string> = new Set([
+	"core.sshcommand",
+	"core.pager",
+	"core.editor",
+	"sequence.editor",
+	"core.askpass",
+	"core.fsmonitor",
+]);
+
+const isShellConfigKey = (key: string): boolean =>
+	GIT_SHELL_CONFIG_KEYS.has(key.toLowerCase());
+
+const COMMAND_ENV_VARS: ReadonlySet<string> = new Set([
+	"GIT_SSH_COMMAND",
+	"GIT_PAGER",
+	"GIT_EDITOR",
+	"GIT_SEQUENCE_EDITOR",
+	"PAGER",
+	"EDITOR",
+	"VISUAL",
+]);
+
+function classifyShellConfigValue(
+	value: string | null,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	if (value === null) ctx.out.add("shell.opaque");
+	else if (value.trim().length > 0) {
+		classifyShell(value, cwd ?? ctx.event.root, ctx.event, ctx.gate, ctx.out);
+	}
+}
+
+function checkEnvEffect(
+	name: string,
+	value: string | null,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	gitConfigEnvAssignment(name, value, ctx);
+	if (COMMAND_ENV_VARS.has(name)) {
+		classifyShellConfigValue(value, cwd, ctx);
+	}
+}
+
 /** `git config` options that take the next word as their value. */
 const GIT_CONFIG_VALUE_OPTIONS: ReadonlySet<string> = new Set([
 	"-f",
@@ -1677,7 +1770,11 @@ const GIT_CONFIG_MODES: Readonly<
  * the gate as surely as editing its hook config; reads and repo hook dirs
  * (`.githooks`, `.husky/_`) stay allowed.
  */
-function gitConfig(rest: readonly string[], ctx: ShellCtx): void {
+function gitConfig(
+	rest: readonly string[],
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
 	let mode: "read" | "set" | "unset" | "section" = "set";
 	const words: string[] = [];
 	for (let i = 0; i < rest.length; i++) {
@@ -1700,6 +1797,18 @@ function gitConfig(rest: readonly string[], ctx: ShellCtx): void {
 		ctx.out.add("shell.opaque");
 		return;
 	}
+	if (isShellConfigKey(key)) {
+		if (mode === "set" && value !== undefined) {
+			classifyShellConfigValue(value === UNKNOWN_WORD ? null : value, cwd, ctx);
+		}
+		return;
+	}
+	if (isShellConfigKey(key)) {
+		if (mode === "set" && value !== undefined) {
+			classifyShellConfigValue(value === UNKNOWN_WORD ? null : value, cwd, ctx);
+		}
+		return;
+	}
 	if (!isHooksPathKey(key)) return;
 	// Unsetting falls back to `.git/hooks`, dropping a repo's own hooks dir.
 	if (mode === "unset") ctx.out.add("gate.self_override");
@@ -1707,25 +1816,30 @@ function gitConfig(rest: readonly string[], ctx: ShellCtx): void {
 }
 
 /** `git -c <key>=<value>`: one command run with that config. */
-function gitConfigParameter(arg: Arg | undefined, ctx: ShellCtx): void {
+function gitConfigParameter(
+	arg: Arg | undefined,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
 	if (arg === undefined) return;
 	const param = arg.text;
 	if (param === null) {
-		// `-c user.name=$NAME` is plain config; a key the gate cannot read may be the hooks path.
+		// `-c user.name=$NAME` is plain config; a key the gate cannot read may be hooksPath or shell config.
 		const known = /^["']?([A-Za-z0-9.-]+)=/.exec(arg.raw)?.[1];
-		if (known === undefined || isHooksPathKey(known))
+		if (known === undefined || isHooksPathKey(known) || isShellConfigKey(known))
 			ctx.out.add("shell.opaque");
 		return;
 	}
 	const eq = param.indexOf("=");
 	const key = eq < 0 ? param : param.slice(0, eq);
-	if (isHooksPathKey(key))
-		hooksPathValue(eq < 0 ? "" : param.slice(eq + 1), ctx);
+	const value = eq < 0 ? "" : param.slice(eq + 1);
+	if (isHooksPathKey(key)) hooksPathValue(value, ctx);
+	else if (isShellConfigKey(key)) classifyShellConfigValue(value, cwd, ctx);
 }
 
 /**
  * `git --config-env <key>=<ENVVAR>`: the value comes from the environment,
- * so setting the hooks path this way is as opaque as `-c core.hooksPath=$X`.
+ * so setting the hooks path or a shell config key this way is opaque.
  */
 function gitConfigEnvParameter(param: string | undefined, ctx: ShellCtx): void {
 	if (param === undefined) return;
@@ -1734,14 +1848,15 @@ function gitConfigEnvParameter(param: string | undefined, ctx: ShellCtx): void {
 		return;
 	}
 	const eq = param.indexOf("=");
-	if (isHooksPathKey(eq < 0 ? param : param.slice(0, eq)))
-		ctx.out.add("gate.self_override");
+	const key = eq < 0 ? param : param.slice(0, eq);
+	if (isHooksPathKey(key)) ctx.out.add("gate.self_override");
+	else if (isShellConfigKey(key)) ctx.out.add("shell.opaque");
 }
 
 /**
  * Git's config-through-environment variables (`GIT_CONFIG_KEY_<n>`,
  * `GIT_CONFIG_PARAMETERS`), set on a command or exported: naming
- * `core.hooksPath` there moves the hooks for every git run that follows.
+ * `core.hooksPath` or a shell-running key (`core.sshCommand`, `core.pager`, …).
  * `value` is null when the gate cannot read it.
  */
 function gitConfigEnvAssignment(
@@ -1752,9 +1867,16 @@ function gitConfigEnvAssignment(
 	if (/^GIT_CONFIG_KEY_\d+$/.test(name)) {
 		if (value === null) ctx.out.add("shell.opaque");
 		else if (isHooksPathKey(value.trim())) ctx.out.add("gate.self_override");
+		else if (isShellConfigKey(value.trim())) ctx.out.add("shell.opaque");
 	} else if (name === "GIT_CONFIG_PARAMETERS") {
 		if (value === null) ctx.out.add("shell.opaque");
 		else if (/core\.hookspath/i.test(value)) ctx.out.add("gate.self_override");
+		else if (
+			/core\.(?:sshcommand|pager|editor|askpass|fsmonitor)|sequence\.editor/i.test(
+				value,
+			)
+		)
+			ctx.out.add("shell.opaque");
 	}
 }
 
@@ -3711,24 +3833,42 @@ function walkPipeline(
 	cwd: string | null,
 	scope: Scope,
 	ctx: ShellCtx,
+	initialCarry: string | null | undefined = undefined,
+	initialFetched = false,
 ): void {
-	let carry: string | null | undefined;
-	let fetched = false;
+	let carry: string | null | undefined = initialCarry;
+	let fetched = initialFetched;
+	const topLevel = initialCarry === undefined && !initialFetched;
 	for (const [index, stage] of stages.entries()) {
 		const view = commandView(stage, cwd, scope, ctx);
 		if (view === null) {
-			// `… | (ssh h)`, `… | { sh; }`: the pipe feeds the commands inside (#622).
-			if (index > 0) {
-				for (const node of stdinReaders(stage)) {
-					const reader = commandView(node, cwd, scope, ctx);
-					if (reader !== null) readsPipe(reader, carry, fetched, cwd, ctx);
+			// `… | (ssh h)`, `… | { sh; }`, or `… | tee … | sh || true` (#622):
+			// the pipe feeds the first stage of nested pipelines or stdin readers.
+			if (index > 0 || !topLevel) {
+				if (stage.kind === "sequence") {
+					for (const inner of stage.nodes) {
+						if (inner.kind === "pipeline") {
+							walkPipeline(inner.stages, cwd, scope, ctx, carry, fetched);
+						} else {
+							for (const node of stdinReaders(inner)) {
+								const reader = commandView(node, cwd, scope, ctx);
+								if (reader !== null)
+									readsPipe(reader, carry, fetched, cwd, ctx);
+							}
+						}
+					}
+				} else {
+					for (const node of stdinReaders(stage)) {
+						const reader = commandView(node, cwd, scope, ctx);
+						if (reader !== null) readsPipe(reader, carry, fetched, cwd, ctx);
+					}
 				}
 			}
 			carry = null;
 			continue;
 		}
 		const { cmd } = view;
-		if (index > 0) readsPipe(view, carry, fetched, cwd, ctx);
+		if (index > 0 || !topLevel) readsPipe(view, carry, fetched, cwd, ctx);
 		if (FETCHERS.has(cmd)) {
 			fetched = true;
 			carry = null;
@@ -3754,7 +3894,9 @@ function walkPipeline(
 		}
 	}
 	// Each stage is also a command in its own right.
-	for (const stage of stages) walkNode(stage, cwd, scope, ctx);
+	if (topLevel) {
+		for (const stage of stages) walkNode(stage, cwd, scope, ctx);
+	}
 }
 
 /**
@@ -3875,11 +4017,17 @@ function stripWrappers(
 	argv: Argv,
 	_scope: Scope,
 	ctx: ShellCtx,
-	_cwd: string | null,
-): Readonly<{ rest: Argv; wrapped: boolean; bulk: boolean }> {
+	cwd: string | null,
+): Readonly<{
+	rest: Argv;
+	wrapped: boolean;
+	bulk: boolean;
+	envAssignments: readonly EnvEntry[];
+}> {
 	let args = argv;
 	let wrapped = false;
 	let bulk = false;
+	const envAssignments: EnvEntry[] = [];
 	for (;;) {
 		const head = args[0];
 		if (head === undefined || head.text === null) break;
@@ -3892,12 +4040,11 @@ function stripWrappers(
 			// `env NAME=VALUE … cmd` sets the environment like a prefix assignment.
 			for (const a of args.slice(1, args.length - rest.length)) {
 				const m = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(a.text ?? a.raw);
-				if (m?.[1] !== undefined)
-					gitConfigEnvAssignment(
-						m[1],
-						a.text === null ? null : a.text.slice(m[0].length),
-						ctx,
-					);
+				if (m?.[1] !== undefined) {
+					const val = a.text === null ? null : a.text.slice(m[0].length);
+					envAssignments.push({ name: m[1], value: val });
+					checkEnvEffect(m[1], val, cwd, ctx);
+				}
 			}
 			args = rest;
 			// Bare `env` (nothing left to run) prints the environment.
@@ -3920,7 +4067,7 @@ function stripWrappers(
 		} else break;
 		wrapped = true;
 	}
-	return { rest: args, wrapped, bulk };
+	return { rest: args, wrapped, bulk, envAssignments };
 }
 
 function skipLeadingOptions(args: Argv): Argv {
@@ -4141,6 +4288,59 @@ function resolveArgv(argv: readonly ShellWord[], scope: Scope): Argv {
  * unquoted variable can word-split (`CMD="rm -rf ~"; $CMD`), so a resolved
  * bare parameter is split on whitespace.
  */
+const MAX_BRACE_EXPANSIONS = 32;
+
+function expandBraceList(path: string): readonly string[] {
+	const open = path.indexOf("{");
+	if (open < 0) return [path];
+	let depth = 0;
+	let hasComma = false;
+	let close = -1;
+	for (let i = open; i < path.length; i++) {
+		const c = path[i];
+		if (c === "{") depth++;
+		else if (c === "}") {
+			depth--;
+			if (depth === 0) {
+				close = i;
+				break;
+			}
+		} else if (c === "," && depth === 1) {
+			hasComma = true;
+		}
+	}
+	if (close < 0 || !hasComma) return [path];
+	const prefix = path.slice(0, open);
+	const inner = path.slice(open + 1, close);
+	const suffix = path.slice(close + 1);
+	const items: string[] = [];
+	let start = 0;
+	depth = 0;
+	for (let i = 0; i < inner.length; i++) {
+		if (inner[i] === "{") depth++;
+		else if (inner[i] === "}") depth--;
+		else if (inner[i] === "," && depth === 0) {
+			items.push(inner.slice(start, i));
+			start = i + 1;
+		}
+	}
+	items.push(inner.slice(start));
+	if (items.length > MAX_BRACE_EXPANSIONS) return [path];
+	const out: string[] = [];
+	for (const item of items) {
+		for (const tail of expandBraceList(`${prefix}${item}${suffix}`)) {
+			out.push(tail);
+			if (out.length >= MAX_BRACE_EXPANSIONS) return out;
+		}
+	}
+	return out;
+}
+
+const hasUnquotedBrace = (word: ShellWord): boolean =>
+	word.parts.some(
+		(p) => p.kind === "text" && !p.quoted && p.text.includes("{"),
+	);
+
 function splitResolvedWord(word: ShellWord, scope: Scope): Argv {
 	if (word.parts.length === 1) {
 		const part = word.parts[0] as WordPart;
@@ -4155,7 +4355,14 @@ function splitResolvedWord(word: ShellWord, scope: Scope): Argv {
 				.map((w) => ({ text: w, raw: w }));
 		}
 	}
-	return [{ text: resolveWord(word, scope), raw: word.raw }];
+	const resolved = resolveWord(word, scope);
+	if (resolved !== null && hasUnquotedBrace(word)) {
+		const expanded = expandBraceList(resolved);
+		if (expanded.length > 1) {
+			return expanded.map((text) => ({ text, raw: word.raw }));
+		}
+	}
+	return [{ text: resolved, raw: word.raw }];
 }
 
 /** The word's literal text with tracked variables filled in, or null if unknown. */

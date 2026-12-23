@@ -271,15 +271,52 @@ const shellQuote = (word: string): string =>
 const isWords = (value: unknown): value is readonly string[] =>
 	Array.isArray(value) && value.every((w) => typeof w === "string");
 
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function envPrefixesOf(env: unknown): readonly string[] | undefined {
+	if (env === undefined) return [];
+	if (Array.isArray(env)) {
+		const out: string[] = [];
+		for (const entry of env) {
+			if (
+				!isRecord(entry) ||
+				typeof entry.name !== "string" ||
+				!ENV_NAME.test(entry.name) ||
+				typeof entry.value !== "string"
+			) {
+				return undefined;
+			}
+			out.push(`${entry.name}=${shellQuote(entry.value)}`);
+		}
+		return out;
+	}
+	if (isRecord(env)) {
+		const out: string[] = [];
+		for (const [key, val] of Object.entries(env)) {
+			if (!ENV_NAME.test(key) || typeof val !== "string") return undefined;
+			out.push(`${key}=${shellQuote(val)}`);
+		}
+		return out;
+	}
+	return undefined;
+}
+
 /** The command line of an execute call: a string, or argv quoted back. */
 function commandOf(input: Payload): string | undefined {
-	const { command, args } = input;
+	const { command, args, env } = input;
+	const envPrefix = envPrefixesOf(env);
+	if (envPrefix === undefined) return undefined;
 	const extra = isWords(args) ? args.map(shellQuote) : [];
 	if (typeof command === "string") {
-		return text([command, ...extra].join(" ").trim());
+		const base = text([command, ...extra].join(" ").trim());
+		return base === undefined
+			? undefined
+			: envPrefix.length > 0
+				? [...envPrefix, base].join(" ")
+				: base;
 	}
 	if (isWords(command) && command.length > 0) {
-		return text([...command.map(shellQuote), ...extra].join(" "));
+		return text([...envPrefix, ...command.map(shellQuote), ...extra].join(" "));
 	}
 	return undefined;
 }
