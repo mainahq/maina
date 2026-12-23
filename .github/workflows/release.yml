@@ -18,10 +18,15 @@ name: Release
 #   release preflight and one runtime built and signed with the secret, and
 #   publishes nothing. Run it after provisioning or rotating the key:
 #   gh workflow run release.yml --ref <branch> -f key_check=true
+# - preview (push to v1/main while `.changeset/pre.json` is in pre mode): the
+#   same release at a prerelease version (2.0.0-next.N), published to npm
+#   under the pre-mode tag (`next`) and as a prerelease GitHub release.
+#   `latest` and the marketplaces stay on the stable release. The `channel`
+#   job refuses pre mode on master, so master never ships a prerelease.
 
 on:
   push:
-    branches: [master]
+    branches: [master, v1/main]
   pull_request:
     branches: [master, "v1/**"]
     paths:
@@ -39,7 +44,9 @@ on:
         default: false
 
 concurrency:
-  group: ${{ github.event_name == 'push' && 'release' || format('release-dry-run-{0}', github.ref) }}
+  # One queue per branch, so a preview push can't replace a pending master
+  # release.
+  group: ${{ github.event_name == 'push' && format('release-{0}', github.ref) || format('release-dry-run-{0}', github.ref) }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
@@ -47,8 +54,54 @@ jobs:
   # hook-bypass suite must be green on both platforms before anything ships.
   # Only a real release needs it; escape-suite.yml proves itself on its own
   # pull requests.
-  escape-suite:
+  # Which release a push makes: master ships the stable release and must not
+  # be in pre mode; v1/main ships a preview only while it is in pre mode
+  # (`changeset pre enter next`), and otherwise ships nothing.
+  channel:
+    name: release channel
     if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.channel.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decide the channel
+        id: channel
+        run: |
+          set -euo pipefail
+          mode=none
+          if [ -f .changeset/pre.json ]; then
+            mode=$(jq -r '.mode' .changeset/pre.json)
+          fi
+          case "${GITHUB_REF}" in
+            refs/heads/master)
+              if [ "$mode" = "pre" ]; then
+                echo "master is in changesets pre mode: run \`changeset pre exit\` before releasing from master" >&2
+                exit 1
+              fi
+              echo "release=true" >> "$GITHUB_OUTPUT"
+              ;;
+            refs/heads/v1/main)
+              if [ "$mode" = "pre" ]; then
+                echo "v1/main is in pre mode: releasing a preview"
+                echo "release=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "v1/main is not in pre mode: nothing to release"
+                echo "release=false" >> "$GITHUB_OUTPUT"
+              fi
+              ;;
+            *)
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+  escape-suite:
+    needs: channel
+    if: needs.channel.outputs.release == 'true'
     uses: ./.github/workflows/escape-suite.yml
 
   dry-run:
@@ -151,8 +204,8 @@ jobs:
           "$bin" cli --version
 
   release:
-    needs: escape-suite
-    if: github.event_name == 'push'
+    needs: [channel, escape-suite]
+    if: needs.channel.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -181,7 +234,19 @@ jobs:
           MAINA_RUNTIME_SIGNING_KEY: ${{ secrets.MAINA_RUNTIME_SIGNING_KEY }}
         run: |
           set -euo pipefail
-          pending=$(find .changeset -name '*.md' ! -name 'README.md' | wc -l)
+          # In pre mode the changesets already versioned stay on disk, listed
+          # in pre.json; only the others are pending.
+          versioned=""
+          if [ -f .changeset/pre.json ]; then
+            versioned=$(jq -r '.changesets[]' .changeset/pre.json)
+          fi
+          pending=0
+          for f in $(find .changeset -name '*.md' ! -name 'README.md'); do
+            id=$(basename "$f" .md)
+            if ! printf '%s\n' "$versioned" | grep -qxF "$id"; then
+              pending=$((pending + 1))
+            fi
+          done
           version=$(jq -r '.version' packages/cli/package.json)
           if [ "$pending" -ne 0 ] || npm view "@mainahq/cli@${version}" version >/dev/null 2>&1; then
             echo "Nothing to publish this run (pending changesets, or ${version} is already on npm)"
@@ -262,10 +327,14 @@ jobs:
         if: steps.changesets.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bun scripts/release/publish-artifacts.ts --dir dist/release --public-key packages/runtime/launcher/release.pub.pem
+        # Tag the commit this run built, not the default branch's head: a
+        # v1/main preview is not on master.
+        run: bun scripts/release/publish-artifacts.ts --dir dist/release --public-key packages/runtime/launcher/release.pub.pem --target "$GITHUB_SHA"
 
+      # A preview (prerelease version) leaves the launcher pin and every host
+      # plugin on the stable release.
       - name: Open the marketplace bump pull request
-        if: steps.changesets.outputs.published == 'true'
+        if: steps.changesets.outputs.published == 'true' && !contains(steps.version.outputs.version, '-')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -3,6 +3,10 @@
  * dispatch with `key_check: true` proves the `MAINA_RUNTIME_SIGNING_KEY`
  * secret is the key the launcher pins, by the release preflight and one
  * artifact built and signed with the secret, and publishes nothing.
+ *
+ * Its release channels: master ships the stable release and refuses pre
+ * mode; v1/main ships a preview only in changesets pre mode, and a preview
+ * leaves the marketplaces on the stable release.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -11,17 +15,20 @@ import { join, resolve } from "node:path";
 
 type Step = Readonly<{
 	name?: string;
+	if?: string;
 	run?: string;
 	uses?: string;
 	env?: Readonly<Record<string, string>>;
 }>;
 type Job = Readonly<{
 	if?: string;
+	needs?: string | readonly string[];
 	permissions?: Readonly<Record<string, string>>;
 	steps: readonly Step[];
 }>;
 type Workflow = Readonly<{
 	on: Readonly<{
+		push?: Readonly<{ branches?: readonly string[] }>;
 		workflow_dispatch?: Readonly<{
 			inputs?: Readonly<
 				Record<string, Readonly<{ type?: string; default?: unknown }>>
@@ -103,5 +110,69 @@ describe("release.yml signing-key check", () => {
 		]) {
 			expect(script).not.toContain(forbidden);
 		}
+	});
+});
+
+describe("release.yml channels", () => {
+	const decide = (): string => {
+		const step = job("channel").steps.find(
+			(s) => s.name === "Decide the channel",
+		);
+		if (step?.run === undefined) throw new Error("no channel decision step");
+		return step.run;
+	};
+
+	test("a push to master or v1/main can release", () => {
+		expect(workflow.on.push?.branches).toEqual(["master", "v1/main"]);
+	});
+
+	test("master refuses changesets pre mode", () => {
+		const script = decide();
+		expect(script).toContain("refs/heads/master)");
+		expect(script).toMatch(
+			/refs\/heads\/master\)[\s\S]*?"\$mode" = "pre"[\s\S]*?exit 1/,
+		);
+	});
+
+	test("v1/main releases only in pre mode", () => {
+		const script = decide();
+		const branch = script.slice(script.indexOf("refs/heads/v1/main)"));
+		expect(branch).toContain('if [ "$mode" = "pre" ]');
+		expect(branch).toContain('echo "release=false"');
+	});
+
+	test("the escape suite and the release wait on the channel", () => {
+		expect(job("escape-suite").if).toBe(
+			"needs.channel.outputs.release == 'true'",
+		);
+		expect(job("release").if).toBe("needs.channel.outputs.release == 'true'");
+		expect(job("release").needs).toEqual(["channel", "escape-suite"]);
+	});
+
+	test("the preflight does not count changesets a pre-mode version already took", () => {
+		const script = scriptOf(job("release"));
+		expect(script).toContain("jq -r '.changesets[]' .changeset/pre.json");
+	});
+
+	test("each branch releases in its own queue", () => {
+		const raw = readFileSync(
+			join(ROOT, ".github", "workflows", "release.yml"),
+			"utf-8",
+		);
+		expect(raw).toContain("format('release-{0}', github.ref)");
+	});
+
+	test("the GitHub release tags the commit this run built", () => {
+		const script = scriptOf(job("release"));
+		expect(script).toMatch(
+			/publish-artifacts\.ts [^\n]*--target "\$GITHUB_SHA"/,
+		);
+	});
+
+	test("a preview leaves the marketplaces on the stable release", () => {
+		const bump = job("release").steps.find(
+			(s) => s.name === "Open the marketplace bump pull request",
+		);
+		expect(bump?.if).toContain("!contains(steps.version.outputs.version, '-')");
 	});
 });

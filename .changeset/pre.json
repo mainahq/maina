@@ -1,0 +1,16 @@
+{
+  "mode": "pre",
+  "tag": "next",
+  "initialVersions": {
+    "@mainahq/cli": "1.8.1",
+    "@mainahq/core": "1.8.1",
+    "@mainahq/docs": "0.1.0",
+    "@mainahq/harness": "0.0.0",
+    "@mainahq/mcp": "1.8.1",
+    "@mainahq/plugins": "0.0.0",
+    "@mainahq/remote": "0.0.0",
+    "@mainahq/runtime": "0.0.0",
+    "@mainahq/skills": "1.8.1"
+  },
+  "changesets": []
+}
