@@ -2127,6 +2127,12 @@ describe("gate.self_override: the decision log is protected like the policy", ()
 			"tee .maina/decisions.db",
 			"cp /dev/null .maina/decisions.db",
 			"git rm '.maina/decisions*'",
+			"rm .maina/decisions*",
+			"rm .maina/dec?sions.db",
+			"mv .maina/decisions.db* /tmp/",
+			"truncate -s 0 .maina/decisions.db*",
+			"rm .maina/decisions.db{,-wal,-shm}",
+			"truncate -s 0 .maina/decisions.db{,-wal,-shm}",
 		]) {
 			expect(classesOf(command), command).toContain(SELF);
 			expect(verdictOfEvent(shellEvent(command)), command).toBe("deny");
@@ -2149,11 +2155,16 @@ describe("gate.self_override: the decision log is protected like the policy", ()
 		}
 	});
 
-	test("truncate on an ordinary workspace file remains clear", () => {
-		expect(classesOf("truncate -s 0 notes.txt")).not.toContain(SELF);
-		expect(verdictOfEvent(shellEvent("truncate -s 0 notes.txt"))).toBe(
-			"no_rule",
-		);
+	test("ordinary files and non-control globs/braces remain clear", () => {
+		for (const command of [
+			"truncate -s 0 notes.txt",
+			"rm .maina/notes*",
+			"truncate -s 0 .maina/notes*",
+			"rm .maina/notes{,.bak}",
+		]) {
+			expect(classesOf(command), command).not.toContain(SELF);
+			expect(verdictOfEvent(shellEvent(command)), command).toBe("no_rule");
+		}
 	});
 });
 
