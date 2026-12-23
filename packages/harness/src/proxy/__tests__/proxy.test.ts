@@ -616,6 +616,7 @@ describe("proxy: what the agent asks the editor to do goes through the gate", ()
 				params: RequestPermissionRequest;
 			};
 			expect(prompt.method).toBe("session/request_permission");
+			expect(prompt.params.toolCall.title).toContain("git push origin main");
 			expect(prompt.params.options.map((o) => o.kind)).toEqual([
 				"allow_once",
 				"reject_once",
@@ -650,10 +651,58 @@ describe("proxy: what the agent asks the editor to do goes through the gate", ()
 					answer: decision,
 				}),
 			]);
+			const recordedReason = (bridge.records[0] as { reason?: string })?.reason;
+			if (recordedReason) {
+				expect(prompt.params.toolCall.title).toContain(recordedReason);
+			}
 
 			await editor.hangUp();
 			await within(proxy.done);
 		}
+	});
+
+	test("terminal/create prompt includes quoted args like sh -c and drops standing allow", async () => {
+		const pipes = editorPipes();
+		const fake = inProcessAgent();
+		const proxy = startProxy(
+			{ editor: pipes.io, agent: FAKE, root: ROOT, bridge },
+			{ spawn: fake.spawn },
+		);
+		const editor = rawEditor(pipes);
+		const { agent } = fake;
+		await openSession(editor, agent);
+
+		const req = JSON.stringify({
+			jsonrpc: "2.0",
+			id: "shell-c-ask",
+			method: "terminal/create",
+			params: {
+				sessionId: "s-1",
+				command: "sh",
+				args: ["-c", "git push --force origin main"],
+			},
+		});
+		await agent.send(req);
+
+		const prompt = JSON.parse((await editor.next()) as string) as {
+			id: string;
+			method: string;
+			params: RequestPermissionRequest;
+		};
+		expect(prompt.params.toolCall.title).toContain(
+			'sh -c "git push --force origin main"',
+		);
+
+		await editor.send(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: prompt.id,
+				result: { outcome: { outcome: "selected", optionId: "reject_once" } },
+			}),
+		);
+		await agent.next();
+		await editor.hangUp();
+		await within(proxy.done);
 	});
 
 	test("an ask on fs/write_text_file and fs/read_text_file outside the root asks the editor and logs", async () => {

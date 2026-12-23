@@ -488,6 +488,31 @@ const refusalLine = (id: unknown, reason: string): string =>
  * An agent's request that the editor act for it, as the tool call the gate
  * would see; undefined for any other method.
  */
+const MAX_ASK_TITLE_LENGTH = 200;
+
+function formatShellArg(arg: string): string {
+	return arg.length === 0 || /[\s"'\\]/.test(arg) ? JSON.stringify(arg) : arg;
+}
+
+function formatTerminalCommand(
+	cmd: string | undefined,
+	args: unknown,
+	fallback: string,
+): string {
+	const argList = Array.isArray(args)
+		? args.filter((a): a is string => typeof a === "string").map(formatShellArg)
+		: [];
+	const parts = cmd ? [cmd, ...argList] : argList;
+	return parts.length > 0 ? parts.join(" ") : fallback;
+}
+
+function formatAskTitle(baseTitle: string, reason: string | undefined): string {
+	if (!reason || reason.trim().length === 0) return baseTitle;
+	if (baseTitle.includes(reason)) return baseTitle;
+	const combined = `${baseTitle} — ${reason}`;
+	return combined.length <= MAX_ASK_TITLE_LENGTH ? combined : baseTitle;
+}
+
 function clientCall(
 	method: string,
 	params: Json,
@@ -500,7 +525,7 @@ function clientCall(
 			return {
 				toolCallId,
 				kind: "execute",
-				title: cmd ?? method,
+				title: formatTerminalCommand(cmd, params.args, method),
 				rawInput: {
 					command: params.command,
 					args: params.args,
@@ -598,11 +623,16 @@ function gateClientCall(
 	while (state.asked.has(idKey(`__maina_ask_${seq}`) as string)) seq++;
 	const askId = `__maina_ask_${seq}`;
 	const askKey = idKey(askId) as string;
+	const promptTitle = formatAskTitle(call.title ?? method, judged.reason);
+	const promptCall: ToolCallUpdate = {
+		...call,
+		title: promptTitle,
+	};
 	const request: PermissionRequest = {
 		toolCallId: call.toolCallId,
 		call: {
 			toolCallId: call.toolCallId,
-			title: call.title ?? method,
+			title: promptTitle,
 			kind: call.kind ?? "other",
 			status: "pending",
 			locations: [],
@@ -626,7 +656,7 @@ function gateClientCall(
 		method: "session/request_permission",
 		params: {
 			sessionId,
-			toolCall: call,
+			toolCall: promptCall,
 			options: CLIENT_ASK_OPTIONS,
 		},
 	});

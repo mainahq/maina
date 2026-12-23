@@ -387,6 +387,59 @@ describe("runDigest --dogfood", () => {
 		expect(parsed.data.report).toEqual({ path: REPORT, committed: null });
 		expect(parsed.error).toBeNull();
 	});
+
+	test("refuses to overwrite an existing report that has more decisions unless --force (#714)", async () => {
+		const existing = [
+			"# Dogfood report 2026-38",
+			"",
+			"| verdict | count |",
+			"| --- | --- |",
+			"| **total** | 30 |",
+		].join("\n");
+		const h = dogfood({ diff: 1 });
+		h.deps = {
+			...h.deps,
+			readFile: () => ({ ok: true, value: existing }),
+			readEvents: () => ({ ok: true, value: [] }),
+		};
+
+		const refused = await runDigest({ dogfood: true }, h.deps);
+		expect(refused).toBe(1);
+		expect(h.writes).toHaveLength(0);
+		expect(h.err()).toContain("already records 30 gate decisions");
+		expect(h.err()).toContain("--force");
+
+		const alsoRefusedWithCommit = await runDigest(
+			{ dogfood: true, commit: true },
+			h.deps,
+		);
+		expect(alsoRefusedWithCommit).toBe(1);
+		expect(h.writes).toHaveLength(0);
+		expect(h.spawns).toHaveLength(0);
+
+		const forced = await runDigest({ dogfood: true, force: true }, h.deps);
+		expect(forced).toBe(0);
+		expect(h.writes).toHaveLength(1);
+	});
+
+	test("allows updating an existing report with equal or more decisions (#714)", async () => {
+		const existing = "| **total** | 3 |\n";
+		const h = dogfood();
+		h.deps = {
+			...h.deps,
+			readFile: () => ({ ok: true, value: existing }),
+		};
+		const code = await runDigest({ dogfood: true }, h.deps);
+		expect(code).toBe(0);
+		expect(h.writes).toHaveLength(1);
+	});
+
+	test("--force needs --dogfood (#714)", async () => {
+		const h = harness();
+		const code = await runDigest({ force: true }, h.deps);
+		expect(code).toBe(3);
+		expect(h.err()).toContain("--force needs --dogfood");
+	});
 });
 
 describe("readDecisionEvents", () => {
