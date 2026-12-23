@@ -179,6 +179,20 @@ describe("--staged keeps the old behaviour", () => {
 		expect(secretFindings(result.findings)).toHaveLength(1);
 		expect(result.status).toBe("failed");
 	});
+
+	test("a staged deletion is out of scope: no tool can check it (#724)", async () => {
+		const root = makeRepo();
+		writeFileSync(join(root, "src", "gone.ts"), CLEAN);
+		git(root, "add", "-A");
+		git(root, "commit", "-qm", "add gone.ts");
+		git(root, "rm", "-q", "src/gone.ts");
+		writeFileSync(join(root, "src", "app.ts"), LEAKY);
+		git(root, "add", "src/app.ts");
+
+		const result = await run(root, { scope: "staged" });
+
+		expect(result.scope).toEqual({ kind: "staged", files: ["src/app.ts"] });
+	});
 });
 
 describe("resolveScopeFiles", () => {
@@ -216,7 +230,7 @@ describe("resolveScopeFiles", () => {
 
 	test("staged lists the index only", async () => {
 		const port = createFakeGit({
-			"diff --cached --name-only": "src/a.ts\n",
+			"diff --cached --name-only --diff-filter=d": "src/a.ts\n",
 		});
 
 		const files = await resolveScopeFiles("staged", {
