@@ -54,8 +54,8 @@ function parseCounts(output: string): { pass: number; fail: number } {
 	let fail = 0;
 	const passMatch = output.match(/(\d+)\s+pass/);
 	const failMatch = output.match(/(\d+)\s+fail/);
-	if (passMatch) pass = Number.parseInt(passMatch[1], 10);
-	if (failMatch) fail = Number.parseInt(failMatch[1], 10);
+	if (passMatch?.[1]) pass = Number.parseInt(passMatch[1], 10);
+	if (failMatch?.[1]) fail = Number.parseInt(failMatch[1], 10);
 	return { pass, fail };
 }
 
