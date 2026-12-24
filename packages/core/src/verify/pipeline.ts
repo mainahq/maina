@@ -543,7 +543,11 @@ export async function runPipeline(
 				env: options.env,
 				process: processPort,
 			});
-			return { findings: result.findings, skipped: result.skipped };
+			return {
+				findings: result.findings,
+				skipped: result.skipped,
+				...(result.notice ? { notice: result.notice } : {}),
+			};
 		}),
 	);
 
