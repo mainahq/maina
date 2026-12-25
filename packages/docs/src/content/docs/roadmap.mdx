@@ -120,6 +120,7 @@ What is released, and what the next release brings. The next release is read fro
 - The default gate now stops destructive repo, cloud and hook actions it used to allow: _(@mainahq/core)_
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. _(@mainahq/cli)_
 - `maina sync pull` no longer trusts the cloud's prompt `path`: it writes only flat `*.md` file names and refuses absolute paths, `..`, `/` or `\` separators, Windows drive, UNC and device forms, Windows reserved device names (`CON.md`, `NUL.md`, `COM1.md`, ...), `:` and control characters. _(@mainahq/cli, @mainahq/core)_
+- A lint error from Biome or Ruff on a line you didn't change no longer blocks `maina verify` or `maina commit`; it is counted as hidden, like other old problems. _(@mainahq/core)_
 - Set a non-zero exit code (`process.exitCode = 1`) when non-JSON `maina commit` aborts (fixes #712). _(@mainahq/cli)_
 - Refuse `maina digest --dogfood` when an existing `docs/dogfood/<yyyy-ww>.md` report records more gate decisions than the current checkout, unless `--force` is passed (fixes #714). _(@mainahq/cli)_
 - Classify `gh api` deletions of protected branch refs as `git.push.force`, and `gh workflow run` / `gh api` workflow dispatches or release creations as `package.publish` / `deploy`. _(@mainahq/core)_

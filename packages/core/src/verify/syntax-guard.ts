@@ -8,8 +8,8 @@
  * Uses `--reporter=json` for machine-parseable output.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { extname, isAbsolute, join, relative } from "node:path";
 import type { Result } from "../db/index";
 import type { LanguageProfile } from "../language/profile";
 import { TYPESCRIPT_PROFILE } from "../language/profile";
@@ -28,6 +28,11 @@ export interface SyntaxDiagnostic {
 	column: number;
 	message: string;
 	severity: "error" | "warning";
+	/**
+	 * Set on lint and format results: the file parses, so the pipeline counts
+	 * them on changed lines only (#722). Absent when the code doesn't parse.
+	 */
+	lint?: true;
 }
 
 export type SyntaxGuardResult = Result<void, SyntaxDiagnostic[]>;
@@ -91,6 +96,16 @@ function isNonSyntaxBiomeCategory(category: string | undefined): boolean {
 		NON_SYNTAX_BIOME_CATEGORIES.has(category) ||
 		category.startsWith("lint/style/") ||
 		category.startsWith("assist/")
+	);
+}
+
+/** Biome results about code that parses, whatever their severity. */
+function isBiomeLintCategory(category: string | undefined): boolean {
+	return (
+		category !== undefined &&
+		(category === "format" ||
+			category.startsWith("lint/") ||
+			category.startsWith("assist/"))
 	);
 }
 
@@ -277,6 +292,7 @@ export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
 					d.severity === "error" && !isNonSyntaxBiomeCategory(d.category)
 						? ("error" as const)
 						: ("warning" as const),
+				...(isBiomeLintCategory(d.category) ? { lint: true as const } : {}),
 			}));
 	} catch {
 		return [];
@@ -383,6 +399,20 @@ export async function syntaxGuard(
 }
 
 /**
+ * `file` relative to `cwd`. Tools can report the resolved path when `cwd` goes
+ * through a symlink (macOS temp folders), so both spellings are tried.
+ */
+function relativeToRoot(file: string, cwd: string): string {
+	if (!isAbsolute(file)) return file;
+	const roots = existsSync(cwd) ? [cwd, realpathSync(cwd)] : [cwd];
+	for (const root of roots) {
+		const path = relative(root, file);
+		if (!path.startsWith("..") && !isAbsolute(path)) return path;
+	}
+	return file;
+}
+
+/**
  * Run a language-specific linter and return structured diagnostics.
  * Gracefully handles tool-not-found by returning an error diagnostic.
  */
@@ -402,7 +432,11 @@ async function runLanguageLinter(
 
 	switch (profile.id) {
 		case "python":
-			diagnostics = parseRuffOutput(stdout);
+			// Ruff reports absolute paths; git and the receipt use relative ones.
+			diagnostics = parseRuffOutput(stdout).map((d) => ({
+				...d,
+				file: relativeToRoot(d.file, cwd),
+			}));
 			break;
 		case "go":
 			diagnostics = parseGoVetOutput(stderr);

@@ -50,7 +50,7 @@ import { checkConsistency } from "./consistency";
 import { runCoverage } from "./coverage";
 import type { DetectedTool } from "./detect";
 import { detectTools } from "./detect";
-import type { Finding } from "./diff-filter";
+import type { DiffFilterResult, Finding } from "./diff-filter";
 import { filterByDiff } from "./diff-filter";
 import { filterIgnoredFiles } from "./ignore";
 import { runMutation } from "./mutation";
@@ -315,6 +315,35 @@ function deriveStatus(
 	return ranOnScope ? "passed" : "skipped";
 }
 
+/**
+ * Splits a failed syntax guard into what still blocks and how many lint
+ * results were hidden. Code that doesn't parse blocks wherever it is; lint
+ * results go through the changed-lines filter like any other finding (#722).
+ */
+async function blockingSyntaxErrors(
+	diagnostics: readonly SyntaxDiagnostic[],
+	filter: (findings: Finding[]) => Promise<DiffFilterResult>,
+): Promise<{ readonly errors: SyntaxDiagnostic[]; readonly hidden: number }> {
+	const lint = diagnostics.filter((d) => d.lint);
+	const { shown, hidden } =
+		lint.length > 0
+			? await filter(lint.map((d) => ({ ...d, tool: "syntax-guard" })))
+			: { shown: [], hidden: 0 };
+	const remaining = [...diagnostics.filter((d) => !d.lint), ...shown].map(
+		({ file, line, column, message, severity }) => ({
+			file,
+			line,
+			column: column ?? 0,
+			message,
+			severity: severity === "error" ? severity : ("warning" as const),
+		}),
+	);
+	return {
+		errors: remaining.some((d) => d.severity === "error") ? remaining : [],
+		hidden,
+	};
+}
+
 // ─── Pipeline ─────────────────────────────────────────────────────────────
 
 /**
@@ -379,21 +408,38 @@ export async function runPipeline(
 		: parseUnavailableSyntaxTool(syntaxResult.error);
 	let syntaxVerified = syntaxResult.ok;
 
+	let hiddenLint = 0;
+
 	if (!syntaxResult.ok && unavailableSyntaxTool === null) {
-		return {
-			status: "failed",
-			passed: false,
-			scope,
-			syntaxPassed: false,
-			syntaxErrors: syntaxResult.error,
-			tools: [],
-			findings: [],
-			hiddenCount: 0,
-			detectedTools: [],
-			duration: Math.round(performance.now() - start),
-			cacheHits: 0,
-			cacheMisses: 0,
-		};
+		const { errors, hidden } = await blockingSyntaxErrors(
+			syntaxResult.error,
+			async (findings) =>
+				diffOnly
+					? // Every finding is in a file the caller asked about, so an
+						// untracked one is new whatever the scope is.
+						filterByDiff(findings, baseBranch, cwd, {
+							includeUntracked: true,
+						})
+					: { shown: findings, hidden: 0 },
+		);
+		if (errors.length > 0) {
+			return {
+				status: "failed",
+				passed: false,
+				scope,
+				syntaxPassed: false,
+				syntaxErrors: errors,
+				tools: [],
+				findings: [],
+				hiddenCount: hidden,
+				detectedTools: [],
+				duration: Math.round(performance.now() - start),
+				cacheHits: 0,
+				cacheMisses: 0,
+			};
+		}
+		syntaxVerified = true;
+		hiddenLint = hidden;
 	}
 
 	if (unavailableSyntaxTool !== null && primaryLang === "typescript") {
@@ -659,7 +705,7 @@ export async function runPipeline(
 			...(radius ? { blastRadius: radius } : {}),
 		});
 		shownFindings = filtered.shown;
-		hiddenCount = filtered.hidden;
+		hiddenCount = filtered.hidden + hiddenLint;
 	} else {
 		shownFindings = allFindings;
 		hiddenCount = 0;
