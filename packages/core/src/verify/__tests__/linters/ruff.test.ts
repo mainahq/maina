@@ -54,6 +54,23 @@ describe("parseRuffOutput", () => {
 		expect(diagnostics[1]?.severity).toBe("error");
 	});
 
+	it("reports code that doesn't parse as an error, not lint", () => {
+		for (const code of ["invalid-syntax", null, "E999"]) {
+			const [d] = parseRuffOutput(
+				JSON.stringify([
+					{
+						code,
+						message: "Expected a parameter",
+						filename: "a.py",
+						location: { row: 2, column: 7 },
+					},
+				]),
+			);
+			expect(d?.severity).toBe("error");
+			expect(d?.lint).toBeUndefined();
+		}
+	});
+
 	it("should handle empty array", () => {
 		expect(parseRuffOutput("[]")).toHaveLength(0);
 	});
