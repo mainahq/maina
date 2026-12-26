@@ -5,11 +5,12 @@
  * Canonicalizes + hashes the resulting receipt per adr/0030.
  */
 
+import { isAbsolute, relative, sep } from "node:path";
 import { getRepoSlug } from "../git/index";
 import type { EnvPort } from "../ports/env";
 import type { GitPort } from "../ports/git";
 import type { Finding as PipelineFinding } from "../verify/diff-filter";
-import type { PipelineResult } from "../verify/pipeline";
+import type { PipelineResult, ToolReport } from "../verify/pipeline";
 import { detectAgent } from "./agent-id";
 import type {
 	Check,
@@ -97,7 +98,8 @@ export function deriveChecksAndStatus(
 	retries = 0,
 	extraChecks: readonly Check[] = [],
 ): { checks: Check[]; status: "passed" | "failed" | "partial" } {
-	const mappedChecks = pipeline.tools
+	const shown = shownReports(pipeline);
+	const mappedChecks = shown
 		.map((report): Check | null => {
 			const tool = TOOL_MAPPING[report.tool];
 			if (!tool) return null;
@@ -118,7 +120,7 @@ export function deriveChecksAndStatus(
 		.filter((c): c is Check => c !== null);
 
 	const checks = [
-		...surfaceHiddenFailures(pipeline, mappedChecks),
+		...surfaceHiddenFailures(pipeline, shown, mappedChecks),
 		...extraChecks,
 	];
 	// A failed extra check (e.g. spec convergence) fails a passing run.
@@ -143,11 +145,15 @@ export async function buildReceipt(
 	});
 
 	const retries = input.retries ?? 0;
-	const { checks, status } = deriveChecksAndStatus(
+	const { checks: derived, status } = deriveChecksAndStatus(
 		input.pipeline,
 		retries,
 		input.extraChecks,
 	);
+	const checks = derived.map((check) => ({
+		...check,
+		findings: check.findings.map((f) => withRepoPaths(f, cwd)),
+	}));
 
 	const receiptWithoutHash: Omit<Receipt, "hash"> = {
 		prTitle: input.prTitle,
@@ -225,6 +231,40 @@ function roundProbability(p: number): number {
 	return Math.round(p * 10_000) / 10_000;
 }
 
+const findingKey = (f: PipelineFinding): string =>
+	JSON.stringify([f.tool, f.file, f.line, f.column, f.ruleId, f.message]);
+
+/**
+ * The tool reports with only the findings the pipeline showed. A report also
+ * keeps what the diff filter hid: old problems the change did not cause,
+ * which must not reach its receipt (#729).
+ */
+function shownReports(pipeline: PipelineResult): ToolReport[] {
+	const shown = new Set(pipeline.findings.map(findingKey));
+	return pipeline.tools.map((report) => ({
+		...report,
+		findings: report.findings.filter((f) => shown.has(findingKey(f))),
+	}));
+}
+
+/**
+ * `finding` with paths under `root` made relative to it, as adr/0030
+ * requires: an absolute one shows the author's user name and folders (#729).
+ */
+function withRepoPaths(finding: ReceiptFinding, root: string): ReceiptFinding {
+	const path = isAbsolute(finding.file) ? relative(root, finding.file) : "";
+	const inside = path !== "" && path !== ".." && !path.startsWith(`..${sep}`);
+	return {
+		...finding,
+		file:
+			inside && !isAbsolute(path) ? path.replaceAll(sep, "/") : finding.file,
+		message: finding.message.replaceAll(
+			root.endsWith(sep) ? root : `${root}${sep}`,
+			"",
+		),
+	};
+}
+
 function mapFinding(f: PipelineFinding): ReceiptFinding {
 	return {
 		severity: f.severity,
@@ -255,6 +295,7 @@ function derivePipelineStatus(
  */
 function surfaceHiddenFailures(
 	pipeline: PipelineResult,
+	shown: readonly ToolReport[],
 	mapped: Check[],
 ): Check[] {
 	if (pipeline.passed) return mapped;
@@ -273,7 +314,7 @@ function surfaceHiddenFailures(
 		}
 	}
 
-	for (const tool of pipeline.tools) {
+	for (const tool of shown) {
 		if (TOOL_MAPPING[tool.tool] !== null) continue; // already mapped
 		for (const f of tool.findings) {
 			if (f.severity !== "error") continue;
