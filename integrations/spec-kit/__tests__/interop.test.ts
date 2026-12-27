@@ -432,14 +432,16 @@ describe("pre_tool_use handler", () => {
 				stdout: "ignore",
 				stderr: "ignore",
 			});
-			// Wait until the handler has made its temp file, then kill it.
+			// Kill it as soon as its temp file appears: a slower poll would miss
+			// a gap between making the file and trapping the signal.
 			const started = Date.now();
 			while (readdirSync(tmp).length === 0 && Date.now() - started < 5000) {
-				await Bun.sleep(20);
+				await Bun.sleep(0);
 			}
 			expect(readdirSync(tmp)).toHaveLength(1);
 			proc.kill("SIGTERM");
-			await proc.exited;
+			// 2 is a deny in every host.
+			expect(await proc.exited).toBe(2);
 
 			expect(readdirSync(tmp)).toEqual([]);
 		});
