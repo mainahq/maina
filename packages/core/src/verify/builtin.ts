@@ -506,6 +506,48 @@ export function checkAnyType(filePath: string, content: string): Finding[] {
 	return findings;
 }
 
+// ─── Check 8: Clarification markers without a question ───────────────────
+
+/** Where the marker is a request to the reader: feature docs and root ADRs. */
+const CLARIFICATION_DOC = /^(?:\.\/)?(?:\.maina\/features\/.+|adr\/[^/]+)\.md$/;
+
+/** `[NEEDS CLARIFICATION]`, or a colon with nothing after it. */
+const BARE_CLARIFICATION = /\[NEEDS CLARIFICATION(?::\s*)?\]/;
+
+/**
+ * Warn on `[NEEDS CLARIFICATION]` with no question (#731): the reader can't
+ * tell what to answer, and it is often a template nobody filled in. Markers
+ * in inline code or fenced blocks are mentions, so they are skipped.
+ */
+export function checkClarificationMarkers(
+	filePath: string,
+	content: string,
+): Finding[] {
+	if (!CLARIFICATION_DOC.test(filePath.replaceAll("\\", "/"))) return [];
+
+	const findings: Finding[] = [];
+	let inFence = false;
+	for (const [i, line] of content.split(/\r?\n/).entries()) {
+		if (/^\s*(?:```|~~~)/.test(line)) {
+			inFence = !inFence;
+			continue;
+		}
+		if (inFence || !BARE_CLARIFICATION.test(line.replace(/`[^`]*`/g, ""))) {
+			continue;
+		}
+		findings.push({
+			tool: "builtin",
+			file: filePath,
+			line: i + 1,
+			message:
+				"Clarification marker has no question inside it. Write [NEEDS CLARIFICATION: your question]",
+			severity: "warning",
+			ruleId: "clarification-without-question",
+		});
+	}
+	return findings;
+}
+
 // ─── Aggregator ──────────────────────────────────────────────────────────
 
 /**
@@ -513,10 +555,16 @@ export function checkAnyType(filePath: string, content: string): Finding[] {
  *
  * Code-smell checks run only on source files. Data and docs files (`.json`,
  * `.jsonl`, `.yml`, `.md`, fixtures, …) often hold code snippets in their
- * strings, so only the hardcoded-secret scan applies to them (#372).
+ * strings, so only the hardcoded-secret scan applies to them (#372), plus the
+ * clarification-marker check on feature docs and ADRs (#731).
  */
 export function runBuiltinChecks(filePath: string, content: string): Finding[] {
-	if (!isCodeFile(filePath)) return checkSecrets(filePath, content);
+	if (!isCodeFile(filePath)) {
+		return [
+			...checkSecrets(filePath, content),
+			...checkClarificationMarkers(filePath, content),
+		];
+	}
 	return [
 		...checkConsoleLogs(filePath, content),
 		...checkUnusedImports(filePath, content),
