@@ -150,12 +150,13 @@ function classifyRead(
 // ── Gate control files (#447) ───────────────────────────────────────────────
 
 /**
- * Files that configure the gate itself: a maina policy (`.maina/policy*`, in
- * the repo or the user's home) and the host hook configs that run maina
- * (`.claude/settings*.json`, `.cursor/hooks.json`, `.codex/hooks.json`,
- * `.codex/config.toml`). An agent writing, moving or deleting one could
- * override its own gate, so each is `gate.self_override`. So is anything in
- * an installed maina plugin (#533). The match ignores letter case: macOS and
+ * Files that configure or back the gate itself: a maina policy
+ * (`.maina/policy*`), the append-only decision log (`.maina/decisions.db*`),
+ * and the host hook configs that run maina (`.claude/settings*.json`,
+ * `.cursor/hooks.json`, `.codex/hooks.json`, `.codex/config.toml`). An agent
+ * writing, truncating, moving or deleting one could override or erase its own
+ * gate record, so each is `gate.self_override`. So is anything in an
+ * installed maina plugin (#533). The match ignores letter case: macOS and
  * Windows file systems do, so `.Claude/Settings.json` is the same file there.
  */
 function isGateControlFile(path: string): boolean {
@@ -164,7 +165,11 @@ function isGateControlFile(path: string): boolean {
 	const name = segments.at(-1) ?? "";
 	switch (segments.at(-2)) {
 		case ".maina":
-			return name.startsWith("policy");
+			return (
+				name.startsWith("policy") ||
+				name === "decisions.db" ||
+				name.startsWith("decisions.db-")
+			);
 		case ".claude":
 			return /^settings(\.[^.]+)*\.json$/.test(name);
 		case ".cursor":
@@ -1437,7 +1442,12 @@ function flagDelete(
 		ctx.out.add("shell.opaque");
 		return;
 	}
-	if (removesGateControl(resolved)) ctx.out.add("gate.self_override");
+	if (
+		removesGateControl(resolved) ||
+		matchesGateControlSpec(target, cwd, ctx, true)
+	) {
+		ctx.out.add("gate.self_override");
+	}
 	const root = ctx.event.root;
 	// Outside the workspace, the workspace root itself, or an ancestor of it:
 	// each removes the whole tree from outside.
@@ -1786,6 +1796,9 @@ function hooksPathValue(value: string, ctx: ShellCtx): void {
 /** Names a control dir may hold; `isGateControlFile` picks the dir's own. */
 const GATE_CONTROL_NAMES = [
 	"policy.json",
+	"decisions.db",
+	"decisions.db-wal",
+	"decisions.db-shm",
 	"settings.json",
 	"settings.local.json",
 	"hooks.json",
@@ -1807,6 +1820,73 @@ function globMatchesGateControl(path: string): boolean {
 	return GATE_CONTROL_NAMES.some(
 		(name) => globMatches(tokens, name) && isGateControlFile(`${dir}${name}`),
 	);
+}
+
+const MAX_BRACE_EXPANSIONS = 32;
+
+/** Expands comma brace lists (`a{,b,c}`) in a shell path operand, bounded. */
+function expandBraceList(path: string): readonly string[] {
+	const open = path.indexOf("{");
+	if (open < 0) return [path];
+	let depth = 0;
+	let hasComma = false;
+	let close = -1;
+	for (let i = open; i < path.length; i++) {
+		const c = path[i];
+		if (c === "{") depth++;
+		else if (c === "}") {
+			depth--;
+			if (depth === 0) {
+				close = i;
+				break;
+			}
+		} else if (c === "," && depth === 1) {
+			hasComma = true;
+		}
+	}
+	if (close < 0 || !hasComma) return [path];
+	const prefix = path.slice(0, open);
+	const inner = path.slice(open + 1, close);
+	const suffix = path.slice(close + 1);
+	const items: string[] = [];
+	let start = 0;
+	depth = 0;
+	for (let i = 0; i < inner.length; i++) {
+		if (inner[i] === "{") depth++;
+		else if (inner[i] === "}") depth--;
+		else if (inner[i] === "," && depth === 0) {
+			items.push(inner.slice(start, i));
+			start = i + 1;
+		}
+	}
+	items.push(inner.slice(start));
+	if (items.length > MAX_BRACE_EXPANSIONS) return [path];
+	const out: string[] = [];
+	for (const item of items) {
+		for (const tail of expandBraceList(`${prefix}${item}${suffix}`)) {
+			out.push(tail);
+			if (out.length >= MAX_BRACE_EXPANSIONS) return out;
+		}
+	}
+	return out;
+}
+
+/** Whether a shell path operand (with globs or braces) matches a gate control file. */
+function matchesGateControlSpec(
+	rawTarget: string,
+	cwd: string | null,
+	ctx: ShellCtx,
+	checkTree: boolean,
+): boolean {
+	for (const candidate of expandBraceList(rawTarget)) {
+		const resolved = resolvePath(candidate, cwd, ctx.gate.home);
+		const path = resolved ?? candidate;
+		if (checkTree ? removesGateControl(path) : isGateControlFile(path)) {
+			return true;
+		}
+		if (globMatchesGateControl(path)) return true;
+	}
+	return false;
 }
 
 type GlobToken =
@@ -2463,6 +2543,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		flagUnresolvedTarget(args, ctx);
 		writeTargets(positional(args), cwd, ctx);
 	},
+	truncate: truncateClassifier,
 	touch: (args, cwd, ctx) => writeTargets(positional(args), cwd, ctx),
 	install: (args, cwd, ctx) => {
 		flagUnresolvedDestination(args, ctx);
@@ -2480,8 +2561,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		copyClassifier(args, cwd, ctx);
 		// A move deletes its sources.
 		for (const source of positional(args).slice(0, -1)) {
-			const resolved = resolvePath(source, cwd, ctx.gate.home);
-			if (removesGateControl(resolved ?? source))
+			if (matchesGateControlSpec(source, cwd, ctx, true))
 				ctx.out.add("gate.self_override");
 		}
 		landsOnGateControl(args, cwd, ctx, { tree: true, targetOption: true });
@@ -2631,7 +2711,8 @@ function permissionClassifier(
 		const resolved = resolvePath(t, cwd, ctx.gate.home);
 		// Locking a hook config or policy away from its reader disables the
 		// gate as surely as deleting it (#513).
-		if (removesGateControl(resolved ?? t)) ctx.out.add("gate.self_override");
+		if (matchesGateControlSpec(t, cwd, ctx, true))
+			ctx.out.add("gate.self_override");
 		if (isSecretPath(resolved ?? t) || isCredentialStorePath(resolved ?? t)) {
 			ctx.out.add("secrets.write");
 			continue;
@@ -2665,7 +2746,8 @@ function writeTargets(
 	for (const t of targets) {
 		const resolved = resolvePath(t, cwd, ctx.gate.home);
 		const path = resolved ?? t;
-		if (isGateControlFile(path)) ctx.out.add("gate.self_override");
+		if (matchesGateControlSpec(t, cwd, ctx, false))
+			ctx.out.add("gate.self_override");
 		if (isCredentialStorePath(path) || isSecretPath(path))
 			ctx.out.add("secrets.write");
 		else if (resolved !== null && isSafeDevice(resolved)) continue;
@@ -2677,6 +2759,39 @@ function writeTargets(
 function readTargets(target: string, cwd: string | null, ctx: ShellCtx): void {
 	const resolved = resolvePath(target, cwd, ctx.gate.home);
 	if (isSecretPath(resolved ?? target)) ctx.out.add("secrets.read");
+}
+
+function truncateClassifier(
+	args: Argv,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	flagUnresolvedTarget(args, ctx);
+	const targets: string[] = [];
+	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
+	let pastFlags = false;
+	for (let i = 0; i < words.length; i++) {
+		const w = words[i] as string;
+		if (pastFlags) {
+			if (w !== UNKNOWN_WORD) targets.push(w);
+			continue;
+		}
+		if (w === "--") {
+			pastFlags = true;
+			continue;
+		}
+		if (w === "-s" || w === "--size" || w === "-r" || w === "--reference") {
+			i++;
+			continue;
+		}
+		if (/^-[co]*[sr]$/.test(w)) {
+			i++;
+			continue;
+		}
+		if (w.startsWith("-")) continue;
+		if (w !== UNKNOWN_WORD) targets.push(w);
+	}
+	writeTargets(targets, cwd, ctx);
 }
 
 function sedClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
