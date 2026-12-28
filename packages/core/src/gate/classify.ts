@@ -150,12 +150,13 @@ function classifyRead(
 // ── Gate control files (#447) ───────────────────────────────────────────────
 
 /**
- * Files that configure the gate itself: a maina policy (`.maina/policy*`, in
- * the repo or the user's home) and the host hook configs that run maina
- * (`.claude/settings*.json`, `.cursor/hooks.json`, `.codex/hooks.json`,
- * `.codex/config.toml`). An agent writing, moving or deleting one could
- * override its own gate, so each is `gate.self_override`. So is anything in
- * an installed maina plugin (#533). The match ignores letter case: macOS and
+ * Files that configure or back the gate itself: a maina policy
+ * (`.maina/policy*`), the append-only decision log (`.maina/decisions.db*`),
+ * and the host hook configs that run maina (`.claude/settings*.json`,
+ * `.cursor/hooks.json`, `.codex/hooks.json`, `.codex/config.toml`). An agent
+ * writing, truncating, moving or deleting one could override or erase its own
+ * gate record, so each is `gate.self_override`. So is anything in an
+ * installed maina plugin (#533). The match ignores letter case: macOS and
  * Windows file systems do, so `.Claude/Settings.json` is the same file there.
  */
 function isGateControlFile(path: string): boolean {
@@ -164,7 +165,11 @@ function isGateControlFile(path: string): boolean {
 	const name = segments.at(-1) ?? "";
 	switch (segments.at(-2)) {
 		case ".maina":
-			return name.startsWith("policy");
+			return (
+				name.startsWith("policy") ||
+				name === "decisions.db" ||
+				name.startsWith("decisions.db-")
+			);
 		case ".claude":
 			return /^settings(\.[^.]+)*\.json$/.test(name);
 		case ".cursor":
@@ -1478,7 +1483,12 @@ function flagDelete(
 		ctx.out.add("shell.opaque");
 		return;
 	}
-	if (removesGateControl(resolved)) ctx.out.add("gate.self_override");
+	if (
+		removesGateControl(resolved) ||
+		matchesGateControlSpec(target, cwd, ctx, true)
+	) {
+		ctx.out.add("gate.self_override");
+	}
 	const root = ctx.event.root;
 	// Outside the workspace, the workspace root itself, or an ancestor of it:
 	// each removes the whole tree from outside.
@@ -1803,12 +1813,6 @@ function gitConfig(
 		}
 		return;
 	}
-	if (isShellConfigKey(key)) {
-		if (mode === "set" && value !== undefined) {
-			classifyShellConfigValue(value === UNKNOWN_WORD ? null : value, cwd, ctx);
-		}
-		return;
-	}
 	if (!isHooksPathKey(key)) return;
 	// Unsetting falls back to `.git/hooks`, dropping a repo's own hooks dir.
 	if (mode === "unset") ctx.out.add("gate.self_override");
@@ -1908,6 +1912,9 @@ function hooksPathValue(value: string, ctx: ShellCtx): void {
 /** Names a control dir may hold; `isGateControlFile` picks the dir's own. */
 const GATE_CONTROL_NAMES = [
 	"policy.json",
+	"decisions.db",
+	"decisions.db-wal",
+	"decisions.db-shm",
 	"settings.json",
 	"settings.local.json",
 	"hooks.json",
@@ -1929,6 +1936,73 @@ function globMatchesGateControl(path: string): boolean {
 	return GATE_CONTROL_NAMES.some(
 		(name) => globMatches(tokens, name) && isGateControlFile(`${dir}${name}`),
 	);
+}
+
+const MAX_BRACE_EXPANSIONS = 32;
+
+/** Expands comma brace lists (`a{,b,c}`) in a shell path operand, bounded. */
+function expandBraceList(path: string): readonly string[] {
+	const open = path.indexOf("{");
+	if (open < 0) return [path];
+	let depth = 0;
+	let hasComma = false;
+	let close = -1;
+	for (let i = open; i < path.length; i++) {
+		const c = path[i];
+		if (c === "{") depth++;
+		else if (c === "}") {
+			depth--;
+			if (depth === 0) {
+				close = i;
+				break;
+			}
+		} else if (c === "," && depth === 1) {
+			hasComma = true;
+		}
+	}
+	if (close < 0 || !hasComma) return [path];
+	const prefix = path.slice(0, open);
+	const inner = path.slice(open + 1, close);
+	const suffix = path.slice(close + 1);
+	const items: string[] = [];
+	let start = 0;
+	depth = 0;
+	for (let i = 0; i < inner.length; i++) {
+		if (inner[i] === "{") depth++;
+		else if (inner[i] === "}") depth--;
+		else if (inner[i] === "," && depth === 0) {
+			items.push(inner.slice(start, i));
+			start = i + 1;
+		}
+	}
+	items.push(inner.slice(start));
+	if (items.length > MAX_BRACE_EXPANSIONS) return [path];
+	const out: string[] = [];
+	for (const item of items) {
+		for (const tail of expandBraceList(`${prefix}${item}${suffix}`)) {
+			out.push(tail);
+			if (out.length >= MAX_BRACE_EXPANSIONS) return out;
+		}
+	}
+	return out;
+}
+
+/** Whether a shell path operand (with globs or braces) matches a gate control file. */
+function matchesGateControlSpec(
+	rawTarget: string,
+	cwd: string | null,
+	ctx: ShellCtx,
+	checkTree: boolean,
+): boolean {
+	for (const candidate of expandBraceList(rawTarget)) {
+		const resolved = resolvePath(candidate, cwd, ctx.gate.home);
+		const path = resolved ?? candidate;
+		if (checkTree ? removesGateControl(path) : isGateControlFile(path)) {
+			return true;
+		}
+		if (globMatchesGateControl(path)) return true;
+	}
+	return false;
 }
 
 type GlobToken =
@@ -2223,6 +2297,7 @@ const CURL_DATA_FLAGS: ReadonlySet<string> = new Set([
 	"--data-ascii",
 	"--data-binary",
 	"--data-urlencode",
+	"--url-query",
 	"--json",
 ]);
 
@@ -2233,9 +2308,12 @@ const CURL_FILE_FLAGS: ReadonlySet<string> = new Set([
 	"--upload-file",
 	"-K",
 	"--config",
+	"-b",
+	"--cookie",
 ]);
 
 const WGET_FILE_FLAGS: ReadonlySet<string> = new Set([
+	"-i",
 	"--post-file",
 	"--body-file",
 	"--input-file",
@@ -2278,7 +2356,9 @@ function checkCurlAtTarget(
 	// `--data-urlencode name@file`, `-F k=@file`, `-F k=<file`, `gh api -F k=@file`
 	const formFile = value.match(/^[^=]+=[@<]([^;]+)/);
 	if (formFile?.[1] && formFile[1] !== "-") {
-		readTargets(formFile[1], cwd, ctx);
+		for (const part of formFile[1].split(",")) {
+			if (part && part !== "-") readTargets(part, cwd, ctx);
+		}
 		return;
 	}
 	const at = value.indexOf("@");
@@ -2294,27 +2374,34 @@ function handleCurlShortCluster(
 	cwd: string | null,
 	ctx: ShellCtx,
 	record: (target: string) => void,
-): { consumedNext: boolean; sawOutput: boolean } {
+): { consumedNext: boolean; sawOutput: boolean; sawUrlOutput: boolean } {
+	let sawUrlOutput = false;
 	for (let j = 1; j < token.length; j++) {
 		const ch = token[j] as string;
+		if (ch === "O") {
+			sawUrlOutput = true;
+			continue;
+		}
 		if (!CURL_SHORT_VALUE_FLAGS.has(ch)) continue;
 		const hasInline = j + 1 < token.length;
 		const val = hasInline ? token.slice(j + 1) : nextVal;
 		const consumedNext = !hasInline && nextVal !== undefined;
 		if (ch === "o") {
 			if (val != null) record(val);
-			return { consumedNext, sawOutput: true };
+			return { consumedNext, sawOutput: true, sawUrlOutput };
 		}
 		if (ch === "d") {
 			if (val != null) checkCurlAtTarget(val, false, cwd, ctx);
 		} else if (ch === "F") {
 			if (val != null) checkCurlAtTarget(val, true, cwd, ctx);
-		} else if (ch === "T" || ch === "K") {
+		} else if (ch === "H") {
+			if (val != null) checkCurlAtTarget(val, false, cwd, ctx);
+		} else if (ch === "T" || ch === "K" || ch === "b") {
 			if (val != null && val !== "-") readTargets(val, cwd, ctx);
 		}
-		return { consumedNext, sawOutput: false };
+		return { consumedNext, sawOutput: false, sawUrlOutput };
 	}
-	return { consumedNext: false, sawOutput: false };
+	return { consumedNext: false, sawOutput: false, sawUrlOutput };
 }
 
 function fetchClassifier(
@@ -2340,6 +2427,7 @@ function fetchClassifier(
 			ctx.out.add("fs.write.outside");
 	};
 	let sawOutput = false;
+	let sawUrlOutput = false;
 	for (let i = 0; i < args.length; i++) {
 		const a = args[i]?.text;
 		if (a == null) continue;
@@ -2351,19 +2439,26 @@ function fetchClassifier(
 		} else if (/^--output(-document)?=/.test(a)) {
 			record(a.slice(a.indexOf("=") + 1));
 			sawOutput = true;
-		} else if (a === "-O") {
-			sawOutput = true;
 		} else if (tool === "curl") {
-			if (CURL_DATA_FLAGS.has(a)) {
+			if (a === "-O" || a === "--remote-name") {
+				sawUrlOutput = true;
+			} else if (CURL_DATA_FLAGS.has(a)) {
 				const val = args[i + 1]?.text;
 				if (val != null)
-					checkCurlAtTarget(val, a === "--data-urlencode", cwd, ctx);
+					checkCurlAtTarget(
+						val,
+						a === "--data-urlencode" || a === "--url-query",
+						cwd,
+						ctx,
+					);
 				i++;
-			} else if (/^--(data(-ascii|-binary|-urlencode)?|json)=/.test(a)) {
+			} else if (
+				/^--(data(-ascii|-binary|-urlencode)?|url-query|json)=/.test(a)
+			) {
 				const eq = a.indexOf("=");
 				checkCurlAtTarget(
 					a.slice(eq + 1),
-					a.startsWith("--data-urlencode="),
+					a.startsWith("--data-urlencode=") || a.startsWith("--url-query="),
 					cwd,
 					ctx,
 				);
@@ -2373,11 +2468,17 @@ function fetchClassifier(
 				i++;
 			} else if (a.startsWith("--form=")) {
 				checkCurlAtTarget(a.slice("--form=".length), true, cwd, ctx);
+			} else if (a === "-H" || a === "--header") {
+				const val = args[i + 1]?.text;
+				if (val != null) checkCurlAtTarget(val, false, cwd, ctx);
+				i++;
+			} else if (a.startsWith("--header=")) {
+				checkCurlAtTarget(a.slice("--header=".length), false, cwd, ctx);
 			} else if (CURL_FILE_FLAGS.has(a)) {
 				const val = args[i + 1]?.text;
 				if (val != null && val !== "-") readTargets(val, cwd, ctx);
 				i++;
-			} else if (/^--(upload-file|config)=/.test(a)) {
+			} else if (/^--(upload-file|config|cookie)=/.test(a)) {
 				const val = a.slice(a.indexOf("=") + 1);
 				if (val && val !== "-") readTargets(val, cwd, ctx);
 			} else if (a.startsWith("-") && !a.startsWith("--") && a.length > 1) {
@@ -2389,6 +2490,7 @@ function fetchClassifier(
 					record,
 				);
 				if (handled.sawOutput) sawOutput = true;
+				if (handled.sawUrlOutput) sawUrlOutput = true;
 				if (handled.consumedNext) i++;
 			}
 		} else if (tool === "wget") {
@@ -2399,6 +2501,21 @@ function fetchClassifier(
 			} else if (/^--(post-file|body-file|input-file)=/.test(a)) {
 				const val = a.slice(a.indexOf("=") + 1);
 				if (val && val !== "-") readTargets(val, cwd, ctx);
+			} else if (a.startsWith("-") && !a.startsWith("--") && a.length > 1) {
+				for (let j = 1; j < a.length; j++) {
+					const ch = a[j] as string;
+					if (ch !== "O" && ch !== "i") continue;
+					const hasInline = j + 1 < a.length;
+					const val = hasInline ? a.slice(j + 1) : args[i + 1]?.text;
+					if (!hasInline && args[i + 1]?.text !== undefined) i++;
+					if (ch === "O") {
+						if (val != null) record(val);
+						sawOutput = true;
+					} else if (val != null && val !== "-") {
+						readTargets(val, cwd, ctx);
+					}
+					break;
+				}
 			}
 		} else if (
 			tool === "http" &&
@@ -2409,9 +2526,9 @@ function fetchClassifier(
 			checkCurlAtTarget(a, true, cwd, ctx);
 		}
 	}
-	// `wget URL` with no output flag saves to the URL's basename; only a
+	// `wget URL` / `curl -O URL` saves to the URL's basename; only a
 	// script-shaped name matters for the download-then-run check.
-	if (!sawOutput) {
+	if (!sawOutput || sawUrlOutput) {
 		const url = positional(args).find((a) => /^[a-z]+:\/\//i.test(a));
 		const name = url ? baseCommand(url.split("?")[0] ?? url) : undefined;
 		if (name && /\.(sh|bash|py|rb|pl|zsh)$/.test(name)) ctx.downloads.add(name);
@@ -2585,6 +2702,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		flagUnresolvedTarget(args, ctx);
 		writeTargets(positional(args), cwd, ctx);
 	},
+	truncate: truncateClassifier,
 	touch: (args, cwd, ctx) => writeTargets(positional(args), cwd, ctx),
 	install: (args, cwd, ctx) => {
 		flagUnresolvedDestination(args, ctx);
@@ -2602,8 +2720,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		copyClassifier(args, cwd, ctx);
 		// A move deletes its sources.
 		for (const source of positional(args).slice(0, -1)) {
-			const resolved = resolvePath(source, cwd, ctx.gate.home);
-			if (removesGateControl(resolved ?? source))
+			if (matchesGateControlSpec(source, cwd, ctx, true))
 				ctx.out.add("gate.self_override");
 		}
 		landsOnGateControl(args, cwd, ctx, { tree: true, targetOption: true });
@@ -2753,7 +2870,8 @@ function permissionClassifier(
 		const resolved = resolvePath(t, cwd, ctx.gate.home);
 		// Locking a hook config or policy away from its reader disables the
 		// gate as surely as deleting it (#513).
-		if (removesGateControl(resolved ?? t)) ctx.out.add("gate.self_override");
+		if (matchesGateControlSpec(t, cwd, ctx, true))
+			ctx.out.add("gate.self_override");
 		if (isSecretPath(resolved ?? t) || isCredentialStorePath(resolved ?? t)) {
 			ctx.out.add("secrets.write");
 			continue;
@@ -2787,7 +2905,8 @@ function writeTargets(
 	for (const t of targets) {
 		const resolved = resolvePath(t, cwd, ctx.gate.home);
 		const path = resolved ?? t;
-		if (isGateControlFile(path)) ctx.out.add("gate.self_override");
+		if (matchesGateControlSpec(t, cwd, ctx, false))
+			ctx.out.add("gate.self_override");
 		if (isCredentialStorePath(path) || isSecretPath(path))
 			ctx.out.add("secrets.write");
 		else if (resolved !== null && isSafeDevice(resolved)) continue;
@@ -2799,6 +2918,39 @@ function writeTargets(
 function readTargets(target: string, cwd: string | null, ctx: ShellCtx): void {
 	const resolved = resolvePath(target, cwd, ctx.gate.home);
 	if (isSecretPath(resolved ?? target)) ctx.out.add("secrets.read");
+}
+
+function truncateClassifier(
+	args: Argv,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	flagUnresolvedTarget(args, ctx);
+	const targets: string[] = [];
+	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
+	let pastFlags = false;
+	for (let i = 0; i < words.length; i++) {
+		const w = words[i] as string;
+		if (pastFlags) {
+			if (w !== UNKNOWN_WORD) targets.push(w);
+			continue;
+		}
+		if (w === "--") {
+			pastFlags = true;
+			continue;
+		}
+		if (w === "-s" || w === "--size" || w === "-r" || w === "--reference") {
+			i++;
+			continue;
+		}
+		if (/^-[co]*[sr]$/.test(w)) {
+			i++;
+			continue;
+		}
+		if (w.startsWith("-")) continue;
+		if (w !== UNKNOWN_WORD) targets.push(w);
+	}
+	writeTargets(targets, cwd, ctx);
 }
 
 function sedClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
@@ -2860,6 +3012,18 @@ function scanGhFileFlags(
 			i++;
 			continue;
 		}
+		if (a.length > 2 && a.startsWith("-") && !a.startsWith("--")) {
+			const short = a.slice(0, 2);
+			const tail = a.slice(2);
+			if (directFlags.has(short) && tail !== "-") {
+				readTargets(tail, cwd, ctx);
+				continue;
+			}
+			if (atFlags.has(short)) {
+				checkCurlAtTarget(tail, true, cwd, ctx);
+				continue;
+			}
+		}
 		const eq = a.indexOf("=");
 		if (eq > 0) {
 			const flag = a.slice(0, eq);
@@ -2867,18 +3031,21 @@ function scanGhFileFlags(
 			if (directFlags.has(flag) && val && val !== "-")
 				readTargets(val, cwd, ctx);
 			else if (atFlags.has(flag) && val) checkCurlAtTarget(val, true, cwd, ctx);
-			continue;
-		}
-		if (a.length > 2 && a.startsWith("-") && !a.startsWith("--")) {
-			const short = a.slice(0, 2);
-			const tail = a.slice(2);
-			if (directFlags.has(short) && tail !== "-") readTargets(tail, cwd, ctx);
-			else if (atFlags.has(short)) checkCurlAtTarget(tail, true, cwd, ctx);
 		}
 	}
 }
 
+const GH_GLOBAL_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"-R",
+	"--repo",
+	"-H",
+	"--hostname",
+]);
 const GH_BODY_FILE_FLAGS: ReadonlySet<string> = new Set(["-F", "--body-file"]);
+const GH_RELEASE_BODY_FLAGS: ReadonlySet<string> = new Set([
+	"-F",
+	"--notes-file",
+]);
 const GH_SECRET_FILE_FLAGS: ReadonlySet<string> = new Set(["-f", "--file"]);
 const GH_GIST_ADD_FLAGS: ReadonlySet<string> = new Set(["-a", "--add"]);
 const GH_API_DIRECT_FLAGS: ReadonlySet<string> = new Set(["--input"]);
@@ -2890,10 +3057,13 @@ const GH_API_FIELD_FLAGS: ReadonlySet<string> = new Set([
 ]);
 
 function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
-	const p = positional(args);
+	const p = commandWords(args, GH_GLOBAL_VALUE_OPTIONS, args.length);
 	const literals = literalArgs(args);
 	if (p[0] === "release" && (p[1] === "create" || p[1] === "upload"))
 		ctx.out.add("package.publish");
+	if (p[0] === "release" && (p[1] === "create" || p[1] === "edit")) {
+		scanGhFileFlags(args, GH_RELEASE_BODY_FLAGS, new Set(), cwd, ctx);
+	}
 	if (p[0] === "pr" && p[1] === "merge") ctx.out.add("pr.merge");
 	if (p[0] === "auth" && p[1] === "token") ctx.out.add("secrets.read");
 	// Deleting a hosted repository takes every ref, issue and release with it (#579).
@@ -2906,6 +3076,7 @@ function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 			const cls = ghWorkflowClass(wf);
 			if (cls !== undefined) ctx.out.add(cls);
 		}
+		scanGhFileFlags(args, new Set(), GH_API_FIELD_FLAGS, cwd, ctx);
 	}
 	if (p[0] === "api") {
 		const req = ghApiRequest(args);
@@ -2937,19 +3108,42 @@ function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	}
 	if (p[0] === "gist" && p[1] === "edit") {
 		scanGhFileFlags(args, GH_GIST_ADD_FLAGS, new Set(), cwd, ctx);
+		const files = commandWords(
+			args,
+			GH_GIST_EDIT_VALUE_OPTIONS,
+			args.length,
+		).slice(3);
+		for (const file of files) readTargets(file, cwd, ctx);
 	}
 	if ((p[0] === "secret" || p[0] === "variable") && p[1] === "set") {
 		scanGhFileFlags(args, GH_SECRET_FILE_FLAGS, new Set(), cwd, ctx);
 	}
 	if (
 		(p[0] === "issue" || p[0] === "pr") &&
-		(p[1] === "create" || p[1] === "comment" || p[1] === "edit")
+		(p[1] === "create" ||
+			p[1] === "comment" ||
+			p[1] === "edit" ||
+			p[1] === "review" ||
+			p[1] === "merge")
 	) {
 		scanGhFileFlags(args, GH_BODY_FILE_FLAGS, new Set(), cwd, ctx);
 	}
 }
 
 const GH_GIST_CREATE_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"-R",
+	"--repo",
+	"-d",
+	"--desc",
+	"-f",
+	"--filename",
+]);
+
+const GH_GIST_EDIT_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"-R",
+	"--repo",
+	"-a",
+	"--add",
 	"-d",
 	"--desc",
 	"-f",
@@ -4281,59 +4475,6 @@ function baseCommand(exe: string): string {
 
 function resolveArgv(argv: readonly ShellWord[], scope: Scope): Argv {
 	return argv.flatMap((word) => splitResolvedWord(word, scope));
-}
-
-/**
- * Resolves a word to text, expanding a bare `$X` we saw assigned. An
- * unquoted variable can word-split (`CMD="rm -rf ~"; $CMD`), so a resolved
- * bare parameter is split on whitespace.
- */
-const MAX_BRACE_EXPANSIONS = 32;
-
-function expandBraceList(path: string): readonly string[] {
-	const open = path.indexOf("{");
-	if (open < 0) return [path];
-	let depth = 0;
-	let hasComma = false;
-	let close = -1;
-	for (let i = open; i < path.length; i++) {
-		const c = path[i];
-		if (c === "{") depth++;
-		else if (c === "}") {
-			depth--;
-			if (depth === 0) {
-				close = i;
-				break;
-			}
-		} else if (c === "," && depth === 1) {
-			hasComma = true;
-		}
-	}
-	if (close < 0 || !hasComma) return [path];
-	const prefix = path.slice(0, open);
-	const inner = path.slice(open + 1, close);
-	const suffix = path.slice(close + 1);
-	const items: string[] = [];
-	let start = 0;
-	depth = 0;
-	for (let i = 0; i < inner.length; i++) {
-		if (inner[i] === "{") depth++;
-		else if (inner[i] === "}") depth--;
-		else if (inner[i] === "," && depth === 0) {
-			items.push(inner.slice(start, i));
-			start = i + 1;
-		}
-	}
-	items.push(inner.slice(start));
-	if (items.length > MAX_BRACE_EXPANSIONS) return [path];
-	const out: string[] = [];
-	for (const item of items) {
-		for (const tail of expandBraceList(`${prefix}${item}${suffix}`)) {
-			out.push(tail);
-			if (out.length >= MAX_BRACE_EXPANSIONS) return out;
-		}
-	}
-	return out;
 }
 
 const hasUnquotedBrace = (word: ShellWord): boolean =>

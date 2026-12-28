@@ -6,6 +6,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import {
 	chooseOption,
+	gateEventsForLog,
 	type HarnessEvent,
 	INITIAL_STATE,
 	isVerdict,
@@ -148,6 +149,64 @@ describe("normaliseUpdate: every tool-call update maps to a normalised event", (
 				},
 			],
 		});
+	});
+
+	test("execute calls accept null env and Windows non-POSIX names without turning opaque, and log names only", () => {
+		const { events: nullEnv } = run([
+			toolCall("execute", {
+				rawInput: { command: "git", args: ["status"], env: null },
+			}),
+		]);
+		expect(nullEnv[0]).toMatchObject({
+			opaque: false,
+			gate: [{ kind: "shell", action: { command: "git status" } }],
+		});
+
+		const { events: winEnv } = run([
+			toolCall("execute", {
+				rawInput: {
+					command: "git",
+					args: ["status"],
+					env: [
+						{ name: "ProgramFiles(x86)", value: "C:\\Program Files (x86)" },
+					],
+				},
+			}),
+		]);
+		expect(winEnv[0]).toMatchObject({
+			opaque: false,
+			gate: [{ kind: "shell", action: { command: "git status" } }],
+		});
+
+		const logged = gateEventsForLog(
+			{
+				toolCallId: "tc-log",
+				kind: "execute",
+				rawInput: {
+					command: "git",
+					args: ["push", "--force"],
+					env: [
+						{ name: "API_TOKEN", value: "tok_secret_value" },
+						{ name: "DATABASE_URL", value: "postgres://u:secret_pw@host/db" },
+						{ name: "ProgramFiles(x86)", value: "C:\\Program Files (x86)" },
+					],
+				},
+			},
+			CTX,
+		);
+		expect(logged).toMatchObject([
+			{
+				kind: "shell",
+				action: {
+					command:
+						"[env: API_TOKEN, DATABASE_URL, ProgramFiles(x86)] git push --force",
+				},
+			},
+		]);
+		const serialised = JSON.stringify(logged);
+		expect(serialised).not.toContain("tok_secret_value");
+		expect(serialised).not.toContain("secret_pw");
+		expect(serialised).not.toContain("Program Files");
 	});
 
 	test("an execute call with no readable command is opaque, never silently ungated", () => {

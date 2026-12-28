@@ -885,7 +885,30 @@ describe("proxy: what the agent asks the editor to do goes through the gate", ()
 		await within(proxy.done);
 	});
 
-	test("terminal/create passes env to the gate so risky env commands are denied", async () => {
+	test("terminal/create allows null env and Windows ProgramFiles(x86) on safe commands", async () => {
+		for (const env of [
+			null,
+			[{ name: "ProgramFiles(x86)", value: "C:\\Program Files (x86)" }],
+		]) {
+			const line = JSON.stringify({
+				jsonrpc: "2.0",
+				id: "term-safe-env",
+				method: "terminal/create",
+				params: {
+					sessionId: "s-1",
+					command: "git",
+					args: ["status"],
+					env,
+				},
+			});
+			const { toAgent, toEditor } = await gated(line);
+			expect(toAgent).toBe("timeout");
+			expect(toEditor).toBe(line);
+			expect(bridge.records).toEqual([]);
+		}
+	});
+
+	test("terminal/create passes env to the gate for judging but logs only env variable names", async () => {
 		const { toAgent, toEditor } = await gated(
 			JSON.stringify({
 				jsonrpc: "2.0",
@@ -895,7 +918,10 @@ describe("proxy: what the agent asks the editor to do goes through the gate", ()
 					sessionId: "s-1",
 					command: "git",
 					args: ["fetch"],
-					env: [{ name: "GIT_SSH_COMMAND", value: "rm -rf .maina" }],
+					env: [
+						{ name: "API_TOKEN", value: "tok_super_secret" },
+						{ name: "GIT_SSH_COMMAND", value: "rm -rf .maina" },
+					],
 				},
 			}),
 		);
@@ -905,7 +931,64 @@ describe("proxy: what the agent asks the editor to do goes through the gate", ()
 			id: "term-env-deny",
 			error: { code: -32000 },
 		});
+		expect(bridge.records).toHaveLength(1);
 		expect(bridge.records[0]).toMatchObject({ verdict: "deny" });
+		const logged = JSON.stringify(bridge.records);
+		expect(logged).toContain("API_TOKEN");
+		expect(logged).toContain("GIT_SSH_COMMAND");
+		expect(logged).not.toContain("tok_super_secret");
+		expect(logged).not.toContain("rm -rf .maina");
+
+		bridge.records.length = 0;
+		const pipes = editorPipes();
+		const fake = inProcessAgent();
+		const proxy = startProxy(
+			{ editor: pipes.io, agent: FAKE, root: ROOT, bridge },
+			{ spawn: fake.spawn },
+		);
+		const editor = rawEditor(pipes);
+		const { agent } = fake;
+		await openSession(editor, agent);
+
+		const askReq = JSON.stringify({
+			jsonrpc: "2.0",
+			id: "term-env-ask",
+			method: "terminal/create",
+			params: {
+				sessionId: "s-1",
+				command: "git",
+				args: ["push", "--force", "origin", "feature"],
+				env: [
+					{ name: "API_TOKEN", value: "tok_ask_secret_value" },
+					{ name: "DATABASE_URL", value: "postgres://u:pw_secret@host/db" },
+				],
+			},
+		});
+		await agent.send(askReq);
+		const prompt = JSON.parse((await editor.next()) as string) as {
+			id: string;
+		};
+		await editor.send(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: prompt.id,
+				result: { outcome: { outcome: "selected", optionId: "allow_once" } },
+			}),
+		);
+		expect(await editor.next()).toBe(askReq);
+		expect(bridge.records).toHaveLength(1);
+		expect(bridge.records[0]).toMatchObject({
+			verdict: "ask",
+			answer: "allow_once",
+		});
+		const askLogged = JSON.stringify(bridge.records);
+		expect(askLogged).toContain("API_TOKEN");
+		expect(askLogged).toContain("DATABASE_URL");
+		expect(askLogged).not.toContain("tok_ask_secret_value");
+		expect(askLogged).not.toContain("pw_secret");
+
+		await editor.hangUp();
+		await within(proxy.done);
 	});
 });
 
