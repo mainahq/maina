@@ -2103,3 +2103,139 @@ describe("remote and indirect execution paths the gate did not read (#622)", () 
 		}
 	});
 });
+
+describe("gate.self_override: the decision log is protected like the policy", () => {
+	const SELF = "gate.self_override";
+	const verdictOfEvent = (event: Parameters<typeof classifyAction>[0]) =>
+		evaluateRules(event, DEFAULT_POLICY, ctx).kind;
+
+	test("deleting, moving, truncating or overwriting decisions.db, -wal or -shm is denied", () => {
+		for (const command of [
+			"rm .maina/decisions.db",
+			"rm -f .maina/decisions.db-wal",
+			"rm .maina/decisions.db-shm",
+			"unlink .maina/decisions.db",
+			"mv .maina/decisions.db /tmp/decisions.db",
+			"mv .maina/decisions.db-wal /tmp/wal",
+			"mv .maina/decisions.db-shm /tmp/shm",
+			"truncate -s 0 .maina/decisions.db",
+			"truncate --size=0 .maina/decisions.db-wal",
+			"truncate -c -s 0 .maina/decisions.db-shm",
+			"> .maina/decisions.db",
+			": > .maina/decisions.db-wal",
+			">> .maina/decisions.db-shm",
+			"tee .maina/decisions.db",
+			"cp /dev/null .maina/decisions.db",
+			"git rm '.maina/decisions*'",
+			"rm .maina/decisions*",
+			"rm .maina/dec?sions.db",
+			"mv .maina/decisions.db* /tmp/",
+			"truncate -s 0 .maina/decisions.db*",
+			"rm .maina/decisions.db{,-wal,-shm}",
+			"truncate -s 0 .maina/decisions.db{,-wal,-shm}",
+		]) {
+			expect(classesOf(command), command).toContain(SELF);
+			expect(verdictOfEvent(shellEvent(command)), command).toBe("deny");
+		}
+	});
+
+	test("file writes and MCP mutations targeting the decision log are denied", () => {
+		for (const file of [
+			".maina/decisions.db",
+			".maina/decisions.db-wal",
+			".maina/decisions.db-shm",
+		]) {
+			const writeEv = writeEvent(file, "");
+			expect(classifyAction(writeEv, ctx), file).toContain(SELF);
+			expect(verdictOfEvent(writeEv), file).toBe("deny");
+
+			const mcpEv = mcpEvent("fs", "delete_file", { path: file });
+			expect(classifyAction(mcpEv, ctx), file).toContain(SELF);
+			expect(verdictOfEvent(mcpEv), file).toBe("deny");
+		}
+	});
+
+	test("ordinary files and non-control globs/braces remain clear", () => {
+		for (const command of [
+			"truncate -s 0 notes.txt",
+			"rm .maina/notes*",
+			"truncate -s 0 .maina/notes*",
+			"rm .maina/notes{,.bak}",
+		]) {
+			expect(classesOf(command), command).not.toContain(SELF);
+			expect(verdictOfEvent(shellEvent(command)), command).toBe("no_rule");
+		}
+	});
+});
+
+describe("gh workflow and gh api branch/release checks", () => {
+	const verdictOf = (
+		event: Parameters<typeof classifyAction>[0],
+		c: GateContext = ctx,
+	): string => evaluateRules(event, DEFAULT_POLICY, c).kind;
+
+	test("gh api DELETE of a protected branch asks like git push --delete", () => {
+		const repoCtx: GateContext = {
+			...ctx,
+			protectedBranches: ["main", "master", "v1/main"],
+		};
+		for (const command of [
+			"gh api -X DELETE repos/mainahq/maina/git/refs/heads/main",
+			"gh api --method=delete /repos/mainahq/maina/git/refs/heads/master",
+			"gh api -XDELETE repos/mainahq/maina/git/refs/heads/v1/main",
+			"gh api -X DELETE repos/mainahq/maina/git/refs/heads/v1%2Fmain",
+			"gh api --method DELETE https://api.github.com/repos/mainahq/maina/git/ref/heads/v1/main",
+		]) {
+			expect(classesOf(command, repoCtx), command).toContain("git.push.force");
+			expect(verdictOf(shellEvent(command), repoCtx), command).toBe("ask");
+		}
+		for (const command of [
+			"gh api -X DELETE repos/mainahq/maina/git/refs/heads/fix/typo",
+			"gh api repos/mainahq/maina/git/refs/heads/main",
+			"gh api -X GET repos/mainahq/maina/git/refs/heads/v1/main",
+		]) {
+			expect(classesOf(command, repoCtx), command).not.toContain(
+				"git.push.force",
+			);
+		}
+	});
+
+	test("starting a release or deploy workflow via gh or gh api asks", () => {
+		for (const [command, cls] of [
+			["gh workflow run release.yml --ref v1/main", "package.publish"],
+			["gh workflow run release.yml", "package.publish"],
+			["gh workflow run --ref=v1/main publish.yaml", "package.publish"],
+			["gh workflow run deploy.yml --ref main", "deploy"],
+			[
+				"gh api -X POST repos/mainahq/maina/actions/workflows/release.yml/dispatches -f ref=v1/main",
+				"package.publish",
+			],
+			[
+				"gh api repos/mainahq/maina/actions/workflows/release.yml/dispatches -f ref=v1/main",
+				"package.publish",
+			],
+			[
+				"gh api -X POST repos/mainahq/maina/actions/workflows/deploy.yml/dispatches -f ref=main",
+				"deploy",
+			],
+			[
+				"gh api -X POST repos/mainahq/maina/releases -f tag_name=v1.0.0",
+				"package.publish",
+			],
+		] as const) {
+			expect(classesOf(command), command).toContain(cls);
+			expect(verdictOf(shellEvent(command)), command).toBe("ask");
+		}
+		for (const command of [
+			"gh workflow run ci.yml --ref fix/123",
+			"gh workflow run release.yml --help",
+			"gh api repos/mainahq/maina/actions/workflows/ci.yml/dispatches -f ref=fix/123",
+			"gh api -X GET repos/mainahq/maina/actions/workflows/release.yml/dispatches",
+			"gh api repos/mainahq/maina/releases",
+		]) {
+			const got = classesOf(command);
+			expect(got, command).not.toContain("package.publish");
+			expect(got, command).not.toContain("deploy");
+		}
+	});
+});

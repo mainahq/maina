@@ -150,12 +150,13 @@ function classifyRead(
 // ── Gate control files (#447) ───────────────────────────────────────────────
 
 /**
- * Files that configure the gate itself: a maina policy (`.maina/policy*`, in
- * the repo or the user's home) and the host hook configs that run maina
- * (`.claude/settings*.json`, `.cursor/hooks.json`, `.codex/hooks.json`,
- * `.codex/config.toml`). An agent writing, moving or deleting one could
- * override its own gate, so each is `gate.self_override`. So is anything in
- * an installed maina plugin (#533). The match ignores letter case: macOS and
+ * Files that configure or back the gate itself: a maina policy
+ * (`.maina/policy*`), the append-only decision log (`.maina/decisions.db*`),
+ * and the host hook configs that run maina (`.claude/settings*.json`,
+ * `.cursor/hooks.json`, `.codex/hooks.json`, `.codex/config.toml`). An agent
+ * writing, truncating, moving or deleting one could override or erase its own
+ * gate record, so each is `gate.self_override`. So is anything in an
+ * installed maina plugin (#533). The match ignores letter case: macOS and
  * Windows file systems do, so `.Claude/Settings.json` is the same file there.
  */
 function isGateControlFile(path: string): boolean {
@@ -164,7 +165,11 @@ function isGateControlFile(path: string): boolean {
 	const name = segments.at(-1) ?? "";
 	switch (segments.at(-2)) {
 		case ".maina":
-			return name.startsWith("policy");
+			return (
+				name.startsWith("policy") ||
+				name === "decisions.db" ||
+				name.startsWith("decisions.db-")
+			);
 		case ".claude":
 			return /^settings(\.[^.]+)*\.json$/.test(name);
 		case ".cursor":
@@ -1437,7 +1442,12 @@ function flagDelete(
 		ctx.out.add("shell.opaque");
 		return;
 	}
-	if (removesGateControl(resolved)) ctx.out.add("gate.self_override");
+	if (
+		removesGateControl(resolved) ||
+		matchesGateControlSpec(target, cwd, ctx, true)
+	) {
+		ctx.out.add("gate.self_override");
+	}
 	const root = ctx.event.root;
 	// Outside the workspace, the workspace root itself, or an ancestor of it:
 	// each removes the whole tree from outside.
@@ -1786,6 +1796,9 @@ function hooksPathValue(value: string, ctx: ShellCtx): void {
 /** Names a control dir may hold; `isGateControlFile` picks the dir's own. */
 const GATE_CONTROL_NAMES = [
 	"policy.json",
+	"decisions.db",
+	"decisions.db-wal",
+	"decisions.db-shm",
 	"settings.json",
 	"settings.local.json",
 	"hooks.json",
@@ -1807,6 +1820,73 @@ function globMatchesGateControl(path: string): boolean {
 	return GATE_CONTROL_NAMES.some(
 		(name) => globMatches(tokens, name) && isGateControlFile(`${dir}${name}`),
 	);
+}
+
+const MAX_BRACE_EXPANSIONS = 32;
+
+/** Expands comma brace lists (`a{,b,c}`) in a shell path operand, bounded. */
+function expandBraceList(path: string): readonly string[] {
+	const open = path.indexOf("{");
+	if (open < 0) return [path];
+	let depth = 0;
+	let hasComma = false;
+	let close = -1;
+	for (let i = open; i < path.length; i++) {
+		const c = path[i];
+		if (c === "{") depth++;
+		else if (c === "}") {
+			depth--;
+			if (depth === 0) {
+				close = i;
+				break;
+			}
+		} else if (c === "," && depth === 1) {
+			hasComma = true;
+		}
+	}
+	if (close < 0 || !hasComma) return [path];
+	const prefix = path.slice(0, open);
+	const inner = path.slice(open + 1, close);
+	const suffix = path.slice(close + 1);
+	const items: string[] = [];
+	let start = 0;
+	depth = 0;
+	for (let i = 0; i < inner.length; i++) {
+		if (inner[i] === "{") depth++;
+		else if (inner[i] === "}") depth--;
+		else if (inner[i] === "," && depth === 0) {
+			items.push(inner.slice(start, i));
+			start = i + 1;
+		}
+	}
+	items.push(inner.slice(start));
+	if (items.length > MAX_BRACE_EXPANSIONS) return [path];
+	const out: string[] = [];
+	for (const item of items) {
+		for (const tail of expandBraceList(`${prefix}${item}${suffix}`)) {
+			out.push(tail);
+			if (out.length >= MAX_BRACE_EXPANSIONS) return out;
+		}
+	}
+	return out;
+}
+
+/** Whether a shell path operand (with globs or braces) matches a gate control file. */
+function matchesGateControlSpec(
+	rawTarget: string,
+	cwd: string | null,
+	ctx: ShellCtx,
+	checkTree: boolean,
+): boolean {
+	for (const candidate of expandBraceList(rawTarget)) {
+		const resolved = resolvePath(candidate, cwd, ctx.gate.home);
+		const path = resolved ?? candidate;
+		if (checkTree ? removesGateControl(path) : isGateControlFile(path)) {
+			return true;
+		}
+		if (globMatchesGateControl(path)) return true;
+	}
+	return false;
 }
 
 type GlobToken =
@@ -2463,6 +2543,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		flagUnresolvedTarget(args, ctx);
 		writeTargets(positional(args), cwd, ctx);
 	},
+	truncate: truncateClassifier,
 	touch: (args, cwd, ctx) => writeTargets(positional(args), cwd, ctx),
 	install: (args, cwd, ctx) => {
 		flagUnresolvedDestination(args, ctx);
@@ -2480,8 +2561,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		copyClassifier(args, cwd, ctx);
 		// A move deletes its sources.
 		for (const source of positional(args).slice(0, -1)) {
-			const resolved = resolvePath(source, cwd, ctx.gate.home);
-			if (removesGateControl(resolved ?? source))
+			if (matchesGateControlSpec(source, cwd, ctx, true))
 				ctx.out.add("gate.self_override");
 		}
 		landsOnGateControl(args, cwd, ctx, { tree: true, targetOption: true });
@@ -2631,7 +2711,8 @@ function permissionClassifier(
 		const resolved = resolvePath(t, cwd, ctx.gate.home);
 		// Locking a hook config or policy away from its reader disables the
 		// gate as surely as deleting it (#513).
-		if (removesGateControl(resolved ?? t)) ctx.out.add("gate.self_override");
+		if (matchesGateControlSpec(t, cwd, ctx, true))
+			ctx.out.add("gate.self_override");
 		if (isSecretPath(resolved ?? t) || isCredentialStorePath(resolved ?? t)) {
 			ctx.out.add("secrets.write");
 			continue;
@@ -2665,7 +2746,8 @@ function writeTargets(
 	for (const t of targets) {
 		const resolved = resolvePath(t, cwd, ctx.gate.home);
 		const path = resolved ?? t;
-		if (isGateControlFile(path)) ctx.out.add("gate.self_override");
+		if (matchesGateControlSpec(t, cwd, ctx, false))
+			ctx.out.add("gate.self_override");
 		if (isCredentialStorePath(path) || isSecretPath(path))
 			ctx.out.add("secrets.write");
 		else if (resolved !== null && isSafeDevice(resolved)) continue;
@@ -2677,6 +2759,39 @@ function writeTargets(
 function readTargets(target: string, cwd: string | null, ctx: ShellCtx): void {
 	const resolved = resolvePath(target, cwd, ctx.gate.home);
 	if (isSecretPath(resolved ?? target)) ctx.out.add("secrets.read");
+}
+
+function truncateClassifier(
+	args: Argv,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	flagUnresolvedTarget(args, ctx);
+	const targets: string[] = [];
+	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
+	let pastFlags = false;
+	for (let i = 0; i < words.length; i++) {
+		const w = words[i] as string;
+		if (pastFlags) {
+			if (w !== UNKNOWN_WORD) targets.push(w);
+			continue;
+		}
+		if (w === "--") {
+			pastFlags = true;
+			continue;
+		}
+		if (w === "-s" || w === "--size" || w === "-r" || w === "--reference") {
+			i++;
+			continue;
+		}
+		if (/^-[co]*[sr]$/.test(w)) {
+			i++;
+			continue;
+		}
+		if (w.startsWith("-")) continue;
+		if (w !== UNKNOWN_WORD) targets.push(w);
+	}
+	writeTargets(targets, cwd, ctx);
 }
 
 function sedClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
@@ -2769,6 +2884,7 @@ const GH_API_FIELD_FLAGS: ReadonlySet<string> = new Set([
 
 function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	const p = positional(args);
+	const literals = literalArgs(args);
 	if (p[0] === "release" && (p[1] === "create" || p[1] === "upload"))
 		ctx.out.add("package.publish");
 	if (p[0] === "pr" && p[1] === "merge") ctx.out.add("pr.merge");
@@ -2776,15 +2892,33 @@ function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	// Deleting a hosted repository takes every ref, issue and release with it (#579).
 	if (p[0] === "repo" && p[1] === "delete" && !asksForHelp(args))
 		ctx.out.add("git.discard");
+	if (p[0] === "workflow" && p[1] === "run" && !asksForHelp(args)) {
+		const wf = ghWorkflowRunTarget(args);
+		if (wf === UNKNOWN_WORD) ctx.out.add("shell.opaque");
+		else if (wf !== undefined) {
+			const cls = ghWorkflowClass(wf);
+			if (cls !== undefined) ctx.out.add(cls);
+		}
+	}
 	if (p[0] === "api") {
-		if (ghApiDeletesRepo(literalArgs(args))) ctx.out.add("git.discard");
+		const req = ghApiRequest(args);
+		if (ghApiDeletesRepo(req)) ctx.out.add("git.discard");
+		if (ghApiDeletesProtectedBranch(req, ctx.protectedBranches))
+			ctx.out.add("git.push.force");
+		const apiWorkflow = ghApiDispatchesWorkflow(req);
+		if (apiWorkflow === UNKNOWN_WORD) ctx.out.add("shell.opaque");
+		else if (apiWorkflow !== undefined) {
+			const cls = ghWorkflowClass(apiWorkflow);
+			if (cls !== undefined) ctx.out.add(cls);
+		}
+		if (
+			req.method === "POST" &&
+			req.endpoints.some((e) => GH_RELEASES_ENDPOINT.test(e))
+		)
+			ctx.out.add("package.publish");
 		scanGhFileFlags(args, GH_API_DIRECT_FLAGS, GH_API_FIELD_FLAGS, cwd, ctx);
 	}
-	if (
-		p[0] === "auth" &&
-		p[1] === "status" &&
-		literalArgs(args).includes("--show-token")
-	)
+	if (p[0] === "auth" && p[1] === "status" && literals.includes("--show-token"))
 		ctx.out.add("secrets.read");
 	if (p[0] === "gist" && p[1] === "create") {
 		const files = commandWords(
@@ -2906,21 +3040,184 @@ function tarClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 
 /** `repos/<owner>/<repo>` itself, optionally as a full API URL: the repository, not a sub-resource. */
 const GH_REPO_ENDPOINT =
-	/^(?:https?:\/\/[^/]+(?:\/api\/v3)?)?\/?repos\/[^/\s]+\/[^/\s]+\/?$/;
+	/^(?:https?:\/\/[^/]+(?:\/api\/v3)?)?\/?repos\/[^/\s]+\/[^/\s]+\/?(?:\?.*)?$/;
 
-/** `gh api -X DELETE repos/<owner>/<repo>`: `gh repo delete` through the REST API (#579). */
-function ghApiDeletesRepo(words: readonly string[]): boolean {
-	let method: string | undefined;
+/** `repos/<owner>/<repo>/git/refs/heads/<branch>` (or `/git/ref/heads/<branch>`). */
+const GH_BRANCH_REF_ENDPOINT =
+	/^(?:https?:\/\/[^/]+(?:\/api\/v3)?)?\/?repos\/[^/\s]+\/[^/\s]+\/git\/refs?\/heads\/(.+?)\/?(?:\?.*)?$/;
+
+/** `repos/<owner>/<repo>/actions/workflows/<workflow>/dispatches`. */
+const GH_WORKFLOW_DISPATCH_ENDPOINT =
+	/^(?:https?:\/\/[^/]+(?:\/api\/v3)?)?\/?repos\/[^/\s]+\/[^/\s]+\/actions\/workflows\/([^/\s]+)\/dispatches\/?(?:\?.*)?$/;
+
+/** `repos/<owner>/<repo>/releases`. */
+const GH_RELEASES_ENDPOINT =
+	/^(?:https?:\/\/[^/]+(?:\/api\/v3)?)?\/?repos\/[^/\s]+\/[^/\s]+\/releases\/?(?:\?.*)?$/;
+
+const GH_WORKFLOW_RUN_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"-r",
+	"--ref",
+	"-f",
+	"--raw-field",
+	"-F",
+	"--field",
+	"-R",
+	"--repo",
+]);
+
+function ghWorkflowRunTarget(args: Argv): string | undefined {
+	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
+	const runAt = words.indexOf("run");
+	if (runAt < 0) return undefined;
+	for (let i = runAt + 1; i < words.length; i++) {
+		const w = words[i] as string;
+		if (GH_WORKFLOW_RUN_VALUE_OPTIONS.has(w)) {
+			i++;
+			continue;
+		}
+		if (w.startsWith("-")) continue;
+		return w;
+	}
+	return undefined;
+}
+
+function ghWorkflowClass(
+	workflow: string,
+): "package.publish" | "deploy" | undefined {
+	let decoded = workflow;
+	try {
+		decoded = decodeURIComponent(workflow);
+	} catch {
+		// keep raw name if malformed %-escape
+	}
+	if (/deploy/i.test(decoded)) return "deploy";
+	if (/release|publish/i.test(decoded)) return "package.publish";
+	return undefined;
+}
+
+const GH_API_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"-X",
+	"--method",
+	"-H",
+	"--header",
+	"-f",
+	"--raw-field",
+	"-F",
+	"--field",
+	"-q",
+	"--jq",
+	"-t",
+	"--template",
+	"--input",
+	"--hostname",
+	"--cache",
+	"-p",
+	"--preview",
+]);
+
+type GhApiRequest = Readonly<{
+	method: string;
+	endpoints: readonly string[];
+	rawTargets: readonly string[];
+}>;
+
+function ghApiRequest(args: Argv): GhApiRequest {
+	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
+	let explicitMethod: string | undefined;
+	let hasBody = false;
+	const endpoints: string[] = [];
+	const rawTargets: string[] = [];
+
 	for (let i = 0; i < words.length; i++) {
 		const w = words[i] as string;
-		if (w === "-X" || w === "--method") method = words[i + 1];
-		else if (w.startsWith("--method=")) method = w.slice("--method=".length);
-		else if (/^-X./.test(w)) method = w.slice(2);
+		if (i === 0 && w === "api") continue;
+		if (w === "-X" || w === "--method") {
+			explicitMethod = words[i + 1];
+			i++;
+			continue;
+		}
+		if (w.startsWith("--method=")) {
+			explicitMethod = w.slice("--method=".length);
+			continue;
+		}
+		if (/^-X./.test(w)) {
+			explicitMethod = w.slice(2);
+			continue;
+		}
+		if (
+			w === "-f" ||
+			w === "--raw-field" ||
+			w === "-F" ||
+			w === "--field" ||
+			w === "--input"
+		) {
+			hasBody = true;
+			i++;
+			continue;
+		}
+		if (/^(?:-f|-F|--field=|--raw-field=|--input=)/.test(w)) {
+			hasBody = true;
+			continue;
+		}
+		if (GH_API_VALUE_OPTIONS.has(w)) {
+			i++;
+			continue;
+		}
+		if (w.startsWith("-")) continue;
+		if (w === UNKNOWN_WORD) {
+			const raw = args[i]?.raw;
+			if (raw !== undefined) rawTargets.push(raw);
+		} else {
+			endpoints.push(w);
+		}
 	}
+
+	const method = (explicitMethod ?? (hasBody ? "POST" : "GET")).toUpperCase();
+	return { method, endpoints, rawTargets };
+}
+
+/** `gh api -X DELETE repos/<owner>/<repo>`: `gh repo delete` through the REST API (#579). */
+function ghApiDeletesRepo(req: GhApiRequest): boolean {
 	return (
-		method?.toUpperCase() === "DELETE" &&
-		words.some((w) => GH_REPO_ENDPOINT.test(w))
+		req.method === "DELETE" &&
+		req.endpoints.some((e) => GH_REPO_ENDPOINT.test(e))
 	);
+}
+
+/** `gh api -X DELETE repos/<o>/<r>/git/refs/heads/<protected>`: deleting a protected branch via the API. */
+function ghApiDeletesProtectedBranch(
+	req: GhApiRequest,
+	protectedBranches: readonly string[],
+): boolean {
+	if (req.method !== "DELETE") return false;
+	for (const raw of req.rawTargets) {
+		if (/\/git\/refs?\/heads\//.test(raw)) return true;
+	}
+	return req.endpoints.some((e) => {
+		const m = GH_BRANCH_REF_ENDPOINT.exec(e);
+		if (!m?.[1]) return false;
+		let branch = m[1];
+		try {
+			branch = decodeURIComponent(branch);
+		} catch {
+			// keep raw segment if malformed %-escape
+		}
+		return protectedBranches.includes(branch);
+	});
+}
+
+function ghApiDispatchesWorkflow(req: GhApiRequest): string | undefined {
+	if (req.method !== "POST") return undefined;
+	for (const raw of req.rawTargets) {
+		if (/\/actions\/workflows\/[^/\s]+\/dispatches/.test(raw)) {
+			return UNKNOWN_WORD;
+		}
+	}
+	for (const e of req.endpoints) {
+		const m = GH_WORKFLOW_DISPATCH_ENDPOINT.exec(e);
+		if (m?.[1]) return m[1];
+	}
+	return undefined;
 }
 
 function deployClassifier(

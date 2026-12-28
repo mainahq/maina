@@ -9,7 +9,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import type { Result } from "../db/index";
 import type { LanguageProfile } from "../language/profile";
 import { TYPESCRIPT_PROFILE } from "../language/profile";
@@ -83,6 +83,135 @@ function findBiomeBinary(cwd: string): string {
 	return "biome";
 }
 
+const NON_SYNTAX_BIOME_CATEGORIES: ReadonlySet<string> = new Set(["format"]);
+
+function isNonSyntaxBiomeCategory(category: string | undefined): boolean {
+	if (!category) return false;
+	return (
+		NON_SYNTAX_BIOME_CATEGORIES.has(category) ||
+		category.startsWith("lint/style/") ||
+		category.startsWith("assist/")
+	);
+}
+
+export type SyntaxToolUnavailable = Readonly<{
+	tool: string;
+	reason: string;
+}>;
+
+/**
+ * Returns the unavailable tool name and real failure reason when `syntaxGuard`
+ * failed solely because the checker executable could not be started.
+ */
+export function parseUnavailableSyntaxTool(
+	diagnostics: readonly SyntaxDiagnostic[],
+): SyntaxToolUnavailable | null {
+	if (diagnostics.length !== 1) return null;
+	const only = diagnostics[0];
+	if (!only || only.file !== "" || only.line !== 0) return null;
+	const match = /^Failed to run ([^:]+): (.+)$/.exec(only.message);
+	if (!match?.[1] || !match[2]) return null;
+	if (/^timed out after \d+ms$/.test(match[2])) return null;
+	return { tool: match[1], reason: match[2] };
+}
+
+/**
+ * Returns the missing tool name when `syntaxGuard` failed solely because the
+ * checker executable could not be started (for example Biome missing on PATH).
+ */
+export function isMissingToolDiagnostic(
+	diagnostics: readonly SyntaxDiagnostic[],
+): string | null {
+	return parseUnavailableSyntaxTool(diagnostics)?.tool ?? null;
+}
+
+const BUN_LOADERS: Readonly<Record<string, "ts" | "tsx" | "js" | "jsx">> = {
+	".ts": "ts",
+	".mts": "ts",
+	".cts": "ts",
+	".tsx": "tsx",
+	".js": "jsx",
+	".mjs": "js",
+	".cjs": "js",
+	".jsx": "jsx",
+};
+
+/** Parses a JSON or JSONC document after stripping any leading UTF-8 BOM. */
+function parseJsonDocument(source: string): unknown {
+	const stripped = source.replace(/^\uFEFF/, "");
+	if (typeof Bun !== "undefined" && typeof Bun.JSONC?.parse === "function") {
+		return Bun.JSONC.parse(stripped);
+	}
+	return JSON.parse(stripped);
+}
+
+/**
+ * Fallback syntax parser using Bun's native transpiler / JSON parser when
+ * Biome cannot run, so syntax errors still reject instead of falsely passing.
+ */
+export function parseFallbackSyntax(
+	files: readonly string[],
+	cwd: string,
+): { readonly parsedCount: number; readonly errors: SyntaxDiagnostic[] } {
+	let parsedCount = 0;
+	const errors: SyntaxDiagnostic[] = [];
+	const transpilers = new Map<string, Bun.Transpiler>();
+
+	for (const file of files) {
+		const ext = extname(file).toLowerCase();
+		const loader = BUN_LOADERS[ext];
+		if (!loader && ext !== ".json") continue;
+		const fullPath = join(cwd, file);
+		if (!existsSync(fullPath)) continue;
+		let source: string;
+		try {
+			source = readFileSync(fullPath, "utf-8");
+		} catch {
+			continue;
+		}
+		parsedCount++;
+		if (ext === ".json") {
+			try {
+				parseJsonDocument(source);
+			} catch (err) {
+				errors.push({
+					file,
+					line: 1,
+					column: 1,
+					message: `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+					severity: "error",
+				});
+			}
+			continue;
+		}
+		if (!loader) continue;
+		let transpiler = transpilers.get(loader);
+		if (!transpiler) {
+			transpiler = new Bun.Transpiler({ loader });
+			transpilers.set(loader, transpiler);
+		}
+		try {
+			transpiler.transformSync(source);
+		} catch (err) {
+			const e = err as {
+				message?: string;
+				line?: number;
+				column?: number;
+				position?: { line?: number; column?: number };
+			};
+			const rawLine = e.position?.line ?? e.line;
+			errors.push({
+				file,
+				line: typeof rawLine === "number" && rawLine > 0 ? rawLine : 1,
+				column: e.position?.column ?? e.column ?? 1,
+				message: e.message ?? "Syntax error",
+				severity: "error",
+			});
+		}
+	}
+	return { parsedCount, errors };
+}
+
 /**
  * Parse errors (`parse`, or fatal errors with no category) are kept for
  * Maina-managed files while formatting and lint notes from generated files are
@@ -92,11 +221,6 @@ function keepManagedDiagnostic(d: BiomeDiagnostic): boolean {
 	if (!isMainaManagedFile(d.location.path)) return true;
 	if (d.category === "parse") return true;
 	return d.category === undefined && d.severity === "error";
-}
-
-/** Parses a JSON or JSONC document after stripping any leading UTF-8 BOM. */
-function parseJsonDocument(source: string): unknown {
-	return Bun.JSONC.parse(source.replace(/^\uFEFF/, ""));
 }
 
 function validateManagedJsonFiles(
@@ -150,7 +274,9 @@ export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
 				column: d.location.start.column,
 				message: d.message,
 				severity:
-					d.severity === "error" ? ("error" as const) : ("warning" as const),
+					d.severity === "error" && !isNonSyntaxBiomeCategory(d.category)
+						? ("error" as const)
+						: ("warning" as const),
 			}));
 	} catch {
 		return [];
