@@ -96,7 +96,7 @@ describe("renderReceiptComment", () => {
 	});
 
 	test("renders a plain v1 receipt without the optional sections", () => {
-		const md = renderReceiptComment(sampleReceipt({ triage: undefined }), {
+		const md = renderReceiptComment(sampleReceipt(), {
 			discoveryLine: false,
 		});
 		expect(md).toContain("passed 2 of 3 checks");

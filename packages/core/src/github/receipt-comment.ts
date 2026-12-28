@@ -15,6 +15,7 @@
 import type { PolicyLayer } from "../policy/schema";
 import type { Check, Receipt } from "../receipt/types";
 import type { VerifyScopeKind } from "../verify/pipeline";
+import type { Triage } from "../verify/triage";
 
 /** First line of every receipt comment; the sticky upsert finds it by this. */
 export const RECEIPT_COMMENT_MARKER = "<!-- maina:receipt v2 -->";
@@ -55,6 +56,8 @@ export type GateTally = Readonly<{
  */
 export type CommentReceipt = Receipt &
 	Readonly<{
+		/** Review triage decision shown alongside the v1 receipt on the PR comment. */
+		triage?: Triage;
 		criteria?: readonly ReceiptCriterion[];
 		verifyScope?: VerifyScope;
 		gate?: GateTally;
@@ -164,7 +167,7 @@ function scopeLabel(scope: VerifyScope | undefined): string {
 	}
 }
 
-function triageLine(receipt: Receipt): string {
+function triageLine(receipt: CommentReceipt): string {
 	const { triage } = receipt;
 	if (triage === undefined) return "triage did not run";
 	const decision = triage.needsReview
