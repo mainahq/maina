@@ -123,6 +123,7 @@ What is released, and what the next release brings. The next release is read fro
 - Set a non-zero exit code (`process.exitCode = 1`) when non-JSON `maina commit` aborts (fixes #712). _(@mainahq/cli)_
 - Refuse `maina digest --dogfood` when an existing `docs/dogfood/<yyyy-ww>.md` report records more gate decisions than the current checkout, unless `--force` is passed (fixes #714). _(@mainahq/cli)_
 - Classify `gh api` deletions of protected branch refs as `git.push.force`, and `gh workflow run` / `gh api` workflow dispatches or release creations as `package.publish` / `deploy`. _(@mainahq/core)_
+- Protect `.maina/decisions.db` (and its `-wal`/`-shm` sidecars) under `gate.self_override`, and classify `truncate` file targets so deleting, moving, truncating, or overwriting the decision log is denied. _(@mainahq/core)_
 - Tighten file-read checks in the gate. _(@mainahq/core)_
 - When Biome cannot start, fall back to Bun's native parser for JS/TS files and report non-TS/unparsed runs as `skipped` (never `passed`, omitting `Verified-by`) when no parser or typechecker ran; report the actual spawn failure reason and only list checks that ran in the notice; treat Biome `format`, `lint/style/*`, and `assist/*` diagnostics as warnings rather than syntax errors (fixes #715). _(@mainahq/core)_
 - Scope `maina setup` instruction files and project MCP targets to the coding agents detected in the host environment or repository (falling back to `AGENTS.md` when none are found), while preserving explicit `--agents` overrides. _(@mainahq/cli)_

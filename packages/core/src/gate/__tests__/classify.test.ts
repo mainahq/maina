@@ -2104,6 +2104,70 @@ describe("remote and indirect execution paths the gate did not read (#622)", () 
 	});
 });
 
+describe("gate.self_override: the decision log is protected like the policy", () => {
+	const SELF = "gate.self_override";
+	const verdictOfEvent = (event: Parameters<typeof classifyAction>[0]) =>
+		evaluateRules(event, DEFAULT_POLICY, ctx).kind;
+
+	test("deleting, moving, truncating or overwriting decisions.db, -wal or -shm is denied", () => {
+		for (const command of [
+			"rm .maina/decisions.db",
+			"rm -f .maina/decisions.db-wal",
+			"rm .maina/decisions.db-shm",
+			"unlink .maina/decisions.db",
+			"mv .maina/decisions.db /tmp/decisions.db",
+			"mv .maina/decisions.db-wal /tmp/wal",
+			"mv .maina/decisions.db-shm /tmp/shm",
+			"truncate -s 0 .maina/decisions.db",
+			"truncate --size=0 .maina/decisions.db-wal",
+			"truncate -c -s 0 .maina/decisions.db-shm",
+			"> .maina/decisions.db",
+			": > .maina/decisions.db-wal",
+			">> .maina/decisions.db-shm",
+			"tee .maina/decisions.db",
+			"cp /dev/null .maina/decisions.db",
+			"git rm '.maina/decisions*'",
+			"rm .maina/decisions*",
+			"rm .maina/dec?sions.db",
+			"mv .maina/decisions.db* /tmp/",
+			"truncate -s 0 .maina/decisions.db*",
+			"rm .maina/decisions.db{,-wal,-shm}",
+			"truncate -s 0 .maina/decisions.db{,-wal,-shm}",
+		]) {
+			expect(classesOf(command), command).toContain(SELF);
+			expect(verdictOfEvent(shellEvent(command)), command).toBe("deny");
+		}
+	});
+
+	test("file writes and MCP mutations targeting the decision log are denied", () => {
+		for (const file of [
+			".maina/decisions.db",
+			".maina/decisions.db-wal",
+			".maina/decisions.db-shm",
+		]) {
+			const writeEv = writeEvent(file, "");
+			expect(classifyAction(writeEv, ctx), file).toContain(SELF);
+			expect(verdictOfEvent(writeEv), file).toBe("deny");
+
+			const mcpEv = mcpEvent("fs", "delete_file", { path: file });
+			expect(classifyAction(mcpEv, ctx), file).toContain(SELF);
+			expect(verdictOfEvent(mcpEv), file).toBe("deny");
+		}
+	});
+
+	test("ordinary files and non-control globs/braces remain clear", () => {
+		for (const command of [
+			"truncate -s 0 notes.txt",
+			"rm .maina/notes*",
+			"truncate -s 0 .maina/notes*",
+			"rm .maina/notes{,.bak}",
+		]) {
+			expect(classesOf(command), command).not.toContain(SELF);
+			expect(verdictOfEvent(shellEvent(command)), command).toBe("no_rule");
+		}
+	});
+});
+
 describe("gh workflow and gh api branch/release checks", () => {
 	const verdictOf = (
 		event: Parameters<typeof classifyAction>[0],
