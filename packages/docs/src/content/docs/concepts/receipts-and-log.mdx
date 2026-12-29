@@ -12,8 +12,7 @@ maina keeps two kinds of record. A **receipt** says what happened to one change:
 - the pull request title, the repository, a timestamp and a status: `passed`, `failed` or `partial`;
 - the diff's size: lines added and deleted, files changed;
 - the agent and model that wrote the change, and hashes of the constitution and prompts in use;
-- every check that ran, with its findings. A finding can carry the probability, from `decide` (`finding.real`), that it is a real problem;
-- the review triage: the `diff.needs_review` decision behind whether the deep review ran, with its confidence;
+- every check that ran, with its findings;
 - a walkthrough of the change, and how many retries it took.
 
 ### Checking a receipt

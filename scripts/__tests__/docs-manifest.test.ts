@@ -92,6 +92,14 @@ describe("generateDocs", () => {
 		for (const tool of ALL_TOOLS) expect(text).toContain(`\`${tool}\``);
 	});
 
+	test("the changelog page omits contributor credits and legacy personal repo links", () => {
+		const text = page(docs, "changelog.mdx");
+		expect(text).not.toMatch(/Thanks \[@/);
+		expect(text).not.toMatch(
+			/https:\/\/github\.com\/(?!mainahq\/)[^/\s)]+\/maina\b/,
+		);
+	});
+
 	test("the hooks page maps every lifecycle event to each host", () => {
 		const text = page(docs, "reference/hooks.mdx");
 		for (const event of [

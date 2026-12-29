@@ -347,9 +347,9 @@ exports[`landing copy matches the reviewed snapshot 1`] = `
     "cta": "Let your agents move fast. Keep the judgment.",
     "email": "b@mainahq.com",
     "founder": {
-      "body": " Tell me what your agents broke last week. Bikash Dash, founder",
-      "initials": "BD",
-      "lead": "I read every reply.",
+      "body": " Tell us what your agents broke last week. The Maina team",
+      "initials": "MA",
+      "lead": "We read every reply.",
     },
     "licence": "Apache-2.0 licensed",
     "links": [
