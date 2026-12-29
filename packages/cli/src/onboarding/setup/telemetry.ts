@@ -22,6 +22,8 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { EnvPort } from "@mainahq/core";
 import type { StackContext } from "./context";
 import type { SetupAISource } from "./resolve-ai";
 
@@ -99,10 +101,28 @@ const DEFAULT_TIMEOUT_MS = 1000;
 
 // ── Opt-out resolution ──────────────────────────────────────────────────────
 
+/** True when `DO_NOT_TRACK` switches telemetry off. */
+function dntOptOut(raw: string | undefined): boolean {
+	const v = raw?.trim().toLowerCase();
+	return v === "1" || v === "true";
+}
+
 /** True when `MAINA_TELEMETRY` switches telemetry off. Never an opt-in. */
 function envOptOut(raw: string | undefined): boolean {
 	const v = raw?.trim().toLowerCase();
 	return v === "0" || v === "false" || v === "no" || v === "off";
+}
+
+/** True when `~/.maina/telemetry.json` sets `{ optOut: true }`. */
+function userTelemetryOptOut(home: string | undefined): boolean {
+	if (!home) return false;
+	try {
+		const raw = readFileSync(join(home, ".maina", "telemetry.json"), "utf-8");
+		const parsed = JSON.parse(raw) as { optOut?: unknown };
+		return parsed !== null && parsed.optOut === true;
+	} catch {
+		return false;
+	}
 }
 
 /** True when the repo config says `telemetry: false`. Never an opt-in. */
@@ -116,6 +136,25 @@ function configOptOut(configPath: string | undefined): boolean {
 		// Missing / malformed config — no opt-out.
 		return false;
 	}
+}
+
+/**
+ * True when any telemetry kill switch or opt-out disables outbound network
+ * calls for setup (`--no-telemetry`, `DO_NOT_TRACK=1`, `MAINA_TELEMETRY=0|...`,
+ * `~/.maina/telemetry.json` `{ optOut: true }`, or `.maina/config.json` `{ telemetry: false }`).
+ */
+export function isTelemetryKillSwitchActive(opts: {
+	env: EnvPort;
+	cwd: string;
+	flag?: boolean;
+}): boolean {
+	if (opts.flag === false) return true;
+	if (dntOptOut(opts.env.get("DO_NOT_TRACK"))) return true;
+	if (envOptOut(opts.env.get("MAINA_TELEMETRY"))) return true;
+	const home = opts.env.get("HOME") || opts.env.get("USERPROFILE");
+	if (userTelemetryOptOut(home)) return true;
+	if (configOptOut(join(opts.cwd, ".maina", "config.json"))) return true;
+	return false;
 }
 
 /**
@@ -135,12 +174,16 @@ export function isTelemetryOptedOut(
 	}
 
 	// 2. Env kill switch.
-	if (envOptOut(opts.env?.MAINA_TELEMETRY)) {
+	if (
+		dntOptOut(opts.env?.DO_NOT_TRACK) ||
+		envOptOut(opts.env?.MAINA_TELEMETRY)
+	) {
 		return { optedOut: true, reason: "env" };
 	}
 
-	// 3. Repo config opt-out.
-	if (configOptOut(opts.configPath)) {
+	// 3. User/repo config opt-out.
+	const home = opts.env?.HOME || opts.env?.USERPROFILE;
+	if (userTelemetryOptOut(home) || configOptOut(opts.configPath)) {
 		return { optedOut: true, reason: "config" };
 	}
 

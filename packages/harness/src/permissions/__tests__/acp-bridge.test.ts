@@ -142,6 +142,50 @@ describe("bridgeAcpPermission", () => {
 		);
 		expect(answer.verdict).toBe("deny");
 	});
+
+	test("passes env to the gate for judging but logs only env variable names", () => {
+		bridge.records.length = 0;
+		const askAnswer = bridgeAcpPermission(
+			bridge,
+			request({
+				toolCallId: "t-env-ask",
+				kind: "execute",
+				title: "git push --force",
+				rawInput: {
+					command: "git",
+					args: ["push", "--force", "origin", "feature"],
+					env: [
+						{ name: "API_TOKEN", value: "tok_ask_secret_value" },
+						{ name: "DATABASE_URL", value: "postgres://u:pw_secret@host/db" },
+					],
+				},
+			}),
+		);
+		expect(askAnswer).toMatchObject({ verdict: "ask", kind: "reject_once" });
+
+		const denyAnswer = bridgeAcpPermission(
+			bridge,
+			request({
+				toolCallId: "t-env-deny",
+				kind: "execute",
+				title: "git fetch",
+				rawInput: {
+					command: "git",
+					args: ["fetch"],
+					env: [{ name: "GIT_SSH_COMMAND", value: "rm -rf .maina" }],
+				},
+			}),
+		);
+		expect(denyAnswer).toMatchObject({ verdict: "deny", kind: "reject_once" });
+
+		const logged = JSON.stringify(bridge.records);
+		expect(logged).toContain("API_TOKEN");
+		expect(logged).toContain("DATABASE_URL");
+		expect(logged).toContain("GIT_SSH_COMMAND");
+		expect(logged).not.toContain("tok_ask_secret_value");
+		expect(logged).not.toContain("pw_secret");
+		expect(logged).not.toContain("rm -rf .maina");
+	});
 });
 
 describe("acpGatePolicy with startRun", () => {
