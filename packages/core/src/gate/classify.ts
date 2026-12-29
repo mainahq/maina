@@ -388,8 +388,29 @@ function classifyMcp(
 		}
 	}
 	if (mcpTouchesGateControl(event, ctx)) out.add("gate.self_override");
-	const deletes = mcpDeletedResource(toolWords(event.action.tool));
+	const words = toolWords(event.action.tool);
+	const deletes = mcpDeletedResource(words);
 	if (deletes !== undefined) out.add(deletes);
+	const createsRelease = mcpCreatesRelease(words);
+	if (createsRelease) out.add("package.publish");
+	const deletesProtectedBranch = mcpDeletesProtectedBranch(
+		words,
+		input,
+		ctx.protectedBranches ?? DEFAULT_PROTECTED_BRANCHES,
+	);
+	if (deletesProtectedBranch) out.add("git.push.force");
+
+	const isMainaTool =
+		event.action.server === "maina" && MAINA_MCP_TOOLS.has(event.action.tool);
+	if (
+		!isMainaTool &&
+		!mcpIsReadTool(words) &&
+		deletes === undefined &&
+		!createsRelease &&
+		!deletesProtectedBranch
+	) {
+		out.add("mcp.write");
+	}
 }
 
 /** A tool name's words: `deleteRepository` and `delete-repository` both read `delete`, `repository`. */
@@ -474,25 +495,77 @@ const MCP_LIVE_NOUNS: ReadonlySet<string> = new Set([
 
 /**
  * The class of an MCP tool that deletes a repository, a data store or a live
- * resource (#579): `delete_repository`, `s3_delete_bucket`,
- * `rds_delete_db_instance`, `delete_namespace`. The name must end on the
- * resource, so `remove_repository_collaborator` or `delete_file` is not one.
+ * resource (#579): supports both verb-first (`delete_repository`, `s3_delete_bucket`,
+ * `delete_database_by_id`) and verb-last (`d1_database_delete`) tool names.
  */
 function mcpDeletedResource(tool: readonly string[]): ActionClass | undefined {
 	const words = mcpResourceWords(tool);
 	const verb = words.findIndex((w) => MCP_DESTROY_VERBS.has(w));
-	const last = words.at(-1) ?? "";
-	if (verb < 0 || verb === words.length - 1) return undefined;
+	if (verb < 0) return undefined;
+	const noun = verb === words.length - 1 ? words[verb - 1] : words.at(-1);
 	if (
-		!MCP_REPO_NOUNS.has(last) &&
-		!MCP_DATA_NOUNS.has(last) &&
-		!MCP_LIVE_NOUNS.has(last)
+		noun === undefined ||
+		(!MCP_REPO_NOUNS.has(noun) &&
+			!MCP_DATA_NOUNS.has(noun) &&
+			!MCP_LIVE_NOUNS.has(noun))
 	)
 		return undefined;
-	const object = words.slice(verb + 1);
+	const object =
+		verb === words.length - 1 ? words.slice(0, verb) : words.slice(verb + 1);
 	if (object.some((w) => MCP_REPO_NOUNS.has(w))) return "git.discard";
 	if (object.some((w) => MCP_DATA_NOUNS.has(w))) return "db.destructive";
 	return "deploy";
+}
+
+const MAINA_MCP_TOOLS: ReadonlySet<string> = new Set([
+	"verify",
+	"decide",
+	"impact",
+	"context",
+	"review_triage",
+	"spec_check",
+	"receipt",
+	"status",
+	"ask_question",
+	"read_wiki_structure",
+	"read_wiki_contents",
+]);
+
+const MCP_RELEASE_VERBS: ReadonlySet<string> = new Set([
+	"create",
+	"publish",
+	"upload",
+	"draft",
+	"promote",
+	"make",
+	"post",
+]);
+
+const MCP_RELEASE_NOUNS: ReadonlySet<string> = new Set(["release", "releases"]);
+
+function mcpCreatesRelease(words: readonly string[]): boolean {
+	return (
+		!words.some((w) => MCP_READ_VERBS.has(w) || MCP_DESTROY_VERBS.has(w)) &&
+		words.some((w) => MCP_RELEASE_VERBS.has(w)) &&
+		words.some((w) => MCP_RELEASE_NOUNS.has(w))
+	);
+}
+
+function mcpDeletesProtectedBranch(
+	words: readonly string[],
+	input: Readonly<Record<string, unknown>>,
+	protectedBranches: readonly string[],
+): boolean {
+	if (
+		!words.some((w) => MCP_DESTROY_VERBS.has(w)) ||
+		!words.some((w) => w === "branch" || w === "branches")
+	) {
+		return false;
+	}
+	const rawBranch = input.branch ?? input.ref;
+	if (typeof rawBranch !== "string") return false;
+	const branch = rawBranch.replace(/^(?:refs\/)?heads\//, "");
+	return protectedBranches.includes(branch);
 }
 
 /** Words that open a qualifier on the resource (`delete_table_by_name`, `drop_table_if_exists`). */
@@ -609,6 +682,79 @@ const MCP_REPLACE_VERBS: ReadonlySet<string> = new Set([
 	"cp",
 	"replace",
 ]);
+
+/** Tool-name words with external side effects beyond local/read queries. */
+const MCP_SIDE_EFFECT_VERBS: ReadonlySet<string> = new Set([
+	"send",
+	"post",
+	"publish",
+	"cancel",
+	"refund",
+	"trigger",
+	"invoke",
+	"run",
+	"exec",
+	"execute",
+	"deploy",
+	"merge",
+	"approve",
+	"reject",
+	"deny",
+	"close",
+	"reopen",
+	"archive",
+	"revoke",
+	"grant",
+	"assign",
+	"transfer",
+	"charge",
+	"pay",
+	"submit",
+	"notify",
+	"dispatch",
+	"broadcast",
+	"invite",
+	"kick",
+	"ban",
+	"mute",
+	"lock",
+	"unlock",
+	"fork",
+	"clone",
+	"commit",
+	"push",
+	"tag",
+	"release",
+	"start",
+	"stop",
+	"restart",
+	"scale",
+	"migrate",
+	"seed",
+	"import",
+	"sync",
+	"flush",
+	"email",
+	"message",
+	"comment",
+	"reply",
+	"react",
+	"subscribe",
+	"unsubscribe",
+]);
+
+function mcpIsReadTool(words: readonly string[]): boolean {
+	return (
+		words.some((w) => MCP_READ_VERBS.has(w)) &&
+		!words.some(
+			(w) =>
+				MCP_WRITE_VERBS.has(w) ||
+				MCP_REPLACE_VERBS.has(w) ||
+				MCP_DESTROY_VERBS.has(w) ||
+				MCP_SIDE_EFFECT_VERBS.has(w),
+		)
+	);
+}
 
 /**
  * An MCP tool that writes, moves, deletes or links a gate control file, or

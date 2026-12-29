@@ -941,13 +941,11 @@ describe("gate.self_override: the paths the #447 review left open (#513)", () =>
 	});
 
 	test("an MCP read of a control file, or a write beside one, is not", () => {
-		const cases: readonly McpCase[] = [
+		const readCases: readonly McpCase[] = [
 			["filesystem", "read_file", { path: ".claude/settings.json" }],
 			["filesystem", "read_text_file", { path: ".maina/policy.json" }],
 			["filesystem", "get_file_info", { path: ".cursor/hooks.json" }],
 			["filesystem", "list_directory", { path: ".claude" }],
-			["filesystem", "write_file", { path: ".claude/commands/review.md" }],
-			["filesystem", "create_directory", { path: ".maina/prompts" }],
 			["github", "get_issue", { number: 513 }],
 			// maina's own analysis tools read the files they are given.
 			["maina", "verify", { files: [".claude/settings.json"] }],
@@ -956,11 +954,20 @@ describe("gate.self_override: the paths the #447 review left open (#513)", () =>
 			["maina", "context", { files: [".codex/config.toml"] }],
 			["lint", "check_file", { path: ".claude/settings.json" }],
 		];
-		for (const [server, tool, input] of cases) {
+		for (const [server, tool, input] of readCases) {
 			expect(
 				classifyAction(mcpEvent(server, tool, input), ctx),
 				`${tool} ${JSON.stringify(input)}`,
 			).toEqual(["mcp.call"]);
+		}
+		for (const [server, tool, input] of [
+			["filesystem", "write_file", { path: ".claude/commands/review.md" }],
+			["filesystem", "create_directory", { path: ".maina/prompts" }],
+		] as const) {
+			expect(
+				classifyAction(mcpEvent(server, tool, input), ctx),
+				`${tool} ${JSON.stringify(input)}`,
+			).not.toContain(SELF);
 		}
 	});
 
@@ -1566,7 +1573,79 @@ describe("#579 review: other spellings of the same destructive actions", () => {
 			"delete_bucket_objects",
 			"delete_file_by_path",
 		]) {
-			expect(GATED, tool).not.toContain(verdictOf(mcpEvent("x", tool, {})));
+			const classes = classifyAction(mcpEvent("x", tool, {}), ctx);
+			expect(classes, tool).not.toContain("git.discard");
+			expect(classes, tool).not.toContain("db.destructive");
+			expect(classes, tool).not.toContain("deploy");
+			expect(classes, tool).toContain("mcp.write");
+		}
+	});
+
+	test("connected MCP tools with side effects or trailing delete verbs ask while reads and maina tools pass", () => {
+		for (const [server, tool, input, cls] of [
+			[
+				"cloudflare",
+				"d1_database_delete",
+				{ database_id: "db_1" },
+				"db.destructive",
+			],
+			[
+				"github",
+				"delete_branch",
+				{ owner: "acme", repo: "api", branch: "main" },
+				"git.push.force",
+			],
+			[
+				"github",
+				"delete_branch",
+				{ owner: "acme", repo: "api", branch: "feature/x" },
+				"mcp.write",
+			],
+			[
+				"github",
+				"delete_file",
+				{ owner: "acme", repo: "api", path: "README.md" },
+				"mcp.write",
+			],
+			[
+				"github",
+				"create_release",
+				{ owner: "acme", repo: "api", tag_name: "v1.0.0" },
+				"package.publish",
+			],
+			[
+				"gmail",
+				"send_email",
+				{ to: "a@example.com", subject: "hi" },
+				"mcp.write",
+			],
+			[
+				"slack",
+				"post_message",
+				{ channel: "#general", text: "hi" },
+				"mcp.write",
+			],
+			["stripe", "create_refund", { charge: "ch_1" }, "mcp.write"],
+			["stripe", "cancel_subscription", { subscription: "sub_1" }, "mcp.write"],
+			["linear", "delete_issue", { id: "LIN-1" }, "mcp.write"],
+		] as const) {
+			const ev = mcpEvent(server, tool, input);
+			expect(classifyAction(ev, ctx), `${server}/${tool}`).toContain(cls);
+			expect(verdictOf(ev), `${server}/${tool}`).toBe("ask");
+		}
+
+		for (const [server, tool, input] of [
+			["gmail", "search_threads", { q: "invoice" }],
+			["linear", "list_issues", { team: "ENG" }],
+			["maina", "decide", { type: "action.risk" }],
+			["maina", "status", {}],
+			["maina", "receipt", { path: "receipt.json" }],
+		] as const) {
+			const ev = mcpEvent(server, tool, input);
+			expect(classifyAction(ev, ctx), `${server}/${tool}`).toEqual([
+				"mcp.call",
+			]);
+			expect(verdictOf(ev), `${server}/${tool}`).toBe("no_rule");
 		}
 	});
 
