@@ -1791,12 +1791,15 @@ function isShellExecutingConfigKey(key: string): boolean {
 	);
 }
 
-const GIT_COMMAND_ENV_VARS: ReadonlySet<string> = new Set([
+const COMMAND_ENV_VARS: ReadonlySet<string> = new Set([
 	"GIT_EXTERNAL_DIFF",
 	"GIT_SSH_COMMAND",
 	"GIT_PAGER",
 	"GIT_EDITOR",
 	"GIT_SEQUENCE_EDITOR",
+	"PAGER",
+	"EDITOR",
+	"VISUAL",
 ]);
 
 function classifyShellConfigValue(
@@ -1860,7 +1863,7 @@ function checkEnvEffect(
 	ctx: ShellCtx,
 ): void {
 	gitConfigEnvAssignment(name, value, ctx);
-	if (GIT_COMMAND_ENV_VARS.has(name)) {
+	if (COMMAND_ENV_VARS.has(name)) {
 		classifyShellConfigValue(value, cwd, ctx);
 	}
 }
@@ -4286,24 +4289,42 @@ function walkPipeline(
 	cwd: string | null,
 	scope: Scope,
 	ctx: ShellCtx,
+	initialCarry: string | null | undefined = undefined,
+	initialFetched = false,
 ): void {
-	let carry: string | null | undefined;
-	let fetched = false;
+	let carry: string | null | undefined = initialCarry;
+	let fetched = initialFetched;
+	const topLevel = initialCarry === undefined && !initialFetched;
 	for (const [index, stage] of stages.entries()) {
 		const view = commandView(stage, cwd, scope, ctx);
 		if (view === null) {
-			// `… | (ssh h)`, `… | { sh; }`: the pipe feeds the commands inside (#622).
-			if (index > 0) {
-				for (const node of stdinReaders(stage)) {
-					const reader = commandView(node, cwd, scope, ctx);
-					if (reader !== null) readsPipe(reader, carry, fetched, cwd, ctx);
+			// `… | (ssh h)`, `… | { sh; }`, or `… | tee … | sh || true` (#622):
+			// the pipe feeds the first stage of nested pipelines or stdin readers.
+			if (index > 0 || !topLevel) {
+				if (stage.kind === "sequence") {
+					for (const inner of stage.nodes) {
+						if (inner.kind === "pipeline") {
+							walkPipeline(inner.stages, cwd, scope, ctx, carry, fetched);
+						} else {
+							for (const node of stdinReaders(inner)) {
+								const reader = commandView(node, cwd, scope, ctx);
+								if (reader !== null)
+									readsPipe(reader, carry, fetched, cwd, ctx);
+							}
+						}
+					}
+				} else {
+					for (const node of stdinReaders(stage)) {
+						const reader = commandView(node, cwd, scope, ctx);
+						if (reader !== null) readsPipe(reader, carry, fetched, cwd, ctx);
+					}
 				}
 			}
 			carry = null;
 			continue;
 		}
 		const { cmd } = view;
-		if (index > 0) readsPipe(view, carry, fetched, cwd, ctx);
+		if (index > 0 || !topLevel) readsPipe(view, carry, fetched, cwd, ctx);
 		if (FETCHERS.has(cmd)) {
 			fetched = true;
 			carry = null;
@@ -4329,7 +4350,9 @@ function walkPipeline(
 		}
 	}
 	// Each stage is also a command in its own right.
-	for (const stage of stages) walkNode(stage, cwd, scope, ctx);
+	if (topLevel) {
+		for (const stage of stages) walkNode(stage, cwd, scope, ctx);
+	}
 }
 
 /**
@@ -4722,11 +4745,11 @@ function resolveArgv(argv: readonly ShellWord[], scope: Scope): Argv {
 	return argv.flatMap((word) => splitResolvedWord(word, scope));
 }
 
-/**
- * Resolves a word to text, expanding a bare `$X` we saw assigned. An
- * unquoted variable can word-split (`CMD="rm -rf ~"; $CMD`), so a resolved
- * bare parameter is split on whitespace.
- */
+const hasUnquotedBrace = (word: ShellWord): boolean =>
+	word.parts.some(
+		(p) => p.kind === "text" && !p.quoted && p.text.includes("{"),
+	);
+
 function splitResolvedWord(word: ShellWord, scope: Scope): Argv {
 	if (word.parts.length === 1) {
 		const part = word.parts[0] as WordPart;
@@ -4741,7 +4764,14 @@ function splitResolvedWord(word: ShellWord, scope: Scope): Argv {
 				.map((w) => ({ text: w, raw: w }));
 		}
 	}
-	return [{ text: resolveWord(word, scope), raw: word.raw }];
+	const resolved = resolveWord(word, scope);
+	if (resolved !== null && hasUnquotedBrace(word)) {
+		const expanded = expandBraceList(resolved);
+		if (expanded.length > 1) {
+			return expanded.map((text) => ({ text, raw: word.raw }));
+		}
+	}
+	return [{ text: resolved, raw: word.raw }];
 }
 
 /** The word's literal text with tracked variables filled in, or null if unknown. */

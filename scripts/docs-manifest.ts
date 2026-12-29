@@ -747,10 +747,20 @@ export function renderRoadmap(
 	);
 }
 
+/** Strip contributor credits and rewrite legacy repo owner links in changelog notes. */
+function sanitizeChangelog(text: string): string {
+	return text
+		.replace(/ Thanks \[@[^\]]+\]\(https:\/\/github\.com\/[^)]+\)!/g, "")
+		.replace(
+			/https:\/\/github\.com\/(?!mainahq\/)[^/\s)]+\/maina\b/g,
+			"https://github.com/mainahq/maina",
+		);
+}
+
 /** A CHANGELOG.md body, its headings one level down, its title dropped. */
 function demote(changelog: string): string {
 	let fenced = false;
-	return changelog
+	return sanitizeChangelog(changelog)
 		.split("\n")
 		.filter((line, i) => !(i === 0 && /^# /.test(line)))
 		.map((line) => {
