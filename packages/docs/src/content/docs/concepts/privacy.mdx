@@ -23,6 +23,19 @@ A repository's policy (`.maina/policy.json`) can turn a channel off for that rep
 
 If a policy file fails to parse, every channel counts as off. The 1.x opt-ins in `~/.maina/config.yml` (`errors: true` for crash reports, `telemetry: true` for usage) still turn a channel on when your user policy does not mention that channel. Your user policy, a repository's policy and the switches above all override them.
 
+## Setup constitution generation
+
+When you run `maina setup` outside an active coding-agent host and without a local API key (`MAINA_API_KEY`, `OPENROUTER_API_KEY`, or `ANTHROPIC_API_KEY`), Maina asks for confirmation before contacting `https://api.mainahq.com/v1/setup`. It skips the hosted request without asking in non-interactive runs (`--yes`, `--ci`, `--plugin`, `--json`) or when `--no-telemetry`, `DO_NOT_TRACK=1`, `MAINA_TELEMETRY=0` (or `false`, `no`, `off`), `~/.maina/telemetry.json` `{ "optOut": true }`, or `.maina/config.json` `{ "telemetry": false }` is set.
+
+Only after you answer yes does `maina setup` send:
+
+- the detected stack string, file count, and byte size
+- top-level file and folder names
+- the `name`, `description`, and `scripts` fields from `package.json`
+- a hashed device/platform fingerprint header (`X-Maina-Fingerprint`)
+
+Source file contents are not sent. If you decline or opt out, setup generates a local starter constitution offline.
+
 ## Outcome sharing
 
 `telemetry.outcome_sharing` is the channel that would help calibrate maina's decisions across repositories (see [Calibration](/concepts/calibration/)). When you turn it on, each decision and the outcome linked to it can be sent as a small payload: the decision type, the backend's model hash, the answer (only when it is a yes or no, a number or one of a type's fixed options), the confidence, what maina did with it, the latency, the host and the outcome label.
