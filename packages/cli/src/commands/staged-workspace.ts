@@ -1,14 +1,16 @@
 import {
+	type Dirent,
 	existsSync,
 	lstatSync,
 	mkdtempSync,
+	readdirSync,
 	realpathSync,
 	rmSync,
 	symlinkSync,
 	unlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { type ProcessPort, systemProcess } from "@mainahq/core";
 
 type StagedWorkspaceResult =
@@ -50,13 +52,23 @@ async function runGit(
 	return { ok: true, stdout: res.value.stdout };
 }
 
-function linkNodeModules(
-	sourceRoot: string,
-	targetRoot: string,
+const SKIP_SCAN_DIRS: ReadonlySet<string> = new Set([
+	".git",
+	".maina",
+	".next",
+	".turbo",
+	".cache",
+	"dist",
+	"build",
+	"coverage",
+]);
+
+function linkSingleNodeModules(
+	sourceModules: string,
+	targetModules: string,
 ): string | null {
-	const sourceModules = join(sourceRoot, "node_modules");
-	const targetModules = join(targetRoot, "node_modules");
 	if (!existsSync(sourceModules) || existsSync(targetModules)) return null;
+	if (!existsSync(dirname(targetModules))) return null;
 	try {
 		symlinkSync(
 			sourceModules,
@@ -67,6 +79,41 @@ function linkNodeModules(
 	} catch {
 		return null;
 	}
+}
+
+function linkAllNodeModules(
+	repoRoot: string,
+	tempRoot: string,
+): readonly string[] {
+	const linked: string[] = [];
+	const visit = (dir: string, rel: string): void => {
+		let entries: Dirent[];
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+			if (entry.name === "node_modules") {
+				const sourceModules = join(dir, "node_modules");
+				const targetModules = rel
+					? join(tempRoot, rel, "node_modules")
+					: join(tempRoot, "node_modules");
+				const link = linkSingleNodeModules(sourceModules, targetModules);
+				if (link !== null) linked.push(link);
+				continue;
+			}
+			if (SKIP_SCAN_DIRS.has(entry.name)) continue;
+			const nextDir = join(dir, entry.name);
+			const nextRel = rel ? join(rel, entry.name) : entry.name;
+			if (existsSync(join(tempRoot, nextRel))) {
+				visit(nextDir, nextRel);
+			}
+		}
+	};
+	visit(repoRoot, "");
+	return linked;
 }
 
 function unlinkIfPresent(path: string | null): void {
@@ -136,11 +183,13 @@ export async function prepareStagedWorkspace(
 	]);
 	const hasHead = headRes.ok;
 
-	let linkedModules: string | null = null;
+	let linkedModules: readonly string[] = [];
 	let worktreeAdded = false;
 
 	const cleanup = async (): Promise<void> => {
-		unlinkIfPresent(linkedModules);
+		for (const modPath of linkedModules) {
+			unlinkIfPresent(modPath);
+		}
 		if (worktreeAdded) {
 			await runGit(processPort, repoRoot, [
 				"worktree",
@@ -217,7 +266,7 @@ export async function prepareStagedWorkspace(
 			}
 		}
 
-		linkedModules = linkNodeModules(repoRoot, tempRoot);
+		linkedModules = linkAllNodeModules(repoRoot, tempRoot);
 		const sub = relative(realpathSync(repoRoot), realpathSync(cwd));
 		const verifyCwd =
 			sub && !sub.startsWith("..") ? join(tempRoot, sub) : tempRoot;

@@ -183,6 +183,114 @@ describe("prepareStagedWorkspace", () => {
 		}
 	});
 
+	test("links workspace package node_modules so package dependencies resolve in staged worktree", async () => {
+		const dir = initRepo();
+		mkdirSync(join(dir, "node_modules"), { recursive: true });
+		mkdirSync(join(dir, "packages", "app", "src"), { recursive: true });
+		mkdirSync(join(dir, "packages", "app", "node_modules", "app-only-dep"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(dir, "package.json"),
+			JSON.stringify({
+				name: "ws-root",
+				private: true,
+				workspaces: ["packages/*"],
+			}),
+		);
+		writeFileSync(
+			join(dir, "packages", "app", "package.json"),
+			JSON.stringify({ name: "@ws/app", version: "1.0.0" }),
+		);
+		writeFileSync(
+			join(
+				dir,
+				"packages",
+				"app",
+				"node_modules",
+				"app-only-dep",
+				"package.json",
+			),
+			JSON.stringify({
+				name: "app-only-dep",
+				version: "1.0.0",
+				main: "./index.js",
+			}),
+		);
+		writeFileSync(
+			join(dir, "packages", "app", "node_modules", "app-only-dep", "index.js"),
+			"export const depValue = 42;\n",
+		);
+		const diskFile = join(dir, "packages", "app", "src", "index.ts");
+		writeFileSync(
+			diskFile,
+			'import { depValue } from "app-only-dep";\nexport const n = depValue;\n',
+		);
+		git(
+			dir,
+			"add",
+			"package.json",
+			"packages/app/package.json",
+			"packages/app/src/index.ts",
+		);
+		git(dir, "commit", "-qm", "init workspace");
+
+		// Stage a valid edit, then add an unstaged comment on disk.
+		writeFileSync(
+			diskFile,
+			'import { depValue } from "app-only-dep";\nexport const n = depValue + 1;\n',
+		);
+		git(dir, "add", "packages/app/src/index.ts");
+		writeFileSync(
+			diskFile,
+			'import { depValue } from "app-only-dep";\nexport const n = depValue + 1;\n// unstaged comment\n',
+		);
+
+		const ws = await prepareStagedWorkspace(dir, ["packages/app/src/index.ts"]);
+		expect(ws.ok).toBe(true);
+		if (!ws.ok) return;
+		expect(ws.cwd).not.toBe(dir);
+
+		try {
+			expect(
+				existsSync(
+					join(
+						ws.cwd,
+						"packages",
+						"app",
+						"node_modules",
+						"app-only-dep",
+						"index.js",
+					),
+				),
+			).toBe(true);
+			expect(
+				Bun.resolveSync("app-only-dep", join(ws.cwd, "packages", "app", "src")),
+			).toContain("app-only-dep");
+		} finally {
+			const stagedPath = ws.cwd;
+			await ws.cleanup();
+			expect(existsSync(stagedPath)).toBe(false);
+		}
+
+		// Original workspace node_modules in repo remains untouched and worktree is clean.
+		expect(
+			existsSync(
+				join(
+					dir,
+					"packages",
+					"app",
+					"node_modules",
+					"app-only-dep",
+					"index.js",
+				),
+			),
+		).toBe(true);
+		expect(
+			git(dir, "worktree", "list", "--porcelain").split("worktree ").length,
+		).toBe(2);
+	});
+
 	test("fails closed inside a git repo when index-vs-disk comparison fails", async () => {
 		const dir = initRepo();
 		const failingPort: ProcessPort = {
