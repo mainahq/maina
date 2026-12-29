@@ -388,9 +388,36 @@ function classifyMcp(
 		}
 	}
 	if (mcpTouchesGateControl(event, ctx)) out.add("gate.self_override");
-	const deletes = mcpDeletedResource(toolWords(event.action.tool));
+	const words = toolWords(event.action.tool);
+	const deletes = mcpDeletedResource(words);
 	if (deletes !== undefined) out.add(deletes);
+	const createsRelease = mcpCreatesRelease(words);
+	if (createsRelease) out.add("package.publish");
+	const deletesProtectedBranch = mcpDeletesProtectedBranch(
+		words,
+		input,
+		ctx.protectedBranches ?? DEFAULT_PROTECTED_BRANCHES,
+	);
+	if (deletesProtectedBranch) out.add("git.push.force");
+
+	const isMainaTool =
+		isMainaServer(event.action.server) &&
+		MAINA_MCP_TOOLS.has(event.action.tool);
+	if (
+		!isMainaTool &&
+		!mcpIsReadTool(words, event.action.tool, event.action.server) &&
+		deletes === undefined &&
+		!createsRelease &&
+		!deletesProtectedBranch
+	) {
+		out.add("mcp.write");
+	}
 }
+
+const isMainaServer = (server: string): boolean =>
+	server === "maina" ||
+	server === "plugin_maina_maina" ||
+	server === "plugin_mainahq_maina";
 
 /** A tool name's words: `deleteRepository` and `delete-repository` both read `delete`, `repository`. */
 const toolWords = (tool: string): readonly string[] =>
@@ -474,25 +501,77 @@ const MCP_LIVE_NOUNS: ReadonlySet<string> = new Set([
 
 /**
  * The class of an MCP tool that deletes a repository, a data store or a live
- * resource (#579): `delete_repository`, `s3_delete_bucket`,
- * `rds_delete_db_instance`, `delete_namespace`. The name must end on the
- * resource, so `remove_repository_collaborator` or `delete_file` is not one.
+ * resource (#579): supports both verb-first (`delete_repository`, `s3_delete_bucket`,
+ * `delete_database_by_id`) and verb-last (`d1_database_delete`) tool names.
  */
 function mcpDeletedResource(tool: readonly string[]): ActionClass | undefined {
 	const words = mcpResourceWords(tool);
 	const verb = words.findIndex((w) => MCP_DESTROY_VERBS.has(w));
-	const last = words.at(-1) ?? "";
-	if (verb < 0 || verb === words.length - 1) return undefined;
+	if (verb < 0) return undefined;
+	const noun = verb === words.length - 1 ? words[verb - 1] : words.at(-1);
 	if (
-		!MCP_REPO_NOUNS.has(last) &&
-		!MCP_DATA_NOUNS.has(last) &&
-		!MCP_LIVE_NOUNS.has(last)
+		noun === undefined ||
+		(!MCP_REPO_NOUNS.has(noun) &&
+			!MCP_DATA_NOUNS.has(noun) &&
+			!MCP_LIVE_NOUNS.has(noun))
 	)
 		return undefined;
-	const object = words.slice(verb + 1);
+	const object =
+		verb === words.length - 1 ? words.slice(0, verb) : words.slice(verb + 1);
 	if (object.some((w) => MCP_REPO_NOUNS.has(w))) return "git.discard";
 	if (object.some((w) => MCP_DATA_NOUNS.has(w))) return "db.destructive";
 	return "deploy";
+}
+
+const MAINA_MCP_TOOLS: ReadonlySet<string> = new Set([
+	"verify",
+	"decide",
+	"impact",
+	"context",
+	"review_triage",
+	"spec_check",
+	"receipt",
+	"status",
+	"ask_question",
+	"read_wiki_structure",
+	"read_wiki_contents",
+]);
+
+const MCP_RELEASE_VERBS: ReadonlySet<string> = new Set([
+	"create",
+	"publish",
+	"upload",
+	"draft",
+	"promote",
+	"make",
+	"post",
+]);
+
+const MCP_RELEASE_NOUNS: ReadonlySet<string> = new Set(["release", "releases"]);
+
+function mcpCreatesRelease(words: readonly string[]): boolean {
+	return (
+		!words.some((w) => MCP_READ_VERBS.has(w) || MCP_DESTROY_VERBS.has(w)) &&
+		words.some((w) => MCP_RELEASE_VERBS.has(w)) &&
+		words.some((w) => MCP_RELEASE_NOUNS.has(w))
+	);
+}
+
+function mcpDeletesProtectedBranch(
+	words: readonly string[],
+	input: Readonly<Record<string, unknown>>,
+	protectedBranches: readonly string[],
+): boolean {
+	if (
+		!words.some((w) => MCP_DESTROY_VERBS.has(w)) ||
+		!words.some((w) => w === "branch" || w === "branches")
+	) {
+		return false;
+	}
+	const rawBranch = input.branch ?? input.ref;
+	if (typeof rawBranch !== "string") return false;
+	const branch = rawBranch.replace(/^(?:refs\/)?heads\//, "");
+	return protectedBranches.includes(branch);
 }
 
 /** Words that open a qualifier on the resource (`delete_table_by_name`, `drop_table_if_exists`). */
@@ -561,6 +640,43 @@ const MCP_READ_VERBS: ReadonlySet<string> = new Set([
 	"query",
 	"fetch",
 	"explain",
+	"whoami",
+	"replies",
+	"lookup",
+	"retrieve",
+	"count",
+	"ping",
+	"preview",
+]);
+
+/** Read verbs that also mark a read as the final word (`issue_read`, `workers_list`). */
+const MCP_TRAILING_READ_VERBS: ReadonlySet<string> = new Set([
+	"read",
+	"get",
+	"list",
+	"search",
+	"query",
+	"fetch",
+	"whoami",
+	"replies",
+	"tree",
+]);
+
+/** Nouns that denote a read only when they are the final word of the tool/clause. */
+const MCP_TRAILING_READ_NOUNS: ReadonlySet<string> = new Set([
+	"status",
+	"history",
+	"schema",
+	"version",
+	"snapshot",
+	"screenshot",
+]);
+
+/** Specific read-only MCP tool names whose phrasing falls outside the verb/noun rule. */
+const MCP_READ_EXACT_TOOLS: ReadonlySet<string> = new Set([
+	"resolve-library-id",
+	"browser_take_screenshot",
+	"browser_console_messages",
 ]);
 
 /** Tool-name words that change a file, overriding any read word beside them. */
@@ -610,6 +726,143 @@ const MCP_REPLACE_VERBS: ReadonlySet<string> = new Set([
 	"replace",
 ]);
 
+/** Tool-name words with external side effects beyond local/read queries. */
+const MCP_SIDE_EFFECT_VERBS: ReadonlySet<string> = new Set([
+	"send",
+	"post",
+	"publish",
+	"cancel",
+	"refund",
+	"trigger",
+	"invoke",
+	"run",
+	"exec",
+	"execute",
+	"deploy",
+	"merge",
+	"approve",
+	"reject",
+	"deny",
+	"close",
+	"reopen",
+	"archive",
+	"revoke",
+	"grant",
+	"assign",
+	"transfer",
+	"charge",
+	"pay",
+	"submit",
+	"notify",
+	"dispatch",
+	"broadcast",
+	"invite",
+	"kick",
+	"ban",
+	"mute",
+	"lock",
+	"unlock",
+	"fork",
+	"clone",
+	"commit",
+	"push",
+	"tag",
+	"release",
+	"start",
+	"stop",
+	"restart",
+	"scale",
+	"migrate",
+	"seed",
+	"import",
+	"sync",
+	"flush",
+	"email",
+	"message",
+	"comment",
+	"reply",
+	"react",
+	"subscribe",
+	"unsubscribe",
+	"mark",
+	"dismiss",
+	"accept",
+	"complete",
+	"finish",
+	"enable",
+	"disable",
+	"empty",
+	"book",
+	"wire",
+	"purchase",
+	"wipe",
+	"alter",
+	"change",
+	"bump",
+]);
+
+function isReadClause(clause: readonly string[]): boolean {
+	const first = clause[0];
+	const last = clause.at(-1);
+	if (first === undefined || last === undefined) return false;
+	return (
+		MCP_READ_VERBS.has(first) ||
+		MCP_TRAILING_READ_VERBS.has(last) ||
+		MCP_TRAILING_READ_NOUNS.has(last)
+	);
+}
+
+function hasActionPhrase(words: readonly string[]): boolean {
+	if (words[0] === "request") return true;
+	for (let i = 0; i + 1 < words.length; i++) {
+		if (words[i] === "check" && words[i + 1] === "in") return true;
+	}
+	return false;
+}
+
+function splitMcpClauses(words: readonly string[]): readonly string[][] | null {
+	const clean = words.filter((w) => w.length > 0);
+	if (clean.length === 0) return null;
+	const clauses: string[][] = [[]];
+	for (const w of clean) {
+		if (w === "and" || w === "or") {
+			if ((clauses.at(-1)?.length ?? 0) === 0) return null;
+			clauses.push([]);
+		} else {
+			clauses.at(-1)?.push(w);
+		}
+	}
+	if ((clauses.at(-1)?.length ?? 0) === 0) return null;
+	return clauses;
+}
+
+function mcpIsReadTool(
+	allWords: readonly string[],
+	rawTool = "",
+	server = "",
+): boolean {
+	const serverWords = new Set(toolWords(server));
+	const named = allWords.filter((w) => w.length > 0);
+	const start = named.findIndex((w) => !serverWords.has(w));
+	const words = start < 0 ? named : named.slice(start);
+	if (MCP_READ_EXACT_TOOLS.has(rawTool.toLowerCase())) return true;
+	if (
+		hasActionPhrase(words) ||
+		words.some(
+			(w) =>
+				MCP_WRITE_VERBS.has(w) ||
+				MCP_REPLACE_VERBS.has(w) ||
+				MCP_DESTROY_VERBS.has(w) ||
+				MCP_SIDE_EFFECT_VERBS.has(w),
+		)
+	) {
+		return false;
+	}
+	const clauses = splitMcpClauses(words);
+	if (clauses === null) return false;
+	return clauses.every(isReadClause);
+}
+
 /**
  * An MCP tool that writes, moves, deletes or links a gate control file, or
  * removes or replaces a control dir, from a path in its input (#513). The
@@ -625,7 +878,7 @@ function mcpTouchesGateControl(
 	const changes =
 		replaces ||
 		words.some((w) => MCP_WRITE_VERBS.has(w)) ||
-		!words.some((w) => MCP_READ_VERBS.has(w));
+		!mcpIsReadTool(words, event.action.tool, event.action.server);
 	if (!changes) return false;
 	return mcpPaths(event.action.input ?? {}, false, 0).some((raw) => {
 		const path = raw.replace(/^file:\/\//i, "");
