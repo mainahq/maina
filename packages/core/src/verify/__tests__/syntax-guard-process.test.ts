@@ -119,6 +119,48 @@ describe("syntaxGuard over an injected ProcessPort", () => {
 		expect(result.error[0]?.message).toStartWith("Failed to run biome:");
 	});
 
+	test("biome exiting non-zero without valid JSON is reported as unavailable", async () => {
+		for (const spec of [
+			{
+				exitCode: 1,
+				stdout: "",
+				stderr: "Cannot find module '@biomejs/cli-linux-x64/biome'\n",
+				expectedReason: "Cannot find module '@biomejs/cli-linux-x64/biome'",
+			},
+			{
+				exitCode: 2,
+				stdout: "unexpected panic output\n",
+				stderr: "",
+				expectedReason: "unexpected panic output",
+			},
+			{
+				exitCode: 127,
+				stdout: "",
+				stderr: "",
+				expectedReason: "exited with status 127",
+			},
+		]) {
+			const proc = createFakeProcess({
+				[`biome ${BIOME_ARGS} src/a.ts`]: {
+					exitCode: spec.exitCode,
+					stdout: spec.stdout,
+					stderr: spec.stderr,
+				},
+			});
+
+			const result = await syntaxGuard(["src/a.ts"], root, undefined, proc);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) continue;
+			expect(result.error).toHaveLength(1);
+			expect(result.error[0]?.file).toBe("");
+			expect(result.error[0]?.line).toBe(0);
+			expect(result.error[0]?.message).toBe(
+				`Failed to run biome: ${spec.expectedReason}`,
+			);
+		}
+	});
+
 	test("biome format and lint/style diagnostics do not block syntaxGuard (#715)", async () => {
 		const proc = createFakeProcess({
 			[`biome ${BIOME_ARGS} src/a.ts`]: {
