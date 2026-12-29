@@ -9,7 +9,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import type { Result } from "../db/index";
 import type { LanguageProfile } from "../language/profile";
 import { TYPESCRIPT_PROFILE } from "../language/profile";
@@ -85,13 +85,39 @@ function findBiomeBinary(cwd: string): string {
 
 const NON_SYNTAX_BIOME_CATEGORIES: ReadonlySet<string> = new Set(["format"]);
 
-function isNonSyntaxBiomeCategory(category: string | undefined): boolean {
+function isNonSyntaxBiomeCategory(
+	category: string | undefined,
+	ignoreLintRules = false,
+): boolean {
 	if (!category) return false;
 	return (
 		NON_SYNTAX_BIOME_CATEGORIES.has(category) ||
 		category.startsWith("lint/style/") ||
-		category.startsWith("assist/")
+		category.startsWith("assist/") ||
+		(ignoreLintRules && category.startsWith("lint/"))
 	);
+}
+
+/**
+ * Walk upward from `cwd` (stopping at the repository root `.git`) to check
+ * whether the project explicitly configures Biome.
+ */
+function hasBiomeConfig(cwd: string): boolean {
+	let dir = cwd;
+	for (;;) {
+		if (
+			existsSync(join(dir, "biome.json")) ||
+			existsSync(join(dir, "biome.jsonc"))
+		) {
+			return true;
+		}
+		if (existsSync(join(dir, ".git"))) {
+			return false;
+		}
+		const parent = dirname(dir);
+		if (parent === dir) return false;
+		dir = parent;
+	}
 }
 
 export type SyntaxToolUnavailable = Readonly<{
@@ -253,7 +279,11 @@ function validateManagedJsonFiles(
  * Parse Biome's JSON reporter output into structured SyntaxDiagnostic[].
  * Returns an empty array if the output cannot be parsed.
  */
-export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
+export function parseBiomeOutput(
+	output: string,
+	options?: { readonly ignoreLintRules?: boolean },
+): SyntaxDiagnostic[] {
+	const ignoreLintRules = options?.ignoreLintRules ?? false;
 	try {
 		const parsed: BiomeJsonOutput = JSON.parse(output);
 		if (!parsed.diagnostics || !Array.isArray(parsed.diagnostics)) {
@@ -274,7 +304,8 @@ export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
 				column: d.location.start.column,
 				message: d.message,
 				severity:
-					d.severity === "error" && !isNonSyntaxBiomeCategory(d.category)
+					d.severity === "error" &&
+					!isNonSyntaxBiomeCategory(d.category, ignoreLintRules)
 						? ("error" as const)
 						: ("warning" as const),
 			}));
@@ -361,12 +392,16 @@ export async function syntaxGuard(
 		return failedToRun("biome", result.error);
 	}
 
+	// Without a project Biome config, check syntax only and do not apply
+	// Biome's default lint rules (#721).
+	const ignoreLintRules = !hasBiomeConfig(workDir);
+
 	// Parse diagnostics from JSON output
 	const allDiagnostics = [
 		...jsonErrors,
 		...(result.value.exitCode === 0
 			? []
-			: parseBiomeOutput(result.value.stdout)),
+			: parseBiomeOutput(result.value.stdout, { ignoreLintRules })),
 	];
 
 	// Only reject on errors, not warnings

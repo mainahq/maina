@@ -159,6 +159,52 @@ describe("syntaxGuard over an injected ProcessPort", () => {
 		expect(result.ok).toBe(true);
 	});
 
+	test("biome default lint rules do not block projects without biome config (#721)", async () => {
+		const report = JSON.stringify({
+			summary: { changed: 0, unchanged: 1, errors: 1, warnings: 0 },
+			diagnostics: [
+				{
+					severity: "error",
+					message: "Use === instead of ==.",
+					category: "lint/suspicious/noDoubleEquals",
+					location: {
+						path: "src/a.ts",
+						start: { line: 1, column: 20 },
+						end: { line: 1, column: 22 },
+					},
+					advices: [],
+				},
+			],
+			command: "check",
+		});
+		const proc = createFakeProcess({
+			[`biome ${BIOME_ARGS} src/a.ts`]: {
+				exitCode: 1,
+				stdout: report,
+			},
+		});
+
+		const noConfigResult = await syntaxGuard(
+			["src/a.ts"],
+			root,
+			undefined,
+			proc,
+		);
+		expect(noConfigResult.ok).toBe(true);
+
+		const { writeFileSync } = await import("node:fs");
+		writeFileSync(join(root, "biome.json"), "{}\n");
+		const withConfigResult = await syntaxGuard(
+			["src/a.ts"],
+			root,
+			undefined,
+			proc,
+		);
+		expect(withConfigResult.ok).toBe(false);
+		if (withConfigResult.ok) return;
+		expect(withConfigResult.error[0]?.message).toBe("Use === instead of ==.");
+	});
+
 	test("go vet stderr is parsed through the port", async () => {
 		const proc = createFakeProcess({
 			"go vet main.go": {
