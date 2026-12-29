@@ -33,6 +33,8 @@ const ENV_KEYS = [
 	"MAINA_API_KEY",
 	"OPENROUTER_API_KEY",
 	"ANTHROPIC_API_KEY",
+	"DO_NOT_TRACK",
+	"MAINA_TELEMETRY",
 ];
 
 let saved: Record<string, string | undefined>;
@@ -84,6 +86,7 @@ describe("resolveSetupAI — normalised degraded reason", () => {
 				repoSummary: SUMMARY,
 				fingerprint: FP,
 				cloudTimeoutMs: 1,
+				allowCloud: true,
 				fetchImpl: ((_u: string, init?: { signal?: AbortSignal }) => {
 					return new Promise((_resolve, reject) => {
 						init?.signal?.addEventListener("abort", () => {
@@ -112,6 +115,7 @@ describe("resolveSetupAI — normalised degraded reason", () => {
 				stack: STACK,
 				repoSummary: SUMMARY,
 				fingerprint: FP,
+				allowCloud: true,
 				fetchImpl: (async () =>
 					new Response("", { status: 500 })) as unknown as typeof fetch,
 			});
@@ -133,6 +137,7 @@ describe("resolveSetupAI — normalised degraded reason", () => {
 				stack: STACK,
 				repoSummary: SUMMARY,
 				fingerprint: FP,
+				allowCloud: true,
 				fetchImpl: (async () =>
 					new Response(
 						JSON.stringify({ meta: { retryAt: "2026-04-22T00:00:00Z" } }),
@@ -161,6 +166,7 @@ describe("resolveSetupAI — normalised degraded reason", () => {
 				stack: STACK,
 				repoSummary: SUMMARY,
 				fingerprint: FP,
+				allowCloud: true,
 				fetchImpl: (async () =>
 					new Response("", { status: 500 })) as unknown as typeof fetch,
 				byokGenerate: async () => "",
@@ -212,6 +218,7 @@ describe("resolveSetupAI — normalised degraded reason", () => {
 				stack: STACK,
 				repoSummary: SUMMARY,
 				fingerprint: FP,
+				allowCloud: true,
 				hostGenerate: async () => ({
 					text: null,
 					fromAI: false,

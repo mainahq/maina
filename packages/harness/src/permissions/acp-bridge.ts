@@ -16,7 +16,11 @@
 
 import type { PermissionOptionKind } from "@agentclientprotocol/sdk";
 import type { Verdict } from "@mainahq/core";
-import { chooseOption, type PermissionRequest } from "../events";
+import {
+	chooseOption,
+	gateEventsForLog,
+	type PermissionRequest,
+} from "../events";
 import type { PermissionPolicy } from "../session";
 import { type GateBridge, judgeActions, logPermission } from "./judge";
 
@@ -38,12 +42,20 @@ export function bridgeAcpPermission(
 	const kind =
 		request.options.find((o) => o.optionId === optionId)?.kind ?? "cancelled";
 	const [first] = request.gate;
+	const logGate =
+		request.opaque || request.gate.length === 0 || first === undefined
+			? request.gate
+			: gateEventsForLog(request.call, {
+					host: first.host,
+					sessionId: first.sessionId,
+					root: first.root,
+				});
 	logPermission(bridge, {
 		source: "acp",
 		host: first?.host ?? "acp",
 		sessionId: first?.sessionId ?? "",
 		toolCallId: request.toolCallId,
-		gate: request.gate,
+		gate: logGate,
 		opaque: request.opaque,
 		...judged,
 		answer: kind,
