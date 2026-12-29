@@ -359,6 +359,33 @@ function gluedDescriptor(arg: Node | null, next: Node): number | null {
 	return Number.parseInt(arg.text, 10);
 }
 
+function withNodeRedirects(
+	node: ShellNode,
+	extra: readonly Redirect[],
+): ShellNode {
+	if (extra.length === 0) return node;
+	switch (node.kind) {
+		case "command":
+			return { ...node, redirects: [...node.redirects, ...extra] };
+		case "sequence":
+			return node.nodes.length > 0
+				? { ...node, redirects: [...node.redirects, ...extra] }
+				: sequence([], extra);
+		case "pipeline": {
+			const stages = [...node.stages];
+			const last = stages.pop();
+			return last
+				? {
+						kind: "pipeline",
+						stages: [...stages, withNodeRedirects(last, extra)],
+					}
+				: sequence([], extra);
+		}
+		default:
+			return sequence([node], extra);
+	}
+}
+
 function redirected(node: Node): ShellNode {
 	const redirectNodes = node
 		.childrenForFieldName("redirect")
@@ -393,6 +420,16 @@ function redirected(node: Node): ShellNode {
 		words.length === 0
 			? []
 			: [{ kind: "unknown", raw: words.map((w) => w.raw).join(" ") }];
+	// Redirection binds tighter than `&&`/`||`/`;`: `cd . && ssh h < file`
+	// feeds `ssh h`, not the whole list.
+	if (body.type === "list") {
+		const listNodes = [...statements(body)];
+		const last = listNodes.pop();
+		const bodyNodes = last
+			? [...listNodes, withNodeRedirects(last, redirects)]
+			: [];
+		return withTrailing(sequence([...bodyNodes, ...stray]), trailing);
+	}
 	const head = sequence(
 		[statement(body), ...stray].filter((s) => s !== null),
 		redirects,

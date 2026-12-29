@@ -119,6 +119,48 @@ describe("syntaxGuard over an injected ProcessPort", () => {
 		expect(result.error[0]?.message).toStartWith("Failed to run biome:");
 	});
 
+	test("biome exiting non-zero without valid JSON is reported as unavailable", async () => {
+		for (const spec of [
+			{
+				exitCode: 1,
+				stdout: "",
+				stderr: "Cannot find module '@biomejs/cli-linux-x64/biome'\n",
+				expectedReason: "Cannot find module '@biomejs/cli-linux-x64/biome'",
+			},
+			{
+				exitCode: 2,
+				stdout: "unexpected panic output\n",
+				stderr: "",
+				expectedReason: "unexpected panic output",
+			},
+			{
+				exitCode: 127,
+				stdout: "",
+				stderr: "",
+				expectedReason: "exited with status 127",
+			},
+		]) {
+			const proc = createFakeProcess({
+				[`biome ${BIOME_ARGS} src/a.ts`]: {
+					exitCode: spec.exitCode,
+					stdout: spec.stdout,
+					stderr: spec.stderr,
+				},
+			});
+
+			const result = await syntaxGuard(["src/a.ts"], root, undefined, proc);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) continue;
+			expect(result.error).toHaveLength(1);
+			expect(result.error[0]?.file).toBe("");
+			expect(result.error[0]?.line).toBe(0);
+			expect(result.error[0]?.message).toBe(
+				`Failed to run biome: ${spec.expectedReason}`,
+			);
+		}
+	});
+
 	test("biome format and lint/style diagnostics do not block syntaxGuard (#715)", async () => {
 		const proc = createFakeProcess({
 			[`biome ${BIOME_ARGS} src/a.ts`]: {
@@ -157,6 +199,103 @@ describe("syntaxGuard over an injected ProcessPort", () => {
 
 		const result = await syntaxGuard(["src/a.ts"], root, undefined, proc);
 		expect(result.ok).toBe(true);
+	});
+
+	test("biome default lint rules do not block projects without biome config (#721)", async () => {
+		const report = JSON.stringify({
+			summary: { changed: 0, unchanged: 1, errors: 1, warnings: 0 },
+			diagnostics: [
+				{
+					severity: "error",
+					message: "Use === instead of ==.",
+					category: "lint/suspicious/noDoubleEquals",
+					location: {
+						path: "src/a.ts",
+						start: { line: 1, column: 20 },
+						end: { line: 1, column: 22 },
+					},
+					advices: [],
+				},
+			],
+			command: "check",
+		});
+		const proc = createFakeProcess({
+			[`biome ${BIOME_ARGS} src/a.ts`]: {
+				exitCode: 1,
+				stdout: report,
+			},
+		});
+
+		const noConfigResult = await syntaxGuard(
+			["src/a.ts"],
+			root,
+			undefined,
+			proc,
+		);
+		expect(noConfigResult.ok).toBe(true);
+
+		const { mkdirSync, rmSync, writeFileSync } = await import("node:fs");
+		writeFileSync(join(root, "biome.json"), "{}\n");
+		const withConfigResult = await syntaxGuard(
+			["src/a.ts"],
+			root,
+			undefined,
+			proc,
+		);
+		expect(withConfigResult.ok).toBe(false);
+		if (withConfigResult.ok) return;
+		expect(withConfigResult.error[0]?.message).toBe("Use === instead of ==.");
+
+		// Hidden Biome config files (.biome.json and .biome.jsonc) also apply.
+		rmSync(join(root, "biome.json"));
+		for (const hiddenName of [".biome.json", ".biome.jsonc"] as const) {
+			const hiddenPath = join(root, hiddenName);
+			writeFileSync(hiddenPath, "{}\n");
+			const hiddenResult = await syntaxGuard(
+				["src/a.ts"],
+				root,
+				undefined,
+				proc,
+			);
+			expect(hiddenResult.ok, hiddenName).toBe(false);
+			rmSync(hiddenPath);
+		}
+
+		// Package-level config inside packages/a/ applies even with no root config.
+		mkdirSync(join(root, "packages", "a", "src"), { recursive: true });
+		writeFileSync(join(root, "packages", "a", "biome.json"), "{}\n");
+		const pkgReport = JSON.stringify({
+			summary: { changed: 0, unchanged: 1, errors: 1, warnings: 0 },
+			diagnostics: [
+				{
+					severity: "error",
+					message: "Use === instead of ==.",
+					category: "lint/suspicious/noDoubleEquals",
+					location: {
+						path: "packages/a/src/a.ts",
+						start: { line: 1, column: 20 },
+						end: { line: 1, column: 22 },
+					},
+					advices: [],
+				},
+			],
+			command: "check",
+		});
+		const pkgProc = createFakeProcess({
+			[`biome ${BIOME_ARGS} packages/a/src/a.ts`]: {
+				exitCode: 1,
+				stdout: pkgReport,
+			},
+		});
+		const pkgResult = await syntaxGuard(
+			["packages/a/src/a.ts"],
+			root,
+			undefined,
+			pkgProc,
+		);
+		expect(pkgResult.ok).toBe(false);
+		if (pkgResult.ok) return;
+		expect(pkgResult.error[0]?.message).toBe("Use === instead of ==.");
 	});
 
 	test("go vet stderr is parsed through the port", async () => {

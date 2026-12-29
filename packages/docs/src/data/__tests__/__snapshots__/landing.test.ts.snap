@@ -347,9 +347,9 @@ exports[`landing copy matches the reviewed snapshot 1`] = `
     "cta": "Let your agents move fast. Keep the judgment.",
     "email": "b@mainahq.com",
     "founder": {
-      "body": " Tell me what your agents broke last week. Bikash Dash, founder",
-      "initials": "BD",
-      "lead": "I read every reply.",
+      "body": " Tell us what your agents broke last week. The Maina team",
+      "initials": "MA",
+      "lead": "We read every reply.",
     },
     "licence": "Apache-2.0 licensed",
     "links": [
@@ -489,7 +489,7 @@ exports[`landing copy matches the reviewed snapshot 1`] = `
     "eyebrow": "Pricing",
     "plans": [
       {
-        "body": "Local gate, verify and receipts for individuals. No account needed.",
+        "body": "Local gate, verify, receipts and your own decision log. No account needed.",
         "cta": {
           "href": "#waitlist",
           "label": "Get early access",
@@ -498,22 +498,22 @@ exports[`landing copy matches the reviewed snapshot 1`] = `
         "price": "$0, forever",
       },
       {
-        "body": "Shared policy, team dashboard, calibration on your own repos.",
+        "body": "One shared policy and one audit trail for every coding agent your team runs, hosted and kept up to date for you. You pay only for developers whose agents Maina checked that month. Opening after v1.",
         "cta": {
           "href": "#waitlist",
           "label": "Join waitlist",
         },
         "name": "Team",
-        "price": "Price at launch",
+        "price": "$20 per active developer a month",
       },
       {
-        "body": "On-prem or VPC, SSO, audit trail, data residency.",
+        "body": "You'll be able to run Maina Cloud in your own infrastructure, free for your company's own use, with free security fixes. A yearly plan will add faster releases, longer support and help. Tell us what you need first.",
         "cta": {
           "href": "#contact",
           "label": "Talk to us",
         },
         "name": "Enterprise",
-        "price": "Custom",
+        "price": "Planned",
       },
     ],
     "title": "Free on your machine. Paid for your team.",

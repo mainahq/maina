@@ -4,6 +4,93 @@ import type { PipelineResult } from "../../verify/pipeline";
 import { buildReceipt, receiptSummary } from "../build";
 import { renderReceiptHtml } from "../render";
 import { verifyReceipt } from "../verify";
+import v1Schema from "./fixtures/v1.schema.json";
+
+type SchemaNode = {
+	$ref?: string;
+	$defs?: Record<string, SchemaNode>;
+	type?: string;
+	required?: readonly string[];
+	additionalProperties?: boolean;
+	properties?: Record<string, SchemaNode>;
+	items?: SchemaNode;
+	enum?: readonly string[];
+	pattern?: string;
+	minLength?: number;
+	minimum?: number;
+	format?: string;
+};
+
+/** Validates a receipt against the pinned `mainahq/receipt-schema` `v1.json` (2020-12 subset). */
+function validateAgainstV1Schema(
+	value: unknown,
+	node: SchemaNode = v1Schema as SchemaNode,
+	root: SchemaNode = v1Schema as SchemaNode,
+	path = "$",
+): string[] {
+	if (node.$ref?.startsWith("#/$defs/")) {
+		const defName = node.$ref.slice("#/$defs/".length);
+		const target = root.$defs?.[defName];
+		if (!target) return [`${path}: unknown $ref ${node.$ref}`];
+		return validateAgainstV1Schema(value, target, root, path);
+	}
+	const errs: string[] = [];
+	if (node.enum && !node.enum.includes(value as string)) {
+		errs.push(
+			`${path}: expected enum ${node.enum.join(", ")}, got ${String(value)}`,
+		);
+	}
+	if (node.type === "string") {
+		if (typeof value !== "string") return [`${path}: expected string`];
+		if (node.minLength !== undefined && value.length < node.minLength) {
+			errs.push(`${path}: string shorter than ${node.minLength}`);
+		}
+		if (node.pattern !== undefined && !new RegExp(node.pattern).test(value)) {
+			errs.push(`${path}: failed pattern ${node.pattern}`);
+		}
+		if (node.format === "date-time" && Number.isNaN(Date.parse(value))) {
+			errs.push(`${path}: invalid date-time`);
+		}
+	} else if (node.type === "integer") {
+		if (typeof value !== "number" || !Number.isInteger(value)) {
+			return [`${path}: expected integer`];
+		}
+		if (node.minimum !== undefined && value < node.minimum) {
+			errs.push(`${path}: ${value} < ${node.minimum}`);
+		}
+	} else if (node.type === "array") {
+		if (!Array.isArray(value)) return [`${path}: expected array`];
+		const itemSchema = node.items;
+		if (itemSchema) {
+			value.forEach((item, idx) => {
+				errs.push(
+					...validateAgainstV1Schema(item, itemSchema, root, `${path}[${idx}]`),
+				);
+			});
+		}
+	} else if (node.type === "object") {
+		if (typeof value !== "object" || value === null || Array.isArray(value)) {
+			return [`${path}: expected object`];
+		}
+		const rec = value as Record<string, unknown>;
+		for (const req of node.required ?? []) {
+			if (!(req in rec)) errs.push(`${path}.${req}: missing required field`);
+		}
+		for (const [k, v] of Object.entries(rec)) {
+			const prop = node.properties?.[k];
+			if (!prop) {
+				if (node.additionalProperties === false) {
+					errs.push(`${path}.${k}: additionalProperties not allowed`);
+				}
+				continue;
+			}
+			if (v !== undefined) {
+				errs.push(...validateAgainstV1Schema(v, prop, root, `${path}.${k}`));
+			}
+		}
+	}
+	return errs;
+}
 
 function stubPipeline(overrides: Partial<PipelineResult> = {}): PipelineResult {
 	return {
@@ -76,6 +163,52 @@ describe("buildReceipt", () => {
 
 		const verified = verifyReceipt(result.data);
 		expect(verified.ok).toBe(true);
+	});
+
+	test("conforms to the pinned published v1.json schema even when pipeline includes triage metadata (#747)", async () => {
+		const pipeline = stubPipeline({
+			passed: false,
+			triage: {
+				decisionId: "needs_review:0123456789abcdef",
+				needsReview: true,
+				confidence: 0.92,
+			},
+			tools: [
+				{
+					tool: "semgrep",
+					skipped: false,
+					duration: 25,
+					findings: [
+						{
+							tool: "semgrep",
+							severity: "warning",
+							file: "src/foo.ts",
+							line: 12,
+							message: "Check input",
+							ruleId: "ts.rule",
+							realProbability: 0.87,
+						},
+					],
+				},
+			],
+		});
+		const result = await buildReceipt({
+			prTitle: "schema conformance PR",
+			pipeline,
+			constitutionHash: "a".repeat(64),
+			promptsHash: "b".repeat(64),
+			cwd: process.cwd(),
+			env: createFakeEnv(),
+		});
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+
+		expect("triage" in result.data).toBe(false);
+		expect(
+			"realProbability" in (result.data.checks[0]?.findings[0] ?? {}),
+		).toBe(false);
+		expect(validateAgainstV1Schema(result.data)).toEqual([]);
+		expect(verifyReceipt(result.data).ok).toBe(true);
 	});
 
 	test("retries cap forces partial status (C3)", async () => {
