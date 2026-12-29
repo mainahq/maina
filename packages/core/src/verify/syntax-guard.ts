@@ -249,18 +249,39 @@ function validateManagedJsonFiles(
 	return errors;
 }
 
-/**
- * Parse Biome's JSON reporter output into structured SyntaxDiagnostic[].
- * Returns an empty array if the output cannot be parsed.
- */
-export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
+function parseBiomeJsonText(output: string): BiomeJsonOutput | null {
 	try {
-		const parsed: BiomeJsonOutput = JSON.parse(output);
-		if (!parsed.diagnostics || !Array.isArray(parsed.diagnostics)) {
-			return [];
+		return JSON.parse(output) as BiomeJsonOutput;
+	} catch {
+		if (!output.includes('"diagnostics"')) return null;
+		// Biome on Windows can emit unescaped path separators inside `"path":"..."`.
+		const repaired = output.replace(
+			/"path":"([^"\r\n]*)"/g,
+			(_, p: string) => `"path":"${p.replace(/\\/g, "\\\\")}"`,
+		);
+		try {
+			return JSON.parse(repaired) as BiomeJsonOutput;
+		} catch {
+			return null;
 		}
+	}
+}
 
-		return parsed.diagnostics
+/**
+ * Parse Biome's JSON reporter output into structured diagnostics, or signal
+ * `{ ok: false }` when the output is missing or malformed JSON.
+ */
+function parseBiomeResult(
+	output: string,
+): { ok: true; diagnostics: SyntaxDiagnostic[] } | { ok: false } {
+	const parsed = parseBiomeJsonText(output);
+	if (!parsed || !Array.isArray(parsed.diagnostics)) {
+		return { ok: false };
+	}
+
+	return {
+		ok: true,
+		diagnostics: parsed.diagnostics
 			.filter(
 				(d) =>
 					d.location?.path &&
@@ -277,18 +298,27 @@ export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
 					d.severity === "error" && !isNonSyntaxBiomeCategory(d.category)
 						? ("error" as const)
 						: ("warning" as const),
-			}));
-	} catch {
-		return [];
-	}
+			})),
+	};
 }
 
-/** The single error diagnostic reported when a checker cannot run. */
-function failedToRun(tool: string, error: ProcessError): SyntaxGuardResult {
-	const reason =
-		error.kind === "timeout"
-			? `timed out after ${error.timeoutMs}ms`
-			: error.message;
+/**
+ * Parse Biome's JSON reporter output into structured SyntaxDiagnostic[].
+ * Returns an empty array if the output cannot be parsed.
+ */
+export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
+	const parsed = parseBiomeResult(output);
+	return parsed.ok ? parsed.diagnostics : [];
+}
+
+function firstNonEmptyLine(text: string): string | undefined {
+	return text
+		.split(/\r?\n/)
+		.map((l) => l.trim())
+		.find((l) => l.length > 0);
+}
+
+function failedToRunMessage(tool: string, reason: string): SyntaxGuardResult {
 	return {
 		ok: false,
 		error: [
@@ -301,6 +331,15 @@ function failedToRun(tool: string, error: ProcessError): SyntaxGuardResult {
 			},
 		],
 	};
+}
+
+/** The single error diagnostic reported when a checker cannot run. */
+function failedToRun(tool: string, error: ProcessError): SyntaxGuardResult {
+	const reason =
+		error.kind === "timeout"
+			? `timed out after ${error.timeoutMs}ms`
+			: error.message;
+	return failedToRunMessage(tool, reason);
 }
 
 /**
@@ -361,13 +400,25 @@ export async function syntaxGuard(
 		return failedToRun("biome", result.error);
 	}
 
-	// Parse diagnostics from JSON output
-	const allDiagnostics = [
-		...jsonErrors,
-		...(result.value.exitCode === 0
-			? []
-			: parseBiomeOutput(result.value.stdout)),
-	];
+	// Parse diagnostics from JSON output; a non-zero exit without valid JSON
+	// means Biome crashed before producing a report, not a clean pass.
+	let biomeDiagnostics: SyntaxDiagnostic[] = [];
+	if (result.value.exitCode !== 0) {
+		const parsed = parseBiomeResult(result.value.stdout);
+		if (!parsed.ok) {
+			if (jsonErrors.length > 0) {
+				return { ok: false, error: jsonErrors };
+			}
+			const detail =
+				firstNonEmptyLine(result.value.stderr) ??
+				firstNonEmptyLine(result.value.stdout) ??
+				`exited with status ${result.value.exitCode}`;
+			return failedToRunMessage("biome", detail);
+		}
+		biomeDiagnostics = parsed.diagnostics;
+	}
+
+	const allDiagnostics = [...jsonErrors, ...biomeDiagnostics];
 
 	// Only reject on errors, not warnings
 	const errors = allDiagnostics.filter((d) => d.severity === "error");
