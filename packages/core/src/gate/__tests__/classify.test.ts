@@ -1483,15 +1483,23 @@ describe("destructive cloud, repo and hook actions the default gate allowed (#57
 		}
 		for (const [server, tool, input] of [
 			["github", "get_repository", { owner: "acme", repo: "api" }],
-			["github", "delete_file", { path: "src/a.ts" }],
-			["github", "remove_repository_collaborator", { user: "x" }],
-			["github", "delete_branch", { branch: "feature/x" }],
-			["linear", "delete_comment", { id: "c1" }],
 			["kubernetes", "list_namespaces", {}],
 		] as const) {
 			expect(GATED, tool).not.toContain(
 				verdictOf(mcpEvent(server, tool, input)),
 			);
+		}
+		for (const [server, tool, input] of [
+			["github", "delete_file", { path: "src/a.ts" }],
+			["github", "remove_repository_collaborator", { user: "x" }],
+			["github", "delete_branch", { branch: "feature/x" }],
+			["linear", "delete_comment", { id: "c1" }],
+		] as const) {
+			const classes = classifyAction(mcpEvent(server, tool, input), ctx);
+			expect(classes, tool).not.toContain("git.discard");
+			expect(classes, tool).not.toContain("db.destructive");
+			expect(classes, tool).not.toContain("deploy");
+			expect(classes, tool).toContain("mcp.write");
 		}
 	});
 });
