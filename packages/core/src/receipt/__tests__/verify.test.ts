@@ -299,4 +299,42 @@ describe("verifyReceipt", () => {
 		const result = verifyReceipt(signed(withPatch));
 		expect(result.ok).toBe(true);
 	});
+
+	test("rejects non-v1 properties such as triage and realProbability", () => {
+		const withTriage = {
+			...baseReceipt(),
+			triage: {
+				decisionId: "needs_review:abc",
+				needsReview: false,
+				confidence: 1,
+			},
+		} as unknown as Omit<Receipt, "hash">;
+		const r1 = verifyReceipt(signed(withTriage));
+		expect(r1.ok).toBe(false);
+		if (!r1.ok) expect(r1.code).toBe("invalid-field");
+
+		const withProb = {
+			...baseReceipt(),
+			checks: [
+				{
+					id: "biome-check",
+					name: "Biome",
+					status: "failed" as const,
+					tool: "biome" as const,
+					findings: [
+						{
+							severity: "warning" as const,
+							file: "src/a.ts",
+							line: 1,
+							message: "warn",
+							realProbability: 0.9,
+						},
+					],
+				},
+			],
+		} as unknown as Omit<Receipt, "hash">;
+		const r2 = verifyReceipt(signed(withProb));
+		expect(r2.ok).toBe(false);
+		if (!r2.ok) expect(r2.code).toBe("invalid-field");
+	});
 });
