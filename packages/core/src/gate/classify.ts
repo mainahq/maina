@@ -401,10 +401,11 @@ function classifyMcp(
 	if (deletesProtectedBranch) out.add("git.push.force");
 
 	const isMainaTool =
-		event.action.server === "maina" && MAINA_MCP_TOOLS.has(event.action.tool);
+		isMainaServer(event.action.server) &&
+		MAINA_MCP_TOOLS.has(event.action.tool);
 	if (
 		!isMainaTool &&
-		!mcpIsReadTool(words) &&
+		!mcpIsReadTool(words, event.action.server) &&
 		deletes === undefined &&
 		!createsRelease &&
 		!deletesProtectedBranch
@@ -412,6 +413,11 @@ function classifyMcp(
 		out.add("mcp.write");
 	}
 }
+
+const isMainaServer = (server: string): boolean =>
+	server === "maina" ||
+	server === "plugin_maina_maina" ||
+	server === "plugin_mainahq_maina";
 
 /** A tool name's words: `deleteRepository` and `delete-repository` both read `delete`, `repository`. */
 const toolWords = (tool: string): readonly string[] =>
@@ -634,6 +640,21 @@ const MCP_READ_VERBS: ReadonlySet<string> = new Set([
 	"query",
 	"fetch",
 	"explain",
+	"snapshot",
+	"screenshot",
+	"console",
+	"resolve",
+	"whoami",
+	"history",
+	"replies",
+	"lookup",
+	"retrieve",
+	"count",
+	"status",
+	"ping",
+	"version",
+	"schema",
+	"preview",
 ]);
 
 /** Tool-name words that change a file, overriding any read word beside them. */
@@ -743,17 +764,90 @@ const MCP_SIDE_EFFECT_VERBS: ReadonlySet<string> = new Set([
 	"unsubscribe",
 ]);
 
-function mcpIsReadTool(words: readonly string[]): boolean {
+const MCP_READ_NAMESPACE_PREFIXES: ReadonlySet<string> = new Set([
+	"browser",
+	"conversations",
+	"conversation",
+	"directory",
+	"channels",
+	"channel",
+	"users",
+	"user",
+	"files",
+	"file",
+	"brave",
+	"web",
+	"local",
+	"repo",
+	"repository",
+	"issues",
+	"memory",
+	"graph",
+	"database",
+	"db",
+	"table",
+	"tables",
+	"docs",
+	"document",
+	"thread",
+	"threads",
+	"pull",
+]);
+
+function startsWithReadVerb(clause: readonly string[], start = 0): boolean {
+	const w = clause[start];
+	if (w === undefined) return false;
+	if (MCP_READ_VERBS.has(w)) return true;
 	return (
-		words.some((w) => MCP_READ_VERBS.has(w)) &&
-		!words.some(
+		w === "take" &&
+		(clause[start + 1] === "screenshot" || clause[start + 1] === "snapshot")
+	);
+}
+
+function splitMcpClauses(words: readonly string[]): readonly string[][] | null {
+	const clean = words.filter((w) => w.length > 0);
+	if (clean.length === 0) return null;
+	const clauses: string[][] = [[]];
+	for (const w of clean) {
+		if (w === "and" || w === "or") {
+			if ((clauses.at(-1)?.length ?? 0) === 0) return null;
+			clauses.push([]);
+		} else {
+			clauses.at(-1)?.push(w);
+		}
+	}
+	if ((clauses.at(-1)?.length ?? 0) === 0) return null;
+	return clauses;
+}
+
+function mcpIsReadTool(words: readonly string[], server = ""): boolean {
+	if (
+		words.some(
 			(w) =>
 				MCP_WRITE_VERBS.has(w) ||
 				MCP_REPLACE_VERBS.has(w) ||
 				MCP_DESTROY_VERBS.has(w) ||
 				MCP_SIDE_EFFECT_VERBS.has(w),
 		)
-	);
+	) {
+		return false;
+	}
+	const clauses = splitMcpClauses(words);
+	if (clauses === null) return false;
+	const [first, ...rest] = clauses;
+	if (first === undefined) return false;
+	const serverWords = new Set(toolWords(server).filter((w) => w.length > 0));
+	let idx = 0;
+	while (
+		idx < first.length &&
+		!startsWithReadVerb(first, idx) &&
+		(MCP_READ_NAMESPACE_PREFIXES.has(first[idx] ?? "") ||
+			serverWords.has(first[idx] ?? ""))
+	) {
+		idx++;
+	}
+	if (!startsWithReadVerb(first, idx)) return false;
+	return rest.every((clause) => startsWithReadVerb(clause, 0));
 }
 
 /**
@@ -771,7 +865,7 @@ function mcpTouchesGateControl(
 	const changes =
 		replaces ||
 		words.some((w) => MCP_WRITE_VERBS.has(w)) ||
-		!words.some((w) => MCP_READ_VERBS.has(w));
+		!mcpIsReadTool(words, event.action.server);
 	if (!changes) return false;
 	return mcpPaths(event.action.input ?? {}, false, 0).some((raw) => {
 		const path = raw.replace(/^file:\/\//i, "");

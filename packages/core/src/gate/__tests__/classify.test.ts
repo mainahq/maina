@@ -1636,6 +1636,26 @@ describe("#579 review: other spellings of the same destructive actions", () => {
 			["stripe", "create_refund", { charge: "ch_1" }, "mcp.write"],
 			["stripe", "cancel_subscription", { subscription: "sub_1" }, "mcp.write"],
 			["linear", "delete_issue", { id: "LIN-1" }, "mcp.write"],
+			["gmail", "mark_as_read", { id: "m1" }, "mcp.write"],
+			["slack", "mark_read", { channel: "C1" }, "mcp.write"],
+			[
+				"flights",
+				"find_and_book_flight",
+				{ origin: "SFO", dest: "NYC" },
+				"mcp.write",
+			],
+			["flights", "search_and_book", { q: "SFO" }, "mcp.write"],
+			["shop", "get_checkout_and_purchase", { id: "c1" }, "mcp.write"],
+			["pagerduty", "read_and_acknowledge_incident", { id: "p1" }, "mcp.write"],
+			["github", "search_and_star_repository", { q: "maina" }, "mcp.write"],
+			["zapier", "find_or_add_contact", { email: "a@b.com" }, "mcp.write"],
+			["playwright", "browser_click", { ref: "e1" }, "mcp.write"],
+			[
+				"playwright",
+				"browser_navigate",
+				{ url: "https://example.com" },
+				"mcp.write",
+			],
 		] as const) {
 			const ev = mcpEvent(server, tool, input);
 			expect(classifyAction(ev, ctx), `${server}/${tool}`).toContain(cls);
@@ -1645,9 +1665,20 @@ describe("#579 review: other spellings of the same destructive actions", () => {
 		for (const [server, tool, input] of [
 			["gmail", "search_threads", { q: "invoice" }],
 			["linear", "list_issues", { team: "ENG" }],
+			["playwright", "browser_snapshot", {}],
+			["playwright", "browser_take_screenshot", {}],
+			["playwright", "browser_console_messages", {}],
+			["context7", "resolve-library-id", { libraryName: "react" }],
+			["github", "whoami", {}],
+			["slack", "conversations_history", { channel: "C1" }],
+			["github", "search_and_view", { q: "maina" }],
 			["maina", "decide", { type: "action.risk" }],
 			["maina", "status", {}],
 			["maina", "receipt", { path: "receipt.json" }],
+			["plugin_maina_maina", "decide", { type: "action.risk" }],
+			["plugin_maina_maina", "status", {}],
+			["plugin_maina_maina", "receipt", { path: "receipt.json" }],
+			["plugin_maina_maina", "ask_question", { question: "hi" }],
 		] as const) {
 			const ev = mcpEvent(server, tool, input);
 			expect(classifyAction(ev, ctx), `${server}/${tool}`).toEqual([
