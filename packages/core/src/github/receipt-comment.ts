@@ -3,9 +3,9 @@
  * the same receipt renders byte-identical markdown, so a republish of an
  * unchanged receipt leaves the comment untouched.
  *
- * The comment shows, in this order: the verify result and scope, the review
- * triage and its confidence, the gate counts and overrides, each acceptance
- * criterion with its evidence, the checks, and a link to the full receipt.
+ * The comment shows, in this order: the verify result and scope, the gate
+ * counts and overrides, each acceptance criterion with its evidence, the
+ * checks, and a link to the full receipt.
  *
  * Copy discipline (C2): "passed N of M checks", never "0 findings". Every
  * string that came from a user, a model or a tool is escaped so it cannot
@@ -15,7 +15,6 @@
 import type { PolicyLayer } from "../policy/schema";
 import type { Check, Receipt } from "../receipt/types";
 import type { VerifyScopeKind } from "../verify/pipeline";
-import type { Triage } from "../verify/triage";
 
 /** First line of every receipt comment; the sticky upsert finds it by this. */
 export const RECEIPT_COMMENT_MARKER = "<!-- maina:receipt v2 -->";
@@ -56,8 +55,6 @@ export type GateTally = Readonly<{
  */
 export type CommentReceipt = Receipt &
 	Readonly<{
-		/** Review triage decision shown alongside the v1 receipt on the PR comment. */
-		triage?: Triage;
 		criteria?: readonly ReceiptCriterion[];
 		verifyScope?: VerifyScope;
 		gate?: GateTally;
@@ -94,7 +91,6 @@ export function renderReceiptComment(
 		`### Maina receipt: ${receiptHeadline(receipt)}`,
 		"",
 		`- **Verify:** ${verifyLine(receipt)}`,
-		`- **Triage:** ${triageLine(receipt)}`,
 		...(receipt.gate ? [`- **Gate:** ${gateLine(receipt.gate)}`] : []),
 		...criteriaSection(receipt.criteria),
 		...checksSection(receipt.checks),
@@ -165,15 +161,6 @@ function scopeLabel(scope: VerifyScope | undefined): string {
 			return unreachable;
 		}
 	}
-}
-
-function triageLine(receipt: CommentReceipt): string {
-	const { triage } = receipt;
-	if (triage === undefined) return "triage did not run";
-	const decision = triage.needsReview
-		? "deep review warranted"
-		: "fast path, deep review not needed";
-	return `${decision} (confidence ${percent(triage.confidence)}) · ${code(triage.decisionId)}`;
 }
 
 function gateLine(gate: GateTally): string {
@@ -284,9 +271,4 @@ function count(n: number): string {
 
 function plural(n: number, one: string, many = `${one}s`): string {
 	return `${count(n)} ${Number(count(n)) === 1 ? one : many}`;
-}
-
-function percent(p: number): string {
-	if (typeof p !== "number" || !Number.isFinite(p)) return "unknown";
-	return `${Math.round(Math.min(1, Math.max(0, p)) * 100)}%`;
 }

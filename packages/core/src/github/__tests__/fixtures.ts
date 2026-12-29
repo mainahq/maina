@@ -58,11 +58,6 @@ export function sampleCommentReceipt(
 ): CommentReceipt {
 	return {
 		...sampleReceipt(),
-		triage: {
-			decisionId: "diff.needs_review:1234",
-			needsReview: true,
-			confidence: 0.87,
-		},
 		criteria: [
 			{
 				id: "AC-1",
