@@ -405,7 +405,7 @@ function classifyMcp(
 		MAINA_MCP_TOOLS.has(event.action.tool);
 	if (
 		!isMainaTool &&
-		!mcpIsReadTool(words, event.action.server) &&
+		!mcpIsReadTool(words, event.action.tool) &&
 		deletes === undefined &&
 		!createsRelease &&
 		!deletesProtectedBranch
@@ -640,21 +640,30 @@ const MCP_READ_VERBS: ReadonlySet<string> = new Set([
 	"query",
 	"fetch",
 	"explain",
-	"snapshot",
-	"screenshot",
-	"console",
-	"resolve",
 	"whoami",
-	"history",
 	"replies",
 	"lookup",
 	"retrieve",
 	"count",
-	"status",
 	"ping",
-	"version",
-	"schema",
 	"preview",
+]);
+
+/** Nouns that denote a read only when they are the final word of the tool/clause. */
+const MCP_TRAILING_READ_NOUNS: ReadonlySet<string> = new Set([
+	"status",
+	"history",
+	"schema",
+	"version",
+	"snapshot",
+	"screenshot",
+]);
+
+/** Specific read-only MCP tool names whose phrasing falls outside the verb/noun rule. */
+const MCP_READ_EXACT_TOOLS: ReadonlySet<string> = new Set([
+	"resolve-library-id",
+	"browser_take_screenshot",
+	"browser_console_messages",
 ]);
 
 /** Tool-name words that change a file, overriding any read word beside them. */
@@ -762,46 +771,30 @@ const MCP_SIDE_EFFECT_VERBS: ReadonlySet<string> = new Set([
 	"react",
 	"subscribe",
 	"unsubscribe",
+	"mark",
+	"dismiss",
+	"wipe",
+	"alter",
+	"change",
+	"bump",
 ]);
 
-const MCP_READ_NAMESPACE_PREFIXES: ReadonlySet<string> = new Set([
-	"browser",
-	"conversations",
-	"conversation",
-	"directory",
-	"channels",
-	"channel",
-	"users",
-	"user",
-	"files",
-	"file",
-	"brave",
-	"web",
-	"local",
-	"repo",
-	"repository",
-	"issues",
-	"memory",
-	"graph",
-	"database",
-	"db",
-	"table",
-	"tables",
-	"docs",
-	"document",
-	"thread",
-	"threads",
-	"pull",
-]);
-
-function startsWithReadVerb(clause: readonly string[], start = 0): boolean {
-	const w = clause[start];
-	if (w === undefined) return false;
-	if (MCP_READ_VERBS.has(w)) return true;
+function isReadClause(clause: readonly string[]): boolean {
+	const first = clause[0];
+	const last = clause.at(-1);
+	if (first === undefined || last === undefined) return false;
 	return (
-		w === "take" &&
-		(clause[start + 1] === "screenshot" || clause[start + 1] === "snapshot")
+		MCP_READ_VERBS.has(first) ||
+		MCP_READ_VERBS.has(last) ||
+		MCP_TRAILING_READ_NOUNS.has(last)
 	);
+}
+
+function hasActionPhrase(words: readonly string[]): boolean {
+	for (let i = 0; i + 1 < words.length; i++) {
+		if (words[i] === "check" && words[i + 1] === "in") return true;
+	}
+	return false;
 }
 
 function splitMcpClauses(words: readonly string[]): readonly string[][] | null {
@@ -820,8 +813,10 @@ function splitMcpClauses(words: readonly string[]): readonly string[][] | null {
 	return clauses;
 }
 
-function mcpIsReadTool(words: readonly string[], server = ""): boolean {
+function mcpIsReadTool(words: readonly string[], rawTool = ""): boolean {
+	if (MCP_READ_EXACT_TOOLS.has(rawTool.toLowerCase())) return true;
 	if (
+		hasActionPhrase(words) ||
 		words.some(
 			(w) =>
 				MCP_WRITE_VERBS.has(w) ||
@@ -834,20 +829,7 @@ function mcpIsReadTool(words: readonly string[], server = ""): boolean {
 	}
 	const clauses = splitMcpClauses(words);
 	if (clauses === null) return false;
-	const [first, ...rest] = clauses;
-	if (first === undefined) return false;
-	const serverWords = new Set(toolWords(server).filter((w) => w.length > 0));
-	let idx = 0;
-	while (
-		idx < first.length &&
-		!startsWithReadVerb(first, idx) &&
-		(MCP_READ_NAMESPACE_PREFIXES.has(first[idx] ?? "") ||
-			serverWords.has(first[idx] ?? ""))
-	) {
-		idx++;
-	}
-	if (!startsWithReadVerb(first, idx)) return false;
-	return rest.every((clause) => startsWithReadVerb(clause, 0));
+	return clauses.every(isReadClause);
 }
 
 /**
@@ -865,7 +847,7 @@ function mcpTouchesGateControl(
 	const changes =
 		replaces ||
 		words.some((w) => MCP_WRITE_VERBS.has(w)) ||
-		!mcpIsReadTool(words, event.action.server);
+		!mcpIsReadTool(words, event.action.tool);
 	if (!changes) return false;
 	return mcpPaths(event.action.input ?? {}, false, 0).some((raw) => {
 		const path = raw.replace(/^file:\/\//i, "");

@@ -1656,6 +1656,16 @@ describe("#579 review: other spellings of the same destructive actions", () => {
 				{ url: "https://example.com" },
 				"mcp.write",
 			],
+			["calendar", "check_in_guest", { id: "g1" }, "mcp.write"],
+			["github", "list_notifications_dismiss", {}, "mcp.write"],
+			["sentry", "resolve_issue", { id: "1" }, "mcp.write"],
+			["pagerduty", "resolve_incident", { id: "p1" }, "mcp.write"],
+			["github", "resolve_review_thread", { id: "t1" }, "mcp.write"],
+			["github", "status_change", { status: "open" }, "mcp.write"],
+			["zoom", "history_wipe", {}, "mcp.write"],
+			["db", "schema_alter", { table: "users" }, "mcp.write"],
+			["github", "version_bump", {}, "mcp.write"],
+			["aws", "console_login", {}, "mcp.write"],
 		] as const) {
 			const ev = mcpEvent(server, tool, input);
 			expect(classifyAction(ev, ctx), `${server}/${tool}`).toContain(cls);
@@ -1665,6 +1675,10 @@ describe("#579 review: other spellings of the same destructive actions", () => {
 		for (const [server, tool, input] of [
 			["gmail", "search_threads", { q: "invoice" }],
 			["linear", "list_issues", { team: "ENG" }],
+			["github", "issue_read", { number: 1 }],
+			["github", "pull_request_read", { number: 2 }],
+			["cloudflare", "workers_list", {}],
+			["cloudflare", "d1_databases_list", {}],
 			["playwright", "browser_snapshot", {}],
 			["playwright", "browser_take_screenshot", {}],
 			["playwright", "browser_console_messages", {}],
