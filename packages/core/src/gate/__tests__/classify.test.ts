@@ -1702,6 +1702,35 @@ describe("#579 review: other spellings of the same destructive actions", () => {
 		}
 	});
 
+	test("an MCP read keeps passing behind its server's own name, and a trailing noun doesn't hide an action", () => {
+		for (const [server, tool] of [
+			["slack", "slack_read_channel"],
+			["claude_ai_Slack", "slack_search_public"],
+			["gmail", "gmail_search_messages"],
+			["notion", "notion_get_page"],
+			["stripe", "stripe_list_customers"],
+			["filesystem", "directory_tree"],
+			["github", "pull_request_read"],
+		] as const) {
+			expect(verdictOf(mcpEvent(server, tool, {})), `${server}/${tool}`).toBe(
+				"no_rule",
+			);
+		}
+		for (const [server, tool] of [
+			["slack", "slack_send_message"],
+			["github", "request_copilot_review"],
+			["github", "accept_review"],
+			["github", "disable_check"],
+			["todo", "complete_task_list"],
+			["gmail", "empty_trash_list"],
+			["search", "search_delete_index"],
+		] as const) {
+			expect(verdictOf(mcpEvent(server, tool, {})), `${server}/${tool}`).toBe(
+				"ask",
+			);
+		}
+	});
+
 	test("gcloud and az global options before the group keep its class", () => {
 		expect(
 			classesOf("gcloud --project prod sql instances delete db"),

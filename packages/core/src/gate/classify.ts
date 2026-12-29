@@ -405,7 +405,7 @@ function classifyMcp(
 		MAINA_MCP_TOOLS.has(event.action.tool);
 	if (
 		!isMainaTool &&
-		!mcpIsReadTool(words, event.action.tool) &&
+		!mcpIsReadTool(words, event.action.tool, event.action.server) &&
 		deletes === undefined &&
 		!createsRelease &&
 		!deletesProtectedBranch
@@ -649,6 +649,19 @@ const MCP_READ_VERBS: ReadonlySet<string> = new Set([
 	"preview",
 ]);
 
+/** Read verbs that also mark a read as the final word (`issue_read`, `workers_list`). */
+const MCP_TRAILING_READ_VERBS: ReadonlySet<string> = new Set([
+	"read",
+	"get",
+	"list",
+	"search",
+	"query",
+	"fetch",
+	"whoami",
+	"replies",
+	"tree",
+]);
+
 /** Nouns that denote a read only when they are the final word of the tool/clause. */
 const MCP_TRAILING_READ_NOUNS: ReadonlySet<string> = new Set([
 	"status",
@@ -773,6 +786,15 @@ const MCP_SIDE_EFFECT_VERBS: ReadonlySet<string> = new Set([
 	"unsubscribe",
 	"mark",
 	"dismiss",
+	"accept",
+	"complete",
+	"finish",
+	"enable",
+	"disable",
+	"empty",
+	"book",
+	"wire",
+	"purchase",
 	"wipe",
 	"alter",
 	"change",
@@ -785,12 +807,13 @@ function isReadClause(clause: readonly string[]): boolean {
 	if (first === undefined || last === undefined) return false;
 	return (
 		MCP_READ_VERBS.has(first) ||
-		MCP_READ_VERBS.has(last) ||
+		MCP_TRAILING_READ_VERBS.has(last) ||
 		MCP_TRAILING_READ_NOUNS.has(last)
 	);
 }
 
 function hasActionPhrase(words: readonly string[]): boolean {
+	if (words[0] === "request") return true;
 	for (let i = 0; i + 1 < words.length; i++) {
 		if (words[i] === "check" && words[i + 1] === "in") return true;
 	}
@@ -813,7 +836,15 @@ function splitMcpClauses(words: readonly string[]): readonly string[][] | null {
 	return clauses;
 }
 
-function mcpIsReadTool(words: readonly string[], rawTool = ""): boolean {
+function mcpIsReadTool(
+	allWords: readonly string[],
+	rawTool = "",
+	server = "",
+): boolean {
+	const serverWords = new Set(toolWords(server));
+	const named = allWords.filter((w) => w.length > 0);
+	const start = named.findIndex((w) => !serverWords.has(w));
+	const words = start < 0 ? named : named.slice(start);
 	if (MCP_READ_EXACT_TOOLS.has(rawTool.toLowerCase())) return true;
 	if (
 		hasActionPhrase(words) ||
@@ -847,7 +878,7 @@ function mcpTouchesGateControl(
 	const changes =
 		replaces ||
 		words.some((w) => MCP_WRITE_VERBS.has(w)) ||
-		!mcpIsReadTool(words, event.action.tool);
+		!mcpIsReadTool(words, event.action.tool, event.action.server);
 	if (!changes) return false;
 	return mcpPaths(event.action.input ?? {}, false, 0).some((raw) => {
 		const path = raw.replace(/^file:\/\//i, "");
