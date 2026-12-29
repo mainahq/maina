@@ -941,13 +941,11 @@ describe("gate.self_override: the paths the #447 review left open (#513)", () =>
 	});
 
 	test("an MCP read of a control file, or a write beside one, is not", () => {
-		const cases: readonly McpCase[] = [
+		const readCases: readonly McpCase[] = [
 			["filesystem", "read_file", { path: ".claude/settings.json" }],
 			["filesystem", "read_text_file", { path: ".maina/policy.json" }],
 			["filesystem", "get_file_info", { path: ".cursor/hooks.json" }],
 			["filesystem", "list_directory", { path: ".claude" }],
-			["filesystem", "write_file", { path: ".claude/commands/review.md" }],
-			["filesystem", "create_directory", { path: ".maina/prompts" }],
 			["github", "get_issue", { number: 513 }],
 			// maina's own analysis tools read the files they are given.
 			["maina", "verify", { files: [".claude/settings.json"] }],
@@ -956,11 +954,20 @@ describe("gate.self_override: the paths the #447 review left open (#513)", () =>
 			["maina", "context", { files: [".codex/config.toml"] }],
 			["lint", "check_file", { path: ".claude/settings.json" }],
 		];
-		for (const [server, tool, input] of cases) {
+		for (const [server, tool, input] of readCases) {
 			expect(
 				classifyAction(mcpEvent(server, tool, input), ctx),
 				`${tool} ${JSON.stringify(input)}`,
 			).toEqual(["mcp.call"]);
+		}
+		for (const [server, tool, input] of [
+			["filesystem", "write_file", { path: ".claude/commands/review.md" }],
+			["filesystem", "create_directory", { path: ".maina/prompts" }],
+		] as const) {
+			expect(
+				classifyAction(mcpEvent(server, tool, input), ctx),
+				`${tool} ${JSON.stringify(input)}`,
+			).not.toContain(SELF);
 		}
 	});
 
@@ -1476,15 +1483,23 @@ describe("destructive cloud, repo and hook actions the default gate allowed (#57
 		}
 		for (const [server, tool, input] of [
 			["github", "get_repository", { owner: "acme", repo: "api" }],
-			["github", "delete_file", { path: "src/a.ts" }],
-			["github", "remove_repository_collaborator", { user: "x" }],
-			["github", "delete_branch", { branch: "feature/x" }],
-			["linear", "delete_comment", { id: "c1" }],
 			["kubernetes", "list_namespaces", {}],
 		] as const) {
 			expect(GATED, tool).not.toContain(
 				verdictOf(mcpEvent(server, tool, input)),
 			);
+		}
+		for (const [server, tool, input] of [
+			["github", "delete_file", { path: "src/a.ts" }],
+			["github", "remove_repository_collaborator", { user: "x" }],
+			["github", "delete_branch", { branch: "feature/x" }],
+			["linear", "delete_comment", { id: "c1" }],
+		] as const) {
+			const classes = classifyAction(mcpEvent(server, tool, input), ctx);
+			expect(classes, tool).not.toContain("git.discard");
+			expect(classes, tool).not.toContain("db.destructive");
+			expect(classes, tool).not.toContain("deploy");
+			expect(classes, tool).toContain("mcp.write");
 		}
 	});
 });
@@ -1566,7 +1581,153 @@ describe("#579 review: other spellings of the same destructive actions", () => {
 			"delete_bucket_objects",
 			"delete_file_by_path",
 		]) {
-			expect(GATED, tool).not.toContain(verdictOf(mcpEvent("x", tool, {})));
+			const classes = classifyAction(mcpEvent("x", tool, {}), ctx);
+			expect(classes, tool).not.toContain("git.discard");
+			expect(classes, tool).not.toContain("db.destructive");
+			expect(classes, tool).not.toContain("deploy");
+			expect(classes, tool).toContain("mcp.write");
+		}
+	});
+
+	test("connected MCP tools with side effects or trailing delete verbs ask while reads and maina tools pass", () => {
+		for (const [server, tool, input, cls] of [
+			[
+				"cloudflare",
+				"d1_database_delete",
+				{ database_id: "db_1" },
+				"db.destructive",
+			],
+			[
+				"github",
+				"delete_branch",
+				{ owner: "acme", repo: "api", branch: "main" },
+				"git.push.force",
+			],
+			[
+				"github",
+				"delete_branch",
+				{ owner: "acme", repo: "api", branch: "feature/x" },
+				"mcp.write",
+			],
+			[
+				"github",
+				"delete_file",
+				{ owner: "acme", repo: "api", path: "README.md" },
+				"mcp.write",
+			],
+			[
+				"github",
+				"create_release",
+				{ owner: "acme", repo: "api", tag_name: "v1.0.0" },
+				"package.publish",
+			],
+			[
+				"gmail",
+				"send_email",
+				{ to: "a@example.com", subject: "hi" },
+				"mcp.write",
+			],
+			[
+				"slack",
+				"post_message",
+				{ channel: "#general", text: "hi" },
+				"mcp.write",
+			],
+			["stripe", "create_refund", { charge: "ch_1" }, "mcp.write"],
+			["stripe", "cancel_subscription", { subscription: "sub_1" }, "mcp.write"],
+			["linear", "delete_issue", { id: "LIN-1" }, "mcp.write"],
+			["gmail", "mark_as_read", { id: "m1" }, "mcp.write"],
+			["slack", "mark_read", { channel: "C1" }, "mcp.write"],
+			[
+				"flights",
+				"find_and_book_flight",
+				{ origin: "SFO", dest: "NYC" },
+				"mcp.write",
+			],
+			["flights", "search_and_book", { q: "SFO" }, "mcp.write"],
+			["shop", "get_checkout_and_purchase", { id: "c1" }, "mcp.write"],
+			["pagerduty", "read_and_acknowledge_incident", { id: "p1" }, "mcp.write"],
+			["github", "search_and_star_repository", { q: "maina" }, "mcp.write"],
+			["zapier", "find_or_add_contact", { email: "a@b.com" }, "mcp.write"],
+			["playwright", "browser_click", { ref: "e1" }, "mcp.write"],
+			[
+				"playwright",
+				"browser_navigate",
+				{ url: "https://example.com" },
+				"mcp.write",
+			],
+			["calendar", "check_in_guest", { id: "g1" }, "mcp.write"],
+			["github", "list_notifications_dismiss", {}, "mcp.write"],
+			["sentry", "resolve_issue", { id: "1" }, "mcp.write"],
+			["pagerduty", "resolve_incident", { id: "p1" }, "mcp.write"],
+			["github", "resolve_review_thread", { id: "t1" }, "mcp.write"],
+			["github", "status_change", { status: "open" }, "mcp.write"],
+			["zoom", "history_wipe", {}, "mcp.write"],
+			["db", "schema_alter", { table: "users" }, "mcp.write"],
+			["github", "version_bump", {}, "mcp.write"],
+			["aws", "console_login", {}, "mcp.write"],
+		] as const) {
+			const ev = mcpEvent(server, tool, input);
+			expect(classifyAction(ev, ctx), `${server}/${tool}`).toContain(cls);
+			expect(verdictOf(ev), `${server}/${tool}`).toBe("ask");
+		}
+
+		for (const [server, tool, input] of [
+			["gmail", "search_threads", { q: "invoice" }],
+			["linear", "list_issues", { team: "ENG" }],
+			["github", "issue_read", { number: 1 }],
+			["github", "pull_request_read", { number: 2 }],
+			["cloudflare", "workers_list", {}],
+			["cloudflare", "d1_databases_list", {}],
+			["playwright", "browser_snapshot", {}],
+			["playwright", "browser_take_screenshot", {}],
+			["playwright", "browser_console_messages", {}],
+			["context7", "resolve-library-id", { libraryName: "react" }],
+			["github", "whoami", {}],
+			["slack", "conversations_history", { channel: "C1" }],
+			["github", "search_and_view", { q: "maina" }],
+			["maina", "decide", { type: "action.risk" }],
+			["maina", "status", {}],
+			["maina", "receipt", { path: "receipt.json" }],
+			["plugin_maina_maina", "decide", { type: "action.risk" }],
+			["plugin_maina_maina", "status", {}],
+			["plugin_maina_maina", "receipt", { path: "receipt.json" }],
+			["plugin_maina_maina", "ask_question", { question: "hi" }],
+		] as const) {
+			const ev = mcpEvent(server, tool, input);
+			expect(classifyAction(ev, ctx), `${server}/${tool}`).toEqual([
+				"mcp.call",
+			]);
+			expect(verdictOf(ev), `${server}/${tool}`).toBe("no_rule");
+		}
+	});
+
+	test("an MCP read keeps passing behind its server's own name, and a trailing noun doesn't hide an action", () => {
+		for (const [server, tool] of [
+			["slack", "slack_read_channel"],
+			["claude_ai_Slack", "slack_search_public"],
+			["gmail", "gmail_search_messages"],
+			["notion", "notion_get_page"],
+			["stripe", "stripe_list_customers"],
+			["filesystem", "directory_tree"],
+			["github", "pull_request_read"],
+		] as const) {
+			expect(verdictOf(mcpEvent(server, tool, {})), `${server}/${tool}`).toBe(
+				"no_rule",
+			);
+		}
+		for (const [server, tool] of [
+			["slack", "slack_send_message"],
+			["github", "request_copilot_review"],
+			["github", "accept_review"],
+			["github", "disable_check"],
+			["todo", "complete_task_list"],
+			["gmail", "empty_trash_list"],
+			["search", "search_delete_index"],
+		] as const) {
+			expect(verdictOf(mcpEvent(server, tool, {})), `${server}/${tool}`).toBe(
+				"ask",
+			);
 		}
 	});
 

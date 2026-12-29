@@ -146,21 +146,41 @@ describe("answerClaudePreToolUse", () => {
 
 	test("MCP tools are gated by server and tool", () => {
 		bridge.records.length = 0;
-		const out = answerClaudePreToolUse(
+		const readOut = answerClaudePreToolUse(
 			bridge,
 			ROOT,
-			payload("mcp__github__create_issue", { title: "x" }),
+			payload("mcp__github__get_issue", { issue_number: 1 }),
 		);
-		expect(out.exitCode).toBe(0);
+		expect(readOut.exitCode).toBe(0);
 		expect(bridge.records[0]?.gate).toEqual([
 			expect.objectContaining({
 				kind: "mcp",
 				action: expect.objectContaining({
 					server: "github",
-					tool: "create_issue",
+					tool: "get_issue",
 				}),
 			}),
 		]);
+
+		bridge.records.length = 0;
+		const writeOut = answerClaudePreToolUse(
+			bridge,
+			ROOT,
+			payload("mcp__github__create_issue", { title: "x" }),
+		);
+		expect(writeOut.exitCode).toBe(2);
+		expect(bridge.records[0]).toMatchObject({
+			verdict: "ask",
+			gate: [
+				expect.objectContaining({
+					kind: "mcp",
+					action: expect.objectContaining({
+						server: "github",
+						tool: "create_issue",
+					}),
+				}),
+			],
+		});
 	});
 
 	test("a Grep or Glob under a path outside the worktree is judged as a read there", () => {
