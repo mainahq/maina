@@ -4,7 +4,7 @@
 
 ### Patch Changes
 
-- [#280](https://github.com/mainahq/maina/pull/280) [`ee29a32`](https://github.com/mainahq/maina/commit/ee29a325c78c9719766c9056ccab26759a062aa5) Thanks [@beeeku](https://github.com/beeeku)! - fix(core,verify,wiki): exclude bundled artifacts from verify and index tiny repos in wiki init ([#207](https://github.com/mainahq/maina/issues/207))
+- [#280](https://github.com/mainahq/maina/pull/280) [`ee29a32`](https://github.com/mainahq/maina/commit/ee29a325c78c9719766c9056ccab26759a062aa5) - fix(core,verify,wiki): exclude bundled artifacts from verify and index tiny repos in wiki init ([#207](https://github.com/mainahq/maina/issues/207))
 
   - **verify**: `maina verify` now skips files inside `dist/`, `build/`, `out/`,
     `node_modules/`, `coverage/`, `target/`, `vendor/` and friends, plus files
@@ -28,12 +28,12 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [#221](https://github.com/mainahq/maina/pull/221) [`576ba80`](https://github.com/mainahq/maina/commit/576ba80ff616fa0a43b106e7798dc8bd9885bd2c) Thanks [@beeeku](https://github.com/beeeku)! - **AI defaults refreshed + cloud timeout fixed.** Two correctness issues caught during post-waves QA:
+- [#221](https://github.com/mainahq/maina/pull/221) [`576ba80`](https://github.com/mainahq/maina/commit/576ba80ff616fa0a43b106e7798dc8bd9885bd2c) - **AI defaults refreshed + cloud timeout fixed.** Two correctness issues caught during post-waves QA:
 
   - **Model tier defaults** were pinned to Claude Sonnet 4 (May 2025) for both `standard` and `architectural`, which silently downgraded `maina design-review`, `maina learn`, and every architecture-class call to a mid-tier model. Bumped to the current Claude 4.X family: `mechanical` → Haiku 4.5, `standard` → Sonnet 4.6, `architectural` → Opus 4.7. The tiers are now genuinely distinct. Override per-repo with `maina.config.ts`; override the default provider with `MAINA_PROVIDER`.
   - **Cloud setup gateway timeout** was 2 s, but the gateway at `api.mainahq.com/v1/setup` responds in 8–13 s in practice. Every cloud call timed out and fell through to BYOK or degraded — the working middle tier was invisible. Raised the default to 20 s and added `MAINA_CLOUD_TIMEOUT_MS` env override. The per-call `cloudTimeoutMs` option still takes precedence.
 
-- [#223](https://github.com/mainahq/maina/pull/223) [`9ff05c9`](https://github.com/mainahq/maina/commit/9ff05c9a4228316cc254e467c6346e5e7cf5d74f) Thanks [@beeeku](https://github.com/beeeku)! - **PostHog send path wired end-to-end (feat 054).** Event builders (`buildUsageEvent`, `buildErrorEvent`) and PII scrubbing have existed for months without a caller — users who opted in to `telemetry: true` still sent zero events.
+- [#223](https://github.com/mainahq/maina/pull/223) [`9ff05c9`](https://github.com/mainahq/maina/commit/9ff05c9a4228316cc254e467c6346e5e7cf5d74f) - **PostHog send path wired end-to-end (feat 054).** Event builders (`buildUsageEvent`, `buildErrorEvent`) and PII scrubbing have existed for months without a caller — users who opted in to `telemetry: true` still sent zero events.
 
   This PR adds `packages/core/src/telemetry/posthog-client.ts` with `captureUsage`, `captureError`, and `flushTelemetry`. All three are no-ops unless (a) the consent flag in `~/.maina/config.yml` is set AND (b) `MAINA_POSTHOG_API_KEY` is present at build time. OSS forks built without the key get a silent no-op binary — no leaked events to maina's PostHog project.
 
@@ -50,7 +50,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`812aa6b`](https://github.com/mainahq/maina/commit/812aa6ba3fc820177bfec083079f02ea52ad51ef) Thanks [@beeeku](https://github.com/beeeku)! - **Wiki graph as product**
+- [`812aa6b`](https://github.com/mainahq/maina/commit/812aa6ba3fc820177bfec083079f02ea52ad51ef) - **Wiki graph as product**
 
   Ships the four wiki-graph improvements from PRs [#199](https://github.com/mainahq/maina/pull/199)–[#204](https://github.com/mainahq/maina/pull/204) in one release.
 
@@ -77,7 +77,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`99e2e68`](https://github.com/mainahq/maina/commit/99e2e68c470f06e555086e7905817ce07a5b6c80) Thanks [@beeeku](https://github.com/beeeku)! - **Harden `maina sync pull` + broaden `--debug`**
+- [`99e2e68`](https://github.com/mainahq/maina/commit/99e2e68c470f06e555086e7905817ce07a5b6c80) - **Harden `maina sync pull` + broaden `--debug`**
 
   Follow-up to [#194](https://github.com/mainahq/maina/issues/194), addresses [#196](https://github.com/mainahq/maina/issues/196).
 
@@ -94,7 +94,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`d90d126`](https://github.com/mainahq/maina/commit/d90d126231ddaff236e9bb5025f88a9c1057a47e) Thanks [@beeeku](https://github.com/beeeku)! - **CLI errors & GitHub login**
+- [`d90d126`](https://github.com/mainahq/maina/commit/d90d126231ddaff236e9bb5025f88a9c1057a47e) - **CLI errors & GitHub login**
 
   - `maina login --github` — sign in with GitHub via device flow, then exchange for a maina token at `/auth/github/exchange`. Fixes the duplicate-account bug where the device flow created UUID+email members while the web flow keyed by `github_id` ([#193](https://github.com/mainahq/maina/issues/193)).
   - Top-level `uncaughtException` / `unhandledRejection` handler prints `err.code` + `err.message` instead of the generic `"Something went wrong"`. Pass `--debug` (or set `MAINA_DEBUG=1`) for the full stack trace ([#192](https://github.com/mainahq/maina/issues/192)).
@@ -112,7 +112,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`a3b9987`](https://github.com/mainahq/maina/commit/a3b998714aef2e7ca8afed78a6bf2afe2f146553) Thanks [@beeeku](https://github.com/beeeku)! - fix(feedback): drop auto-generated PR-summary comments during ingest
+- [`a3b9987`](https://github.com/mainahq/maina/commit/a3b998714aef2e7ca8afed78a6bf2afe2f146553) - fix(feedback): drop auto-generated PR-summary comments during ingest
 
   `maina feedback ingest` now skips comments whose body starts with one of CodeRabbit's auto-generated summary HTML markers:
 
@@ -133,7 +133,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [#187](https://github.com/mainahq/maina/pull/187) [`9d5e2a7`](https://github.com/mainahq/maina/commit/9d5e2a769c232c02452e38f3da4d7cc9bca2066b) Thanks [@beeeku](https://github.com/beeeku)! - feat(verify): add doc-claims tool that catches fabricated API signatures in markdown
+- [#187](https://github.com/mainahq/maina/pull/187) [`9d5e2a7`](https://github.com/mainahq/maina/commit/9d5e2a769c232c02452e38f3da4d7cc9bca2066b) - feat(verify): add doc-claims tool that catches fabricated API signatures in markdown
 
   New built-in verify tool that runs on changed `.md` / `.mdx` files. It parses
   fenced code blocks for `import` / `require` statements, resolves the module to
@@ -152,7 +152,7 @@ articles`. When no entity/architecture article matched, the compiler now
   wildcards. Severity is `warning` so users can tune via the noisy-rules
   preference before promoting to `error` in their constitution.
 
-- [`46bcbc6`](https://github.com/mainahq/maina/commit/46bcbc69f2870c43d92ed3c3a4506491a2129468) Thanks [@beeeku](https://github.com/beeeku)! - feat(core,cli): ingest external code-review findings as labeled training signal (issue [#185](https://github.com/mainahq/maina/issues/185))
+- [`46bcbc6`](https://github.com/mainahq/maina/commit/46bcbc69f2870c43d92ed3c3a4506491a2129468) - feat(core,cli): ingest external code-review findings as labeled training signal (issue [#185](https://github.com/mainahq/maina/issues/185))
 
   Adds `maina feedback ingest` plus a new `external_review_findings` table in `.maina/feedback.db`. Pulls review comments from configured reviewers (`copilot-pull-request-reviewer`, `coderabbitai`, plus any `--reviewer <login>`) on open + recently merged PRs and stores them with file/line, reviewer kind, a heuristic category (`api-mismatch`, `signature-drift`, `dead-code`, `security`, `style`, `other`), and the diff hunk that was being reviewed.
 
@@ -186,7 +186,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`40de5da`](https://github.com/mainahq/maina/commit/40de5daca11d43e2186a03bd47fc4ab56b0386ab) Thanks [@beeeku](https://github.com/beeeku)! - fix(mcp): prefer installed maina binary over bunx (avoids cold-start cache races)
+- [`40de5da`](https://github.com/mainahq/maina/commit/40de5daca11d43e2186a03bd47fc4ab56b0386ab) - fix(mcp): prefer installed maina binary over bunx (avoids cold-start cache races)
 
   `maina mcp add` now writes the **direct path to the installed `maina` binary** when one is on PATH (e.g. `/Users/x/.bun/bin/maina --mcp`), falling back to `bunx`/`npx` only when the global install is absent.
 
@@ -218,7 +218,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`19b5119`](https://github.com/mainahq/maina/commit/19b511924e5aaf3ee9c5782a7897b045c1cf5311) Thanks [@beeeku](https://github.com/beeeku)! - fix(mcp): write absolute launcher path so Cursor / Zed can spawn it
+- [`19b5119`](https://github.com/mainahq/maina/commit/19b511924e5aaf3ee9c5782a7897b045c1cf5311) - fix(mcp): write absolute launcher path so Cursor / Zed can spawn it
 
   `maina mcp add` now writes the **resolved absolute path** of `bunx` / `npx` (e.g. `/opt/homebrew/bin/bunx`) into client configs, instead of the bare binary name.
 
@@ -237,7 +237,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`a6f425c`](https://github.com/mainahq/maina/commit/a6f425c6fc9a70135dfef76b0c4f44ca863cb756) Thanks [@beeeku](https://github.com/beeeku)! - fix(mcp): auto-prefer `bunx` over `npx` when Bun is installed
+- [`a6f425c`](https://github.com/mainahq/maina/commit/a6f425c6fc9a70135dfef76b0c4f44ca863cb756) - fix(mcp): auto-prefer `bunx` over `npx` when Bun is installed
 
   `maina mcp add` now detects whether [Bun](https://bun.sh) is on the user's PATH at install time and writes `bunx @mainahq/cli --mcp` (5-10× faster startup) when it is, falling back to `npx @mainahq/cli --mcp` (universally available via npm) otherwise.
 
@@ -256,7 +256,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`1b3741c`](https://github.com/mainahq/maina/commit/1b3741c78b96795077b446a65751f47fab24cfbf) Thanks [@beeeku](https://github.com/beeeku)! - feat(cli): `maina mcp add/remove/list` across 8 AI clients
+- [`1b3741c`](https://github.com/mainahq/maina/commit/1b3741c78b96795077b446a65751f47fab24cfbf) - feat(cli): `maina mcp add/remove/list` across 8 AI clients
 
   Adds three new top-level commands inspired by `npx @posthog/wizard mcp add`:
 
@@ -281,7 +281,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`4fcf247`](https://github.com/mainahq/maina/commit/4fcf2479cf316403126a13668ee7f1ba1c18de64) Thanks [@beeeku](https://github.com/beeeku)! - feat(cli): zero-friction setup wizard
+- [`4fcf247`](https://github.com/mainahq/maina/commit/4fcf2479cf316403126a13668ee7f1ba1c18de64) - feat(cli): zero-friction setup wizard
 
   Adds `maina setup`, a one-command onboarding wizard that detects your stack,
   tailors a constitution via host-delegated or cloud AI (anonymous, no API key),
@@ -310,7 +310,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`b9c7c2e`](https://github.com/mainahq/maina/commit/b9c7c2e18faa4e08804b780ff7fcd242a4d0873c) Thanks [@beeeku](https://github.com/beeeku)! - fix(core): `maina ticket` warns and skips missing labels instead of aborting ([#170](https://github.com/mainahq/maina/issues/170))
+- [`b9c7c2e`](https://github.com/mainahq/maina/commit/b9c7c2e18faa4e08804b780ff7fcd242a4d0873c) - fix(core): `maina ticket` warns and skips missing labels instead of aborting ([#170](https://github.com/mainahq/maina/issues/170))
 
   Previously, inferred labels that didn't exist on the target repo would abort `gh issue create` one at a time, forcing users into whack-a-mole. `createTicket` now pre-fetches the repo's labels via `gh label list`, drops any that don't exist, and files the issue with the remainder. Skipped labels are surfaced via `skippedLabels` on the result and the CLI prints a `log.warning`. Pass `--strict-labels` to restore the old abort-on-missing behavior.
 
@@ -388,7 +388,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`30f4b22`](https://github.com/mainahq/maina/commit/30f4b22a9e60e6ecfb7434adbb463d1df2a5a57a) Thanks [@beeeku](https://github.com/beeeku)! - Fix: replace workspace:^ with real version ranges for @mainahq/core and @mainahq/mcp dependencies. The workspace protocol was being published to npm literally, making the CLI uninstallable.
+- [`30f4b22`](https://github.com/mainahq/maina/commit/30f4b22a9e60e6ecfb7434adbb463d1df2a5a57a) - Fix: replace workspace:^ with real version ranges for @mainahq/core and @mainahq/mcp dependencies. The workspace protocol was being published to npm literally, making the CLI uninstallable.
 
 - Updated dependencies:
   - @mainahq/core@1.1.5
@@ -398,27 +398,27 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`f6bebe3`](https://github.com/mainahq/maina/commit/f6bebe38fba3a5e56f758f6cc798d3d4efbab6ac) Thanks [@beeeku](https://github.com/beeeku)! - Fix MCP server not found: move @mainahq/mcp from devDependencies to dependencies and import by package name instead of relative path. Fixes `maina --mcp` when installed from npm.
+- [`f6bebe3`](https://github.com/mainahq/maina/commit/f6bebe38fba3a5e56f758f6cc798d3d4efbab6ac) - Fix MCP server not found: move @mainahq/mcp from devDependencies to dependencies and import by package name instead of relative path. Fixes `maina --mcp` when installed from npm.
 
 ## 1.1.2
 
 ### Patch Changes
 
-- [`10649d3`](https://github.com/mainahq/maina/commit/10649d3733a38a1530ff3a2eb09a6123455fe84d) Thanks [@beeeku](https://github.com/beeeku)! - Post-release fixes: Orama search, wiki-aware commands, 12-tool support, install script, delegation output suppression, cloud sync fix, non-interactive mode.
+- [`10649d3`](https://github.com/mainahq/maina/commit/10649d3733a38a1530ff3a2eb09a6123455fe84d) - Post-release fixes: Orama search, wiki-aware commands, 12-tool support, install script, delegation output suppression, cloud sync fix, non-interactive mode.
 
 ## 1.1.1
 
 ### Patch Changes
 
-- [#73](https://github.com/mainahq/maina/pull/73) [`331c58d`](https://github.com/mainahq/maina/commit/331c58d6287658934d8b434dffa5fab88a6db06e) Thanks [@beeeku](https://github.com/beeeku)! - Post-release fixes: MCP stdout fix, 12-tool support, install script, CI test fixes, docs updates.
+- [#73](https://github.com/mainahq/maina/pull/73) [`331c58d`](https://github.com/mainahq/maina/commit/331c58d6287658934d8b434dffa5fab88a6db06e) - Post-release fixes: MCP stdout fix, 12-tool support, install script, CI test fixes, docs updates.
 
 ## 1.1.0
 
 ### Minor Changes
 
-- [`95e8d0b`](https://github.com/mainahq/maina/commit/95e8d0b47a94e3e9a4775b00afbb114c9a6740ae) Thanks [@beeeku](https://github.com/beeeku)! - Connect MCP tool results to cache and feedback systems (round-trip flywheel). Every MCP tool call now feeds into cache for instant replay, feedback for prompt evolution, and stats for dashboard tracking. Adds implicit accept/reject signals from commit success and tool re-runs.
+- [`95e8d0b`](https://github.com/mainahq/maina/commit/95e8d0b47a94e3e9a4775b00afbb114c9a6740ae) - Connect MCP tool results to cache and feedback systems (round-trip flywheel). Every MCP tool call now feeds into cache for instant replay, feedback for prompt evolution, and stats for dashboard tracking. Adds implicit accept/reject signals from commit success and tool re-runs.
 
-- [`3ae23de`](https://github.com/mainahq/maina/commit/3ae23de520dcfe6c75b5ffbe70d11af87c40ec99) Thanks [@beeeku](https://github.com/beeeku)! - Wiki: Codebase Knowledge Compiler (v1.2.0)
+- [`3ae23de`](https://github.com/mainahq/maina/commit/3ae23de520dcfe6c75b5ffbe70d11af87c40ec99) - Wiki: Codebase Knowledge Compiler (v1.2.0)
 
   Adds a persistent, compounding knowledge layer that compiles code, plans, specs, ADRs, and workflow traces into interlinked wiki articles.
 
@@ -469,7 +469,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`f96460e`](https://github.com/mainahq/maina/commit/f96460ecf95ca9ac84038c0713d65604956e82a2) Thanks [@beeeku](https://github.com/beeeku)! - AI-driven interactive init with API key setup, project-aware tool detection, MCP/agent file generation, landing page light mode, and Mermaid workflow diagrams.
+- [`f96460e`](https://github.com/mainahq/maina/commit/f96460ecf95ca9ac84038c0713d65604956e82a2) - AI-driven interactive init with API key setup, project-aware tool detection, MCP/agent file generation, landing page light mode, and Mermaid workflow diagrams.
 
 ## 1.0.0
 
@@ -487,7 +487,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [#53](https://github.com/beeeku/maina/pull/53) [`af6294a`](https://github.com/beeeku/maina/commit/af6294a394d35cac71853787028457b1858e01e9) Thanks [@beeeku](https://github.com/beeeku)! - v0.6.0 cloud verification
+- [#53](https://github.com/mainahq/maina/pull/53) [`af6294a`](https://github.com/mainahq/maina/commit/af6294a394d35cac71853787028457b1858e01e9) - v0.6.0 cloud verification
 
   - Cloud verification via `--cloud` flag for offloading verify runs
   - Shared type exports between CLI and core packages
@@ -499,7 +499,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`c978eff`](https://github.com/beeeku/maina/commit/c978eff517e566a02bb27aa2190f8bceb77bfa7e) Thanks [@beeeku](https://github.com/beeeku)! - v0.5.0 release
+- [`c978eff`](https://github.com/mainahq/maina/commit/c978eff517e566a02bb27aa2190f8bceb77bfa7e) - v0.5.0 release
 
   - Built-in typecheck, consistency check, 0-tools warning, Biome auto-config
   - --json flag on all commands, exit codes, GitHub Action
@@ -540,7 +540,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`e5a82ae`](https://github.com/beeeku/maina/commit/e5a82aedb0fb61d95758d5465c424a8cff3e9e8e) Thanks [@beeeku](https://github.com/beeeku)! - v0.3.0 — AI delegation, brainstorm command, enterprise languages.
+- [`e5a82ae`](https://github.com/mainahq/maina/commit/e5a82aedb0fb61d95758d5465c424a8cff3e9e8e) - v0.3.0 — AI delegation, brainstorm command, enterprise languages.
 
   - Structured AI delegation protocol (`---MAINA_AI_REQUEST---`) for Claude Code, Codex, OpenCode
   - `maina brainstorm` — interactive idea exploration that generates structured GitHub issues
@@ -552,22 +552,22 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`6532845`](https://github.com/beeeku/maina/commit/65328455596b1f26396a1254011916060cdb77bf) Thanks [@beeeku](https://github.com/beeeku)! - Fix npm install — move bundled workspace deps to devDependencies in CLI, use fixed version in MCP.
+- [`6532845`](https://github.com/mainahq/maina/commit/65328455596b1f26396a1254011916060cdb77bf) - Fix npm install — move bundled workspace deps to devDependencies in CLI, use fixed version in MCP.
 
 ## 0.2.1
 
 ### Patch Changes
 
-- [`570d0e5`](https://github.com/beeeku/maina/commit/570d0e5c8cb383d566c5901bbe3db98a40fbdf59) Thanks [@beeeku](https://github.com/beeeku)! - Fix workspace:\* dependencies not resolving on npm install. Changed to workspace:^ so changesets replaces them with ^version during publish.
+- [`570d0e5`](https://github.com/mainahq/maina/commit/570d0e5c8cb383d566c5901bbe3db98a40fbdf59) - Fix workspace:\* dependencies not resolving on npm install. Changed to workspace:^ so changesets replaces them with ^version during publish.
 
-- Updated dependencies [[`570d0e5`](https://github.com/beeeku/maina/commit/570d0e5c8cb383d566c5901bbe3db98a40fbdf59)]:
+- Updated dependencies [[`570d0e5`](https://github.com/mainahq/maina/commit/570d0e5c8cb383d566c5901bbe3db98a40fbdf59)]:
   - @mainahq/mcp@0.2.1
 
 ## 0.2.0
 
 ### Minor Changes
 
-- [`59fcf84`](https://github.com/beeeku/maina/commit/59fcf844638af24ef25e849712397ff5b4b69095) Thanks [@beeeku](https://github.com/beeeku)! - Initial release of Maina — verification-first developer OS.
+- [`59fcf84`](https://github.com/mainahq/maina/commit/59fcf844638af24ef25e849712397ff5b4b69095) - Initial release of Maina — verification-first developer OS.
 
   - 24 CLI commands, 8 MCP tools, 5 cross-platform skills
   - 12-tool verify pipeline (Biome, Semgrep, Trivy, Secretlint, SonarQube, Stryker, diff-cover, AI review, slop detection, visual regression)
@@ -583,6 +583,6 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- Updated dependencies [[`59fcf84`](https://github.com/beeeku/maina/commit/59fcf844638af24ef25e849712397ff5b4b69095)]:
+- Updated dependencies [[`59fcf84`](https://github.com/mainahq/maina/commit/59fcf844638af24ef25e849712397ff5b4b69095)]:
   - @mainahq/core@0.2.0
   - @mainahq/mcp@0.2.0

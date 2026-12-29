@@ -786,21 +786,13 @@ describe("receipt", () => {
 		confidence: 1,
 	};
 
-	test("the receipt contains the triage decision, covered by its hash", async () => {
+	test("buildReceipt keeps non-v1 triage and realProbability out of the v1 receipt", async () => {
 		const receipt = await receiptOf(stubPipeline({ triage }));
-		expect(receipt.triage).toEqual(triage);
+		expect("triage" in receipt).toBe(false);
+		expect("realProbability" in (receipt.checks[0]?.findings[0] ?? {})).toBe(
+			false,
+		);
 		expect(verifyReceipt(receipt).ok).toBe(true);
-
-		const tampered = { ...receipt, triage: { ...triage, needsReview: false } };
-		const verified = verifyReceipt(tampered);
-		expect(verified.ok).toBe(false);
-		if (verified.ok) return;
-		expect(verified.code).toBe("hash-mismatch");
-	});
-
-	test("each finding carries its realProbability, rounded to 4 places", async () => {
-		const receipt = await receiptOf(stubPipeline({ triage }));
-		expect(receipt.checks[0]?.findings[0]?.realProbability).toBe(0.1235);
 	});
 
 	test("a receipt without triage has no triage field", async () => {
@@ -809,28 +801,28 @@ describe("receipt", () => {
 		expect(verifyReceipt(receipt).ok).toBe(true);
 	});
 
-	test("verifyReceipt rejects a malformed triage or realProbability", async () => {
+	test("verifyReceipt rejects non-v1 triage or realProbability fields", async () => {
 		const receipt = await receiptOf(stubPipeline({ triage }));
-		const badTriage = verifyReceipt({
+		const withTriage = verifyReceipt({
 			...receipt,
-			triage: { ...triage, confidence: 2 },
+			triage,
 		});
-		expect(badTriage.ok).toBe(false);
-		if (!badTriage.ok) expect(badTriage.code).toBe("invalid-field");
+		expect(withTriage.ok).toBe(false);
+		if (!withTriage.ok) expect(withTriage.code).toBe("invalid-field");
 
 		const [check] = receipt.checks;
 		if (check === undefined) throw new Error("no check");
-		const badFinding = verifyReceipt({
+		const withProb = verifyReceipt({
 			...receipt,
 			checks: [
 				{
 					...check,
-					findings: check.findings.map((f) => ({ ...f, realProbability: -1 })),
+					findings: check.findings.map((f) => ({ ...f, realProbability: 0.5 })),
 				},
 			],
 		});
-		expect(badFinding.ok).toBe(false);
-		if (!badFinding.ok) expect(badFinding.code).toBe("invalid-field");
+		expect(withProb.ok).toBe(false);
+		if (!withProb.ok) expect(withProb.code).toBe("invalid-field");
 	});
 });
 

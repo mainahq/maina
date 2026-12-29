@@ -271,15 +271,68 @@ const shellQuote = (word: string): string =>
 const isWords = (value: unknown): value is readonly string[] =>
 	Array.isArray(value) && value.every((w) => typeof w === "string");
 
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** OS env names that cannot be shell-prefixed (e.g. Windows `ProgramFiles(x86)`), still safe to skip without failing closed. */
+const NON_POSIX_ENV_NAME = /^[A-Za-z0-9_().-]+$/;
+
+type ParsedEnv = Readonly<{
+	prefixes: readonly string[];
+	names: readonly string[];
+}>;
+
+function readEnv(env: unknown): ParsedEnv | undefined {
+	if (env === undefined || env === null) return { prefixes: [], names: [] };
+	const entries: [string, unknown][] = [];
+	if (Array.isArray(env)) {
+		for (const entry of env) {
+			if (!isRecord(entry) || typeof entry.name !== "string") return undefined;
+			entries.push([entry.name, entry.value]);
+		}
+	} else if (isRecord(env)) {
+		entries.push(...Object.entries(env));
+	} else {
+		return undefined;
+	}
+	const prefixes: string[] = [];
+	const names: string[] = [];
+	for (const [name, value] of entries) {
+		if (typeof value !== "string") return undefined;
+		if (ENV_NAME.test(name)) {
+			prefixes.push(`${name}=${shellQuote(value)}`);
+			names.push(name);
+		} else if (NON_POSIX_ENV_NAME.test(name)) {
+			names.push(name);
+		} else {
+			return undefined;
+		}
+	}
+	return { prefixes, names };
+}
+
 /** The command line of an execute call: a string, or argv quoted back. */
-function commandOf(input: Payload): string | undefined {
-	const { command, args } = input;
+function commandOf(
+	input: Payload,
+	includeEnvValues = true,
+): string | undefined {
+	const { command, args, env } = input;
+	const parsedEnv = readEnv(env);
+	if (parsedEnv === undefined) return undefined;
+	const envPrefix = includeEnvValues
+		? parsedEnv.prefixes
+		: parsedEnv.names.length > 0
+			? [`[env: ${parsedEnv.names.join(", ")}]`]
+			: [];
 	const extra = isWords(args) ? args.map(shellQuote) : [];
 	if (typeof command === "string") {
-		return text([command, ...extra].join(" ").trim());
+		const base = text([command, ...extra].join(" ").trim());
+		return base === undefined
+			? undefined
+			: envPrefix.length > 0
+				? [...envPrefix, base].join(" ")
+				: base;
 	}
 	if (isWords(command) && command.length > 0) {
-		return text([...command.map(shellQuote), ...extra].join(" "));
+		return text([...envPrefix, ...command.map(shellQuote), ...extra].join(" "));
 	}
 	return undefined;
 }
@@ -307,7 +360,11 @@ function isInside(root: string, path: string): boolean {
 
 const MCP_NAME = /^mcp__(.+?)__(.+)$/;
 
-function gateOf(call: ToolCallState, ctx: NormaliseContext): Gated {
+function gateOf(
+	call: ToolCallState,
+	ctx: NormaliseContext,
+	includeEnvValues = true,
+): Gated {
 	const base = {
 		host: ctx.host,
 		sessionId: ctx.sessionId,
@@ -329,7 +386,7 @@ function gateOf(call: ToolCallState, ctx: NormaliseContext): Gated {
 
 	switch (call.kind) {
 		case "execute": {
-			const command = commandOf(input);
+			const command = commandOf(input, includeEnvValues);
 			if (command === undefined) return { gate: [], opaque: true };
 			const cwd = text(input.cwd);
 			const action = cwd === undefined ? { command } : { command, cwd };
@@ -486,6 +543,21 @@ export function gateEvents(
 	ctx: NormaliseContext,
 ): Readonly<{ gate: readonly GateEvent[]; opaque: boolean }> {
 	return gateOf(mergeToolCall(undefined, update), ctx);
+}
+
+/**
+ * Redacts `env` values down to variable names for permission logging so secrets
+ * in `terminal/create` are judged with values but never logged in plaintext.
+ */
+export function gateEventsForLog(
+	call: ToolCallUpdate | ToolCallState,
+	ctx: NormaliseContext,
+): readonly GateEvent[] {
+	const merged =
+		"locations" in call && "diffs" in call
+			? call
+			: mergeToolCall(undefined, call);
+	return gateOf(merged, ctx, false).gate;
 }
 
 const PREFERENCE: Readonly<Record<Verdict, readonly PermissionOptionKind[]>> = {

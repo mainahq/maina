@@ -993,4 +993,45 @@ describe("VerifyPipeline blast radius", () => {
 		expect(proc.calls().filter((c) => c.argv[0] === "bun")).toEqual([]);
 		expect(result.tools.find((t) => t.tool === "tests")).toBeUndefined();
 	});
+
+	it("treats an unavailable syntax guard diagnostic as skipped/fallback rather than passed", async () => {
+		const brokenPath = join(ROOT, "src", "broken-crash.ts");
+		writeFileSync(brokenPath, "export const a = ;\n");
+		const unparsedPath = join(ROOT, "src", "notes.css");
+		writeFileSync(unparsedPath, "body { color: red; }\n");
+		mockSyntaxGuardResult = {
+			ok: false,
+			error: [
+				{
+					file: "",
+					line: 0,
+					column: 0,
+					message: "Failed to run biome: missing native binary",
+					severity: "error",
+				},
+			],
+		};
+		try {
+			const brokenRes = await runPipeline({
+				cwd: ROOT,
+				files: ["src/broken-crash.ts"],
+			});
+			expect(brokenRes.syntaxPassed).toBe(false);
+			expect(brokenRes.passed).toBe(false);
+			expect(brokenRes.status).toBe("failed");
+
+			const skippedRes = await runPipeline({
+				cwd: ROOT,
+				files: ["src/notes.css"],
+			});
+			expect(skippedRes.status).toBe("skipped");
+			expect(
+				skippedRes.tools.find((t) => t.tool === "biome")?.notice,
+			).toContain("missing native binary");
+		} finally {
+			mockSyntaxGuardResult = { ok: true, value: undefined };
+			rmSync(brokenPath, { force: true });
+			rmSync(unparsedPath, { force: true });
+		}
+	});
 });

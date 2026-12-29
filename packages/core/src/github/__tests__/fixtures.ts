@@ -49,11 +49,6 @@ export function sampleReceipt(overrides: Partial<Receipt> = {}): Receipt {
 		walkthrough: "Adds a bounded retry loop to the uploader.",
 		feedback: [],
 		retries: 0,
-		triage: {
-			decisionId: "diff.needs_review:1234",
-			needsReview: true,
-			confidence: 0.87,
-		},
 		...overrides,
 	};
 }
