@@ -509,9 +509,9 @@ export const FAQ = {
 export const HOME_FOOTER = {
 	cta: "Let your agents move fast. Keep the judgment.",
 	founder: {
-		initials: "BD",
-		lead: "I read every reply.",
-		body: " Tell me what your agents broke last week. Bikash Dash, founder",
+		initials: "MA",
+		lead: "We read every reply.",
+		body: " Tell us what your agents broke last week. The Maina team",
 	},
 	site: "Maina · mainahq.com",
 	email: "b@mainahq.com",
