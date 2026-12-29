@@ -313,7 +313,7 @@ function parseBiomeJsonText(output: string): BiomeJsonOutput | null {
 	}
 }
 
-export interface ParseBiomeOptions {
+interface ParseBiomeOptions {
 	readonly ignoreLintRules?: boolean | ((filePath: string) => boolean);
 }
 
