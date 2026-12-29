@@ -39,23 +39,6 @@ describe("renderReceiptComment", () => {
 		expect(md).not.toMatch(/\b(0 findings?|no issues? found|no errors?)\b/i);
 	});
 
-	test("shows the triage decision and its confidence", () => {
-		const md = renderReceiptComment(sampleCommentReceipt(), {
-			discoveryLine: false,
-		});
-		expect(md).toContain("deep review");
-		expect(md).toContain("87%");
-
-		const light = renderReceiptComment(
-			sampleCommentReceipt({
-				triage: { decisionId: "x", needsReview: false, confidence: 0.93 },
-			}),
-			{ discoveryLine: false },
-		);
-		expect(light).toContain("fast path");
-		expect(light).toContain("93%");
-	});
-
 	test("shows the gate counts and each override", () => {
 		const md = renderReceiptComment(sampleCommentReceipt(), {
 			discoveryLine: false,
@@ -96,11 +79,12 @@ describe("renderReceiptComment", () => {
 	});
 
 	test("renders a plain v1 receipt without the optional sections", () => {
-		const md = renderReceiptComment(sampleReceipt({ triage: undefined }), {
+		const md = renderReceiptComment(sampleReceipt(), {
 			discoveryLine: false,
 		});
 		expect(md).toContain("passed 2 of 3 checks");
-		expect(md).toContain("triage did not run");
+		expect(md).not.toContain("**Triage:**");
+		expect(md).not.toContain("triage did not run");
 		expect(md).not.toContain("Acceptance criteria");
 		expect(md).not.toContain("[Full receipt]");
 	});
