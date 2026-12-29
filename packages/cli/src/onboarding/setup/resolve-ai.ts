@@ -33,6 +33,7 @@ import type { StackContext } from "./context";
 import { loadUniversalPrompt } from "./prompts";
 import type { SetupDegradedReason } from "./recovery";
 import { renderFileLayoutSection, renderWorkflowSection } from "./tailor";
+import { isTelemetryKillSwitchActive } from "./telemetry";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -92,6 +93,12 @@ interface ResolveAIOptions {
 	adoptedRules?: Rule[];
 	/** Rules surfaced by the deterministic scanners (lint-config, git-log, ...). */
 	scannedRules?: Rule[];
+	/** CLI telemetry flag (`false` disables the hosted setup tier). */
+	telemetry?: boolean;
+	/** Explicit opt-in to call the hosted setup tier when no confirmation hook is supplied. */
+	allowCloud?: boolean;
+	/** Interactive consent callback for calling the hosted setup tier. */
+	confirmCloud?: () => Promise<boolean>;
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -195,52 +202,12 @@ export async function resolveSetupAI(
 		};
 	}
 
-	// ── 2. Cloud (anonymous proxy) ─────────────────────────────────────────────
-	if (wantTier("cloud")) {
-		attempted.push("cloud");
-		const cloudResult = await runCloudTier(opts, prompt, stackString);
-		if (cloudResult.kind === "ok") {
-			return {
-				source: "cloud",
-				text: cloudResult.text,
-				metadata: {
-					source: "cloud",
-					attemptedSources: [...attempted],
-					durationMs: Date.now() - start,
-					usage: cloudResult.usage,
-				},
-			};
-		}
-		// Capture cloud-side hints. Rate-limit always wins (it has retry info).
-		// Generic cloud errors do not overwrite an earlier `host_unavailable`
-		// hint because host was the preferred tier — telling the user "cloud
-		// returned 500" when they are inside Claude Code hides the real story.
-		if (cloudResult.kind === "rate_limited") {
-			degradedHint = {
-				reason: "rate_limited",
-				reasonDetail: "http_429",
-				retryAt: cloudResult.retryAt,
-			};
-		} else if (!hostFailed) {
-			degradedHint = {
-				reason: "ai_unavailable",
-				reasonDetail: cloudResult.reason,
-			};
-		} else {
-			// Preserve host_unavailable reason, but append cloud error to detail
-			degradedHint = {
-				reason: "host_unavailable",
-				reasonDetail: `host_returned_null; cloud=${cloudResult.reason}`,
-			};
-		}
-	}
-
-	// ── 3. BYOK ───────────────────────────────────────────────────────────────
+	// ── 2. BYOK ───────────────────────────────────────────────────────────────
 	let byokAttempted = false;
 	if (wantTier("byok")) {
-		attempted.push("byok");
 		const apiKey = getApiKey(opts.env);
 		if (apiKey !== null || opts.byokGenerate !== undefined) {
+			attempted.push("byok");
 			byokAttempted = true;
 			const text = await runByokTier(opts, prompt);
 			if (text !== null) {
@@ -259,6 +226,59 @@ export async function resolveSetupAI(
 				reason: "byok_failed",
 				reasonDetail: "byok_empty_or_error",
 			};
+		}
+	}
+
+	// ── 3. Cloud (anonymous proxy, consent-gated) ────────────────────────────
+	if (
+		wantTier("cloud") &&
+		!isTelemetryKillSwitchActive({
+			env: opts.env,
+			cwd: opts.cwd,
+			flag: opts.telemetry,
+		})
+	) {
+		const approved =
+			opts.confirmCloud !== undefined
+				? await opts.confirmCloud()
+				: opts.allowCloud === true;
+		if (approved) {
+			attempted.push("cloud");
+			const cloudResult = await runCloudTier(opts, prompt, stackString);
+			if (cloudResult.kind === "ok") {
+				return {
+					source: "cloud",
+					text: cloudResult.text,
+					metadata: {
+						source: "cloud",
+						attemptedSources: [...attempted],
+						durationMs: Date.now() - start,
+						usage: cloudResult.usage,
+					},
+				};
+			}
+			// Capture cloud-side hints. Rate-limit always wins (it has retry info).
+			// Generic cloud errors do not overwrite an earlier `host_unavailable`
+			// hint because host was the preferred tier — telling the user "cloud
+			// returned 500" when they are inside Claude Code hides the real story.
+			if (cloudResult.kind === "rate_limited") {
+				degradedHint = {
+					reason: "rate_limited",
+					reasonDetail: "http_429",
+					retryAt: cloudResult.retryAt,
+				};
+			} else if (!hostFailed && degradedHint.reason === undefined) {
+				degradedHint = {
+					reason: "ai_unavailable",
+					reasonDetail: cloudResult.reason,
+				};
+			} else if (hostFailed) {
+				// Preserve host_unavailable reason, but append cloud error to detail
+				degradedHint = {
+					reason: "host_unavailable",
+					reasonDetail: `host_returned_null; cloud=${cloudResult.reason}`,
+				};
+			}
 		}
 	}
 
