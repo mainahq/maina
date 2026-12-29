@@ -1041,12 +1041,14 @@ describe("setupAction — cloud tier consent and opt-outs", () => {
 			mkdirSync(dirDecline, { recursive: true });
 			makeGitRepo(dirDecline);
 			let askedCount = 0;
+			let promptMessage = "";
 			const declineRes = await setupAction(
 				{ cwd: dirDecline },
 				{
 					...makeDeps({
-						confirm: async () => {
+						confirm: async (opts) => {
 							askedCount++;
+							promptMessage = opts.message;
 							return false;
 						},
 					}),
@@ -1054,6 +1056,9 @@ describe("setupAction — cloud tier consent and opt-outs", () => {
 				},
 			);
 			expect(askedCount).toBe(1);
+			expect(promptMessage).toContain("Send a repo summary");
+			expect(promptMessage).toContain("hashed device ID");
+			expect(promptMessage).not.toContain("anonymized");
 			expect(declineRes.aiSource).toBe("degraded");
 
 			const dirApprove = join(tmpdir(), `maina-approve-${Date.now()}`);
