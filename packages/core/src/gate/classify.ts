@@ -1787,7 +1787,10 @@ function isShellExecutingConfigKey(key: string): boolean {
 		GIT_EXTERNAL_PROGRAM_KEYS.has(lower) ||
 		lower.startsWith("alias.") ||
 		lower.startsWith("pager.") ||
-		/^credential\.[^.]+\.helper$/.test(lower)
+		(lower.startsWith("credential.") && lower.endsWith(".helper")) ||
+		/^diff\..+\.(?:command|textconv)$/.test(lower) ||
+		/^filter\..+\.clean$/.test(lower) ||
+		/^merge\..+\.driver$/.test(lower)
 	);
 }
 
@@ -1846,7 +1849,7 @@ function checkGitExternalProgramConfig(
 	}
 	if (
 		lower === "credential.helper" ||
-		/^credential\.[^.]+\.helper$/.test(lower)
+		(lower.startsWith("credential.") && lower.endsWith(".helper"))
 	) {
 		const trimmed = value.trimStart();
 		const cmd = trimmed.startsWith("!") ? trimmed.slice(1) : value;
@@ -2023,7 +2026,7 @@ function gitConfigEnvAssignment(
 		if (value === null) ctx.out.add("shell.opaque");
 		else if (/core\.hookspath/i.test(value)) ctx.out.add("gate.self_override");
 		else if (
-			/(?:^|['"\s])(?:alias\.|pager\.|diff\.external\b|credential\.(?:[^=:\s'"]+\.)?helper\b|core\.(?:sshcommand|pager|editor|askpass|fsmonitor)\b|sequence\.editor\b)/i.test(
+			/(?:^|['"\s])(?:alias\.|pager\.|diff\.external\b|diff\.[^\s'"]+\.(?:command|textconv)\b|filter\.[^\s'"]+\.clean\b|merge\.[^\s'"]+\.driver\b|credential\.(?:[^\s'"]+\.)?helper\b|core\.(?:sshcommand|pager|editor|askpass|fsmonitor)\b|sequence\.editor\b)/i.test(
 				value,
 			)
 		) {
@@ -3504,12 +3507,14 @@ type GhApiRequest = Readonly<{
 	endpoints: readonly string[];
 	rawTargets: readonly string[];
 	fields: readonly string[];
+	hasInputFile: boolean;
 }>;
 
 function ghApiRequest(args: Argv): GhApiRequest {
 	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
 	let explicitMethod: string | undefined;
 	let hasBody = false;
+	let hasInputFile = false;
 	const endpoints: string[] = [];
 	const rawTargets: string[] = [];
 	const fields: string[] = [];
@@ -3539,8 +3544,10 @@ function ghApiRequest(args: Argv): GhApiRequest {
 			w === "--field" ||
 			w === "--input"
 		) {
-			if (w === "--input") hasBody = true;
-			else pushField(words[i + 1], i + 1);
+			if (w === "--input") {
+				hasBody = true;
+				hasInputFile = true;
+			} else pushField(words[i + 1], i + 1);
 			i++;
 			continue;
 		}
@@ -3551,6 +3558,7 @@ function ghApiRequest(args: Argv): GhApiRequest {
 		}
 		if (w.startsWith("--input=")) {
 			hasBody = true;
+			hasInputFile = true;
 			continue;
 		}
 		if (w.startsWith("-") && !w.startsWith("--") && w.length > 1) {
@@ -3588,7 +3596,7 @@ function ghApiRequest(args: Argv): GhApiRequest {
 	}
 
 	const method = (explicitMethod ?? (hasBody ? "POST" : "GET")).toUpperCase();
-	return { method, endpoints, rawTargets, fields };
+	return { method, endpoints, rawTargets, fields, hasInputFile };
 }
 
 /** `gh api -X DELETE repos/<owner>/<repo>`: `gh repo delete` through the REST API (#579). */
@@ -3644,12 +3652,17 @@ function hasForceField(fields: readonly string[]): boolean {
 	});
 }
 
-/** `gh api -X PATCH …/git/refs/heads/<protected> -F force=true`: force-push via REST API. */
+/** `gh api -X PATCH …/git/refs/heads/<protected>` with `-F force=true` or `--input`: force-push via REST API. */
 function ghApiForceUpdatesProtectedBranch(
 	req: GhApiRequest,
 	protectedBranches: readonly string[],
 ): boolean {
-	if (req.method !== "PATCH" || !hasForceField(req.fields)) return false;
+	if (
+		req.method !== "PATCH" ||
+		(!req.hasInputFile && !hasForceField(req.fields))
+	) {
+		return false;
+	}
 	for (const raw of req.rawTargets) {
 		if (/\/git\/refs?\/heads\//.test(raw)) return true;
 	}

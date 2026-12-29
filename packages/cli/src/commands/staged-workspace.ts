@@ -1,0 +1,286 @@
+import {
+	type Dirent,
+	existsSync,
+	lstatSync,
+	mkdtempSync,
+	readdirSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	unlinkSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { type ProcessPort, systemProcess } from "@mainahq/core";
+
+type StagedWorkspaceResult =
+	| Readonly<{
+			ok: true;
+			cwd: string;
+			cleanup: () => Promise<void>;
+	  }>
+	| Readonly<{
+			ok: false;
+			reason: string;
+	  }>;
+
+async function runGit(
+	processPort: ProcessPort,
+	cwd: string,
+	args: readonly string[],
+): Promise<{ ok: true; stdout: string } | { ok: false; detail: string }> {
+	const res = await processPort.spawn(["git", ...args], { cwd });
+	if (!res.ok) {
+		const detail =
+			res.error.kind === "timeout"
+				? `timed out after ${res.error.timeoutMs}ms`
+				: res.error.message;
+		return {
+			ok: false,
+			detail,
+		};
+	}
+	if (res.value.exitCode !== 0) {
+		return {
+			ok: false,
+			detail:
+				res.value.stderr.trim() ||
+				res.value.stdout.trim() ||
+				`exit code ${res.value.exitCode}`,
+		};
+	}
+	return { ok: true, stdout: res.value.stdout };
+}
+
+const SKIP_SCAN_DIRS: ReadonlySet<string> = new Set([
+	".git",
+	".maina",
+	".next",
+	".turbo",
+	".cache",
+	"dist",
+	"build",
+	"coverage",
+]);
+
+function linkSingleNodeModules(
+	sourceModules: string,
+	targetModules: string,
+): string | null {
+	if (!existsSync(sourceModules) || existsSync(targetModules)) return null;
+	if (!existsSync(dirname(targetModules))) return null;
+	try {
+		symlinkSync(
+			sourceModules,
+			targetModules,
+			process.platform === "win32" ? "junction" : "dir",
+		);
+		return targetModules;
+	} catch {
+		return null;
+	}
+}
+
+function linkAllNodeModules(
+	repoRoot: string,
+	tempRoot: string,
+): readonly string[] {
+	const linked: string[] = [];
+	const visit = (dir: string, rel: string): void => {
+		let entries: Dirent[];
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+			if (entry.name === "node_modules") {
+				const sourceModules = join(dir, "node_modules");
+				const targetModules = rel
+					? join(tempRoot, rel, "node_modules")
+					: join(tempRoot, "node_modules");
+				const link = linkSingleNodeModules(sourceModules, targetModules);
+				if (link !== null) linked.push(link);
+				continue;
+			}
+			if (SKIP_SCAN_DIRS.has(entry.name)) continue;
+			const nextDir = join(dir, entry.name);
+			const nextRel = rel ? join(rel, entry.name) : entry.name;
+			if (existsSync(join(tempRoot, nextRel))) {
+				visit(nextDir, nextRel);
+			}
+		}
+	};
+	visit(repoRoot, "");
+	return linked;
+}
+
+function unlinkIfPresent(path: string | null): void {
+	if (!path) return;
+	try {
+		const stat = lstatSync(path);
+		if (stat.isSymbolicLink()) {
+			unlinkSync(path);
+		}
+	} catch {
+		// best effort
+	}
+}
+
+/**
+ * Ensures verification inspects staged index contents rather than divergent
+ * working-tree files. When every staged file matches disk, returns `cwd`
+ * directly; when any staged file differs on disk, checks out the staged index
+ * into a temporary directory/worktree for the duration of verification.
+ */
+export async function prepareStagedWorkspace(
+	cwd: string,
+	stagedFiles: readonly string[],
+	processPort: ProcessPort = systemProcess,
+): Promise<StagedWorkspaceResult> {
+	const diff = await runGit(processPort, cwd, ["diff", "--name-only", "-z"]);
+	if (!diff.ok) {
+		return {
+			ok: false,
+			reason: `Cannot compare staged and working-tree files: ${diff.detail}`,
+		};
+	}
+
+	const dirty = new Set(diff.stdout.split("\0").filter((p) => p.length > 0));
+	const hasDrift = stagedFiles.some((f) => dirty.has(f));
+	if (!hasDrift) {
+		return { ok: true, cwd, cleanup: async () => {} };
+	}
+
+	const topRes = await runGit(processPort, cwd, [
+		"rev-parse",
+		"--show-toplevel",
+	]);
+	if (!topRes.ok) {
+		return {
+			ok: false,
+			reason: `Cannot resolve repository root for staged verification: ${topRes.detail}`,
+		};
+	}
+	const repoRoot = topRes.stdout.trim();
+
+	const treeRes = await runGit(processPort, cwd, ["write-tree"]);
+	if (!treeRes.ok) {
+		return {
+			ok: false,
+			reason: `Cannot snapshot staged index for verification: ${treeRes.detail}`,
+		};
+	}
+	const treeSha = treeRes.stdout.trim();
+
+	const rawTemp = mkdtempSync(join(tmpdir(), "maina-staged-"));
+	const tempRoot = realpathSync(rawTemp);
+	const headRes = await runGit(processPort, repoRoot, [
+		"rev-parse",
+		"--verify",
+		"HEAD",
+	]);
+	const hasHead = headRes.ok;
+
+	let linkedModules: readonly string[] = [];
+	let worktreeAdded = false;
+
+	const cleanup = async (): Promise<void> => {
+		for (const modPath of linkedModules) {
+			unlinkIfPresent(modPath);
+		}
+		if (worktreeAdded) {
+			await runGit(processPort, repoRoot, [
+				"worktree",
+				"remove",
+				"--force",
+				tempRoot,
+			]);
+		}
+		try {
+			rmSync(tempRoot, { recursive: true, force: true });
+		} catch {
+			// best effort on Windows temp locks
+		}
+	};
+
+	try {
+		if (hasHead) {
+			const wtAdd = await runGit(processPort, repoRoot, [
+				"worktree",
+				"add",
+				"--detach",
+				"--no-checkout",
+				tempRoot,
+				"HEAD",
+			]);
+			if (!wtAdd.ok) {
+				await cleanup();
+				return {
+					ok: false,
+					reason: `Cannot create temporary staged worktree: ${wtAdd.detail}`,
+				};
+			}
+			worktreeAdded = true;
+
+			const readTree = await runGit(processPort, tempRoot, [
+				"read-tree",
+				treeSha,
+			]);
+			if (!readTree.ok) {
+				await cleanup();
+				return {
+					ok: false,
+					reason: `Cannot populate staged tree for verification: ${readTree.detail}`,
+				};
+			}
+
+			const checkout = await runGit(processPort, tempRoot, [
+				"checkout-index",
+				"--all",
+				"--force",
+			]);
+			if (!checkout.ok) {
+				await cleanup();
+				return {
+					ok: false,
+					reason: `Cannot check out staged files for verification: ${checkout.detail}`,
+				};
+			}
+		} else {
+			// Unborn repository (no HEAD yet): extract the staged index directly.
+			const checkout = await runGit(processPort, repoRoot, [
+				"--work-tree",
+				tempRoot,
+				"checkout-index",
+				"--all",
+				"--force",
+			]);
+			if (!checkout.ok) {
+				await cleanup();
+				return {
+					ok: false,
+					reason: `Cannot check out staged files for verification: ${checkout.detail}`,
+				};
+			}
+		}
+
+		linkedModules = linkAllNodeModules(repoRoot, tempRoot);
+		const sub = relative(realpathSync(repoRoot), realpathSync(cwd));
+		const verifyCwd =
+			sub && !sub.startsWith("..") ? join(tempRoot, sub) : tempRoot;
+
+		return {
+			ok: true,
+			cwd: verifyCwd,
+			cleanup,
+		};
+	} catch (err) {
+		await cleanup();
+		return {
+			ok: false,
+			reason: `Cannot prepare staged verification workspace: ${err instanceof Error ? err.message : String(err)}`,
+		};
+	}
+}
