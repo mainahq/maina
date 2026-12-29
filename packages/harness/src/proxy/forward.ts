@@ -41,6 +41,7 @@ import type { Verdict } from "@mainahq/core";
 import {
 	chooseOption,
 	gateEvents,
+	gateEventsForLog,
 	INITIAL_STATE,
 	type NormaliseContext,
 	type NormaliseState,
@@ -448,7 +449,16 @@ function gatePermission(
 	const { request } = normalised;
 	const judged = judgeActions(bridge, request.gate, request.opaque);
 	const next = withSession(state, { ...session, normalise: normalised.state });
-	const asked: Asked = { sessionId, host: ctx.host, request, judged };
+	const logRequest: PermissionRequest =
+		request.opaque || request.gate.length === 0
+			? request
+			: { ...request, gate: gateEventsForLog(request.call, ctx) };
+	const asked: Asked = {
+		sessionId,
+		host: ctx.host,
+		request: logRequest,
+		judged,
+	};
 
 	const gateAnswers = judged.verdict === "deny" || judged.verdict === "allow";
 	const optionId = gateAnswers
@@ -534,6 +544,7 @@ function clientCall(
 					command: params.command,
 					args: params.args,
 					...(cwd === undefined ? {} : { cwd }),
+					...(params.env == null ? {} : { env: params.env }),
 				},
 			};
 		}
@@ -592,13 +603,16 @@ function gateClientCall(
 	const judged = judgeActions(bridge, gate, opaque);
 	if (judged.verdict === "allow") return forward(state, "editor", line);
 
+	const logGate =
+		opaque || gate.length === 0 ? gate : gateEventsForLog(call, ctx);
+
 	if (judged.verdict === "deny") {
 		logPermission(bridge, {
 			source: "acp",
 			host: ctx.host,
 			sessionId,
 			toolCallId: call.toolCallId,
-			gate,
+			gate: logGate,
 			opaque,
 			...judged,
 			answer: "error",
@@ -643,7 +657,7 @@ function gateClientCall(
 			diffs: [],
 			...(call.rawInput === undefined ? {} : { rawInput: call.rawInput }),
 		},
-		gate,
+		gate: logGate,
 		opaque,
 		options: CLIENT_ASK_OPTIONS,
 	};
