@@ -737,7 +737,7 @@ export async function setupAction(
 				sp2.stop("No host AI or local API key found.");
 				const approved = await deps.confirm({
 					message:
-						"Send an anonymized repo summary (file count, stack, top-level names, and package.json name/description/scripts) to api.mainahq.com/v1/setup to tailor your constitution?",
+						"Send a repo summary (file count, stack, top-level names, and package.json name/description/scripts) and a hashed device ID to api.mainahq.com/v1/setup to tailor your constitution?",
 					initial: false,
 				});
 				sp2.start("Generating tailored constitution…");
