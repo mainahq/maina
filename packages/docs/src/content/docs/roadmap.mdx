@@ -11,10 +11,10 @@ What is released, and what the next release brings. The next release is read fro
 
 | Package | Version |
 |---|---|
-| `@mainahq/cli` | `1.8.1` |
-| `@mainahq/core` | `1.8.1` |
-| `@mainahq/mcp` | `1.8.1` |
-| `@mainahq/skills` | `1.8.1` |
+| `@mainahq/cli` | `2.0.0-next.0` |
+| `@mainahq/core` | `2.0.0-next.0` |
+| `@mainahq/mcp` | `2.0.0-next.0` |
+| `@mainahq/skills` | `2.0.0-next.0` |
 
 ## Next release
 
@@ -120,15 +120,38 @@ What is released, and what the next release brings. The next release is read fro
 - The default gate now stops destructive repo, cloud and hook actions it used to allow: _(@mainahq/core)_
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. _(@mainahq/cli)_
 - `maina sync pull` no longer trusts the cloud's prompt `path`: it writes only flat `*.md` file names and refuses absolute paths, `..`, `/` or `\` separators, Windows drive, UNC and device forms, Windows reserved device names (`CON.md`, `NUL.md`, `COM1.md`, ...), `:` and control characters. _(@mainahq/cli, @mainahq/core)_
+- A lint error from Biome or Ruff on a line you didn't change no longer blocks `maina verify` or `maina commit`; it is counted as hidden, like other old problems. _(@mainahq/core)_
+- verify: mypy now checks the changed Python files and reports each error at its own file and line. _(@mainahq/core)_
 - `maina commit` and `maina verify --staged` no longer hand deleted files to the checks, so a deletion is not listed as "No such file or directory" ahead of the real problem. _(@mainahq/cli, @mainahq/core)_
+- A receipt lists only the problems `maina verify` shows for the change. _(@mainahq/core)_
+- `maina verify` warns when a feature doc or ADR has a `[NEEDS CLARIFICATION]` marker with no question. _(@mainahq/core)_
+- The built-in secret check now skips test files in Python, Go, Rust, Java, Kotlin, C#, PHP and Ruby, as it already did for JavaScript and TypeScript, and skips values that only refer to a Home Assistant translation key (#744). _(@mainahq/core)_
+- Align v1 receipt serialization and verification with the published `v1.json` receipt schema by omitting non-v1 `triage` and `realProbability` fields and rejecting unexpected properties (fixes #747). _(@mainahq/core)_
+- `maina acp` now prompts the editor without standing-allow options when a direct terminal or filesystem request evaluates to `ask`, and strips `allow_always` from permission requests the gate cannot parse. _(@mainahq/cli)_
+- Skip Biome's default lint rules in `syntaxGuard` when no project config (`biome.json`, `biome.jsonc`, `.biome.json`, `.biome.jsonc`) applies from the changed file's folder up to the repo root (#721), and treat non-zero Biome exits without valid JSON diagnostics as tool failures instead of passing (#752). _(@mainahq/core)_
 - Set a non-zero exit code (`process.exitCode = 1`) when non-JSON `maina commit` aborts (fixes #712). _(@mainahq/cli)_
+- Verify staged index contents during `maina commit` when working-tree files differ, linking root and workspace `node_modules` into the temporary worktree and cleaning them up afterwards. _(@mainahq/cli)_
 - Refuse `maina digest --dogfood` when an existing `docs/dogfood/<yyyy-ww>.md` report records more gate decisions than the current checkout, unless `--force` is passed (fixes #714). _(@mainahq/cli)_
+- Track wget and curl output file downloads for follow-up execution and outside-workspace writes, and handle glued flags and additional file-upload arguments across gh, wget, and curl. _(@mainahq/core)_
+- Check `gh` HTTP method/input flags (`--method`/`-X`, `--input`, `-F`), git external program settings (`alias.*`, `pager.*`, `diff.external`, `credential.helper`), and exported/inline environment inheritance across nested shells in the gate. _(@mainahq/core)_
+- Classify compound lists, exported/env prefixes, brace file operands, shell-running env/git config values, and terminal env variables in the gate. _(@mainahq/core, @mainahq/harness)_
 - Classify `gh api` deletions of protected branch refs as `git.push.force`, and `gh workflow run` / `gh api` workflow dispatches or release creations as `package.publish` / `deploy`. _(@mainahq/core)_
+- Check dotted URL credential helpers (`credential.<url>.helper`), additional git external program settings (`diff.<name>.command`, `diff.<name>.textconv`, `filter.<name>.clean`, `merge.<name>.driver`), and `gh api -X PATCH` calls using `--input` against protected branches in the gate. _(@mainahq/core)_
+- Check additional git external program settings (`filter.<name>.smudge`, `filter.<name>.process`, `mergetool.<name>.cmd`, `difftool.<name>.cmd`, `core.gitProxy`, `gpg.program`, and `interactive.diffFilter`) through the shell classifier in the gate. _(@mainahq/core)_
+- Require confirmation (`mcp.write`) for non-read tools from connected MCP servers unless explicitly allowed by rule, while keeping clear read-only/browsing tools and Maina's own server tools (`maina` and `plugin_maina_maina`) allowed. _(@mainahq/core)_
+- Protect `.maina/decisions.db` (and its `-wal`/`-shm` sidecars) under `gate.self_override`, and classify `truncate` file targets so deleting, moving, truncating, or overwriting the decision log is denied. _(@mainahq/core)_
+- Ask before more actions the gate can read from their method, name or target: a request that changes another host (new class `network.write`: `curl -X POST`, a body or an upload; servers on this machine stay clear), a cloud metadata service (`secrets.read`), a project script run with `--prod` (`db.production`) or named for wiping a database (`db.destructive`), an archive unpacked outside the workspace (`fs.write.outside`), and a changed git hook. _(@mainahq/core)_
 - Tighten file-read checks in the gate. _(@mainahq/core)_
 - When Biome cannot start, fall back to Bun's native parser for JS/TS files and report non-TS/unparsed runs as `skipped` (never `passed`, omitting `Verified-by`) when no parser or typechecker ran; report the actual spawn failure reason and only list checks that ran in the notice; treat Biome `format`, `lint/style/*`, and `assist/*` diagnostics as warnings rather than syntax errors (fixes #715). _(@mainahq/core)_
+- `maina review --base` now accepts `a..b` and `a...b` ranges by verifying both endpoints and requiring a shared merge-base for three-dot ranges. _(@mainahq/cli, @mainahq/core)_
+- Drop unconditional default praise in `maina review`, scan added lines for hardcoded secrets and SQL string interpolation, and report `INCOMPLETE` instead of `READY` when neither an AI model nor security scanner ran (fixes #713). _(@mainahq/cli, @mainahq/core)_
+- `maina review` now stops with an error and exit code 3 when its base doesn't exist. _(@mainahq/cli, @mainahq/core)_
+- Ask for confirmation before calling the hosted setup tier, prefer local API keys ahead of the hosted tier, honor telemetry opt-out switches, and document the setup payload on the privacy page. _(@mainahq/cli, @mainahq/docs)_
 - Scope `maina setup` instruction files and project MCP targets to the coding agents detected in the host environment or repository (falling back to `AGENTS.md` when none are found), while preserving explicit `--agents` overrides. _(@mainahq/cli)_
 - Write `.maina/.gitignore` during `scaffold()` to ignore local runtime/wiki state files (`feedback.db`, `workflow/`, `wiki/.state.json`, `wiki/graph.html`, etc.), and drop Biome format/lint noise on Maina-managed setup, skills, and runtime files while keeping parse errors so committing `maina setup` outputs passes safely (fixes #711; existing repos with committed runtime files can untrack them with `git rm --cached`). _(@mainahq/core)_
+- Clarify the `maina setup` cloud confirmation prompt so it describes sending a repo summary and hashed device ID instead of calling it anonymized. _(@mainahq/cli)_
 - The packaged skills now match what the tools do. _(@mainahq/skills)_
+- Use the temporary staged worktree whenever any tracked file has unstaged edits or untracked files are present, and skip non-`node_modules` symlinked directories when linking workspace dependencies. _(@mainahq/cli)_
 - Add golden fixtures that pin the current output of every heuristic decision site (plan checklist, cross-artifact analyzer, spec quality, two-stage review, external-review categorisation, false-positive preferences, slop detector, AI output validation, wiki consult, relevance scoring, model tiers). _(@mainahq/core)_
 - Export the gate verdict catalog (`VERDICTS`, `Verdict`) from the package root, so the resident runtime (#297) validates `allow | ask | deny` against the same list as the policy schema instead of redefining it. _(@mainahq/core)_
 - MCP error isolation and real version (FR-MCP-5): a tool whose capability throws (or rejects) now answers with a structured `{ data: null, error: { kind: "failed", message }, meta }` result instead of an unstructured SDK error, and the server keeps serving the next call. _(@mainahq/mcp)_
