@@ -5,7 +5,7 @@ describe("maina CLI", () => {
 	test("--version outputs a valid semver string", () => {
 		const program = createProgram();
 		const version = program.version();
-		expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+		expect(version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
 	});
 
 	test("program name is maina", () => {
