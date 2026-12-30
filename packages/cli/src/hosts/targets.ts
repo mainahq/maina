@@ -272,8 +272,11 @@ export function wiredPerProject(host: McpClientId): boolean {
  * Repo-relative (`/`-separated) project files that hold servers under
  * `mcpServers` — the files `maina setup` merges `mcpServers.maina` into.
  */
-export function projectMcpServersFiles(): readonly string[] {
-	return (Object.keys(HOSTS) as McpClientId[]).flatMap((host) => {
+export function projectMcpServersFiles(
+	hosts?: readonly McpClientId[],
+): readonly string[] {
+	const ids = hosts ?? (Object.keys(HOSTS) as McpClientId[]);
+	return ids.flatMap((host) => {
 		const project = HOSTS[host].project;
 		return wiredPerProject(host) && project ? [project.join("/")] : [];
 	});

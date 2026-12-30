@@ -149,7 +149,16 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	rmSync(tmpDir, { recursive: true, force: true });
+	try {
+		rmSync(tmpDir, {
+			recursive: true,
+			force: true,
+			maxRetries: 5,
+			retryDelay: 50,
+		});
+	} catch {
+		// Windows SQLite handle cleanup is best-effort in temp dirs.
+	}
 	if (originalTelemetryEnv === undefined) delete process.env.MAINA_TELEMETRY;
 	else process.env.MAINA_TELEMETRY = originalTelemetryEnv;
 	if (originalCiEnv === undefined) delete process.env.CI;
@@ -927,5 +936,183 @@ describe("setupAction — telemetry", () => {
 		);
 		expect(result.bailed).toBe(true);
 		expect(called).toBe(true);
+	});
+});
+
+describe("setupAction — cloud tier consent and opt-outs", () => {
+	test("skips cloud tier without prompting under --yes, --ci, and --plugin", async () => {
+		delete process.env.MAINA_TELEMETRY;
+		delete process.env.DO_NOT_TRACK;
+		for (const opts of [
+			{ yes: true },
+			{ ci: true },
+			{ plugin: true },
+		] as const) {
+			const dir = join(
+				tmpdir(),
+				`maina-setup-nonint-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+			);
+			mkdirSync(dir, { recursive: true });
+			makeGitRepo(dir);
+			let confirmed = false;
+			let cloudCalled = false;
+			const base = makeDeps();
+			try {
+				const result = await setupAction(
+					{
+						cwd: dir,
+						...opts,
+					},
+					{
+						...base,
+						confirm: async () => {
+							confirmed = true;
+							return true;
+						},
+						resolveAI: async (aiOpts) => {
+							const approved = await aiOpts.confirmCloud?.();
+							if (approved) cloudCalled = true;
+							return {
+								source: approved ? "cloud" : "degraded",
+								text: "## Constitution\n\n## Maina Workflow\n\n## File Layout\n",
+								metadata: {
+									source: approved ? "cloud" : "degraded",
+									attemptedSources: [approved ? "cloud" : "degraded"],
+									durationMs: 1,
+								},
+							};
+						},
+					},
+				);
+				expect(confirmed).toBe(false);
+				expect(cloudCalled).toBe(false);
+				expect(result.aiSource).toBe("degraded");
+			} finally {
+				rmSync(dir, {
+					recursive: true,
+					force: true,
+					maxRetries: 5,
+					retryDelay: 50,
+				});
+			}
+		}
+	});
+
+	test("interactive setup skips cloud without asking when opted out, and sends only on yes", async () => {
+		const savedHome = process.env.HOME;
+		const savedDnt = process.env.DO_NOT_TRACK;
+		const savedMt = process.env.MAINA_TELEMETRY;
+		try {
+			// Opt-out via ~/.maina/telemetry.json skips without asking
+			const optOutHome = join(tmpdir(), `maina-home-${Date.now()}`);
+			mkdirSync(join(optOutHome, ".maina"), { recursive: true });
+			writeFileSync(
+				join(optOutHome, ".maina", "telemetry.json"),
+				JSON.stringify({ optOut: true }),
+			);
+			process.env.HOME = optOutHome;
+			delete process.env.DO_NOT_TRACK;
+			delete process.env.MAINA_TELEMETRY;
+
+			makeGitRepo(tmpDir);
+			let prompted = false;
+			const { resolveAI: _r, ...cleanBase } = makeDeps({
+				confirm: async () => {
+					prompted = true;
+					return true;
+				},
+			});
+			const skipped = await setupAction({ cwd: tmpDir }, cleanBase);
+			expect(prompted).toBe(false);
+			expect(skipped.aiSource).toBe("degraded");
+
+			rmSync(optOutHome, {
+				recursive: true,
+				force: true,
+				maxRetries: 5,
+				retryDelay: 50,
+			});
+
+			// Interactive without opt-outs prompts; declining skips cloud
+			const cleanHome = join(tmpdir(), `maina-clean-${Date.now()}`);
+			mkdirSync(cleanHome, { recursive: true });
+			process.env.HOME = cleanHome;
+			const dirDecline = join(tmpdir(), `maina-decline-${Date.now()}`);
+			mkdirSync(dirDecline, { recursive: true });
+			makeGitRepo(dirDecline);
+			let askedCount = 0;
+			let promptMessage = "";
+			const declineRes = await setupAction(
+				{ cwd: dirDecline },
+				{
+					...makeDeps({
+						confirm: async (opts) => {
+							askedCount++;
+							promptMessage = opts.message;
+							return false;
+						},
+					}),
+					resolveAI: undefined,
+				},
+			);
+			expect(askedCount).toBe(1);
+			expect(promptMessage).toContain("Send a repo summary");
+			expect(promptMessage).toContain("hashed device ID");
+			expect(promptMessage).not.toContain("anonymized");
+			expect(declineRes.aiSource).toBe("degraded");
+
+			const dirApprove = join(tmpdir(), `maina-approve-${Date.now()}`);
+			mkdirSync(dirApprove, { recursive: true });
+			makeGitRepo(dirApprove);
+			let approvePrompts = 0;
+			let approvedInResolver = false;
+			const baseApprove = makeDeps({
+				confirm: async () => {
+					approvePrompts++;
+					return true;
+				},
+			});
+			const approveRes = await setupAction(
+				{ cwd: dirApprove },
+				{
+					...baseApprove,
+					resolveAI: async (aiOpts) => {
+						approvedInResolver = (await aiOpts.confirmCloud?.()) === true;
+						return {
+							source: approvedInResolver ? "cloud" : "degraded",
+							text: "## Constitution\n\n## Maina Workflow\n\n## File Layout\n",
+							metadata: {
+								source: approvedInResolver ? "cloud" : "degraded",
+								attemptedSources: [approvedInResolver ? "cloud" : "degraded"],
+								durationMs: 1,
+							},
+						};
+					},
+				},
+			);
+			expect(approvePrompts).toBe(1);
+			expect(approvedInResolver).toBe(true);
+			expect(approveRes.aiSource).toBe("cloud");
+
+			for (const d of [cleanHome, dirDecline, dirApprove]) {
+				try {
+					rmSync(d, {
+						recursive: true,
+						force: true,
+						maxRetries: 5,
+						retryDelay: 50,
+					});
+				} catch {
+					// Windows SQLite handle cleanup is best-effort in temp dirs.
+				}
+			}
+		} finally {
+			if (savedHome === undefined) delete process.env.HOME;
+			else process.env.HOME = savedHome;
+			if (savedDnt === undefined) delete process.env.DO_NOT_TRACK;
+			else process.env.DO_NOT_TRACK = savedDnt;
+			if (savedMt === undefined) delete process.env.MAINA_TELEMETRY;
+			else process.env.MAINA_TELEMETRY = savedMt;
+		}
 	});
 });

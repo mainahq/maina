@@ -25,11 +25,17 @@ function exists(p: string): boolean {
 	}
 }
 
-function envHasPrefix(prefix: string): boolean {
-	return Object.keys(process.env).some((k) => k.startsWith(prefix));
+export function envHasPrefix(
+	prefix: string,
+	env: Record<string, string | undefined> = process.env,
+): boolean {
+	return Object.keys(env).some((k) => k.startsWith(prefix));
 }
 
-function vsCodeExtensionInstalled(home: string, extPrefix: string): boolean {
+export function vsCodeExtensionInstalled(
+	home: string,
+	extPrefix: string,
+): boolean {
 	for (const dir of [
 		join(home, ".vscode", "extensions"),
 		join(home, ".vscode-server", "extensions"),
@@ -61,6 +67,7 @@ function stdioEntry(): { command: string; args: string[] } {
 
 export function buildClientRegistry(
 	ctx: PathContext,
+	env: Record<string, string | undefined> = process.env,
 ): Record<McpClientId, McpClientInfo> {
 	const { home } = ctx;
 	const client = (
@@ -82,18 +89,18 @@ export function buildClientRegistry(
 			() =>
 				exists(join(home, ".claude")) ||
 				exists(join(home, ".claude.json")) ||
-				Boolean(process.env.CLAUDE_CODE) ||
-				Boolean(process.env.CLAUDE_PROJECT_DIR),
+				Boolean(env.CLAUDE_CODE) ||
+				Boolean(env.CLAUDE_PROJECT_DIR),
 		),
 		cursor: client(
 			"cursor",
 			"Cursor",
-			() => exists(join(home, ".cursor")) || envHasPrefix("CURSOR_"),
+			() => exists(join(home, ".cursor")) || envHasPrefix("CURSOR_", env),
 		),
 		windsurf: client(
 			"windsurf",
 			"Windsurf",
-			() => exists(join(home, ".codeium")) || envHasPrefix("CODEIUM_"),
+			() => exists(join(home, ".codeium")) || envHasPrefix("CODEIUM_", env),
 		),
 		cline: client("cline", "Cline (VS Code)", () =>
 			vsCodeExtensionInstalled(home, "saoudrizwan.claude-dev"),

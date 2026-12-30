@@ -17,7 +17,7 @@
  * paths, because the decision log holds only hashes and labels.
  */
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
 	buildDigest,
@@ -64,6 +64,8 @@ type DigestOptions = Readonly<{
 	dogfood?: boolean;
 	/** With `dogfood`: commit the report file, and only it. */
 	commit?: boolean;
+	/** With `dogfood`: replace an existing report even if it records more decisions. */
+	force?: boolean;
 }>;
 
 export type DigestDeps = Readonly<{
@@ -75,6 +77,8 @@ export type DigestDeps = Readonly<{
 	loadDelivery: () => Promise<Result<DigestDelivery | undefined, string>>;
 	network: NetworkPort;
 	process: ProcessPort;
+	/** Reads an existing file if present (returns undefined when absent). */
+	readFile?: (path: string) => Result<string | undefined, string>;
 	/** Writes a file, creating its directory. */
 	writeFile: (path: string, content: string) => Result<void, string>;
 	stdout: (text: string) => void;
@@ -184,6 +188,13 @@ export async function runDigest(
 			EXIT_CONFIG_ERROR,
 		);
 	}
+	if (options.force && !options.dogfood) {
+		return fail(
+			"invalid_flags",
+			"--force needs --dogfood (it allows overwriting an existing dogfood report)",
+			EXIT_CONFIG_ERROR,
+		);
+	}
 	if (options.dogfood && options.send) {
 		return fail(
 			"invalid_flags",
@@ -246,6 +257,14 @@ export async function runDigest(
 	return exit;
 }
 
+/** Reads the recorded `**total**` decision count from an existing dogfood report, or null if absent/unparseable. */
+function parseReportTotal(markdown: string): number | null {
+	const match = /^\|\s*\*\*total\*\*\s*\|\s*(\d+)\s*\|/m.exec(markdown);
+	if (!match?.[1]) return null;
+	const n = Number.parseInt(match[1], 10);
+	return Number.isNaN(n) ? null : n;
+}
+
 /** `--dogfood [--commit]`: writes (and commits) the week's dogfood report. */
 async function writeDogfoodReport(
 	week: string,
@@ -255,10 +274,28 @@ async function writeDogfoodReport(
 	fail: (code: string, message: string, exit: number) => number,
 ): Promise<number> {
 	const path = dogfoodReportPath(week);
-	const written = deps.writeFile(
-		join(deps.root, path),
-		renderDogfoodReport(digest),
-	);
+	const fullPath = join(deps.root, path);
+	if (deps.readFile && !options.force) {
+		const existing = deps.readFile(fullPath);
+		if (!existing.ok) {
+			return fail(
+				"read",
+				`cannot read ${path}: ${existing.error}`,
+				EXIT_TOOL_FAILURE,
+			);
+		}
+		if (existing.value !== undefined) {
+			const existingTotal = parseReportTotal(existing.value);
+			if (existingTotal !== null && existingTotal > digest.total) {
+				return fail(
+					"would_lose_decisions",
+					`${path} already records ${existingTotal} gate decisions, which is more than this checkout's ${digest.total}; refusing to overwrite it (pass --force to replace)`,
+					EXIT_FINDINGS,
+				);
+			}
+		}
+	}
+	const written = deps.writeFile(fullPath, renderDogfoodReport(digest));
 	if (!written.ok) {
 		return fail(
 			"write",
@@ -363,6 +400,10 @@ export function digestCommand(): Command {
 			"write the dogfood report docs/dogfood/<yyyy-ww>.md (default week: the one that just ended)",
 		)
 		.option("--commit", "with --dogfood: commit the report file, and only it")
+		.option(
+			"--force",
+			"with --dogfood: replace an existing report even if it records more decisions",
+		)
 		.option("--json", "emit a { data, error, meta } envelope")
 		.action(async (opts: DigestOptions) => {
 			const root = process.cwd();
@@ -387,6 +428,17 @@ export function digestCommand(): Command {
 				},
 				network: fetchNetwork,
 				process: systemProcess,
+				readFile: (path) => {
+					try {
+						if (!existsSync(path)) return { ok: true, value: undefined };
+						return { ok: true, value: readFileSync(path, "utf-8") };
+					} catch (e) {
+						return {
+							ok: false,
+							error: e instanceof Error ? e.message : String(e),
+						};
+					}
+				},
 				writeFile: (path, content) => {
 					try {
 						mkdirSync(dirname(path), { recursive: true });

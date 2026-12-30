@@ -374,6 +374,36 @@ describe("rememberOverride", () => {
 		expect(evaluateGate(ports, event, policy).verdict).toBe("allow");
 		expect(evaluateGate(ports, widened, policy).verdict).toBe("ask");
 	});
+
+	test("the remembered MCP rule allows only that exact server/tool", async () => {
+		const fs = createMemoryFs({});
+		const ports = {
+			clock: { now: () => 0 },
+			backends: DEFAULT_REGISTRY,
+			ctx,
+			newId: () => "x",
+		};
+		const post = mcpEvent("slack", "post_message", {
+			channel: "#general",
+			text: "hi",
+		});
+		const otherSlack = mcpEvent("slack", "delete_channel", {
+			channel: "#general",
+		});
+		const sendEmail = mcpEvent("gmail", "send_email", { to: "a@example.com" });
+
+		expect(evaluateGate(ports, post, DEFAULT_POLICY).verdict).toBe("ask");
+		const s = gateSubject("d-mcp-1", post, DEFAULT_POLICY, ctx);
+		unwrap(await rememberOverride({ fs }, HOME, unwrap(scopedAllowRules(s))));
+		const userLayer = JSON.parse(
+			unwrap(await fs.readFile(userPolicyFile(HOME))),
+		);
+		const policy = unwrap(await loadPolicy({ fs }, ROOT, userLayer));
+
+		expect(evaluateGate(ports, post, policy).verdict).toBe("allow");
+		expect(evaluateGate(ports, otherSlack, policy).verdict).toBe("ask");
+		expect(evaluateGate(ports, sendEmail, policy).verdict).toBe("ask");
+	});
 });
 
 describe("gate subject store", () => {

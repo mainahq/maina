@@ -171,7 +171,7 @@ afterAll(() => {
 
 // ── Import the module under test AFTER mocks ─────────────────────────────────
 
-const { commitAction } = await import("../commit");
+const { commitAction, commitCommand } = await import("../commit");
 type CommitDepsType = CommitDeps;
 
 // Mock git commit dependency
@@ -181,7 +181,14 @@ const mockGitCommitFn = async (_msg: string, _cwd: string) => ({
 	stderr: mockGitCommitStderr,
 });
 
-const mockDeps: CommitDepsType = { gitCommit: mockGitCommitFn };
+const mockDeps: CommitDepsType = {
+	gitCommit: mockGitCommitFn,
+	prepareStagedWorkspace: async (cwd) => ({
+		ok: true,
+		cwd,
+		cleanup: async () => {},
+	}),
+};
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
@@ -279,6 +286,7 @@ describe("CommitGate", () => {
 		const result = await commitAction(
 			{ message: "feat(cli): skipped", cwd: tmpDir },
 			{
+				...mockDeps,
 				gitCommit: async (msg, cwd) => {
 					committed = msg;
 					return mockGitCommitFn(msg, cwd);
@@ -296,6 +304,7 @@ describe("CommitGate", () => {
 		await commitAction(
 			{ message: "feat(cli): passed", cwd: tmpDir },
 			{
+				...mockDeps,
 				gitCommit: async (msg, cwd) => {
 					committed = msg;
 					return mockGitCommitFn(msg, cwd);
@@ -305,6 +314,61 @@ describe("CommitGate", () => {
 
 		expect(trailerCalls).toBe(1);
 		expect(committed).toContain("Verified-by: Maina@sha256:");
+	});
+
+	test("aborts without committing when staged workspace preparation fails", async () => {
+		let commitCalled = false;
+		const result = await commitAction(
+			{ message: "feat(cli): staged check", cwd: tmpDir },
+			{
+				gitCommit: async (msg, cwd) => {
+					commitCalled = true;
+					return mockGitCommitFn(msg, cwd);
+				},
+				prepareStagedWorkspace: async () => ({
+					ok: false,
+					reason: "Cannot compare staged and working-tree files: git failed",
+				}),
+			},
+		);
+
+		expect(result.committed).toBe(false);
+		expect(result.reason).toContain("Cannot compare staged");
+		expect(commitCalled).toBe(false);
+	});
+
+	test("cleans up temporary staged workspace when verification fails", async () => {
+		let cleaned = false;
+		mockPipelineResult = {
+			...mockPipelineResult,
+			passed: false,
+			syntaxPassed: false,
+			syntaxErrors: [
+				{
+					file: "src/index.ts",
+					line: 1,
+					column: 1,
+					message: "Parse error",
+					severity: "error",
+				},
+			],
+		};
+		const result = await commitAction(
+			{ message: "feat(cli): broken staged", cwd: tmpDir },
+			{
+				gitCommit: mockGitCommitFn,
+				prepareStagedWorkspace: async () => ({
+					ok: true,
+					cwd: join(tmpDir, "staged-copy"),
+					cleanup: async () => {
+						cleaned = true;
+					},
+				}),
+			},
+		);
+
+		expect(result.committed).toBe(false);
+		expect(cleaned).toBe(true);
 	});
 
 	test("failure message counts only error-severity findings", async () => {
@@ -631,5 +695,42 @@ describe("CommitGate", () => {
 		expect(recordedOutcomes.length).toBeGreaterThanOrEqual(1);
 		const lastOutcome = recordedOutcomes.at(-1);
 		expect(lastOutcome?.outcome.accepted).toBe(false);
+	});
+
+	test("should set non-zero exit code when non-JSON commit aborts (#712)", async () => {
+		const prev = process.exitCode;
+		try {
+			mockStagedFiles = [];
+			process.exitCode = 0;
+			await commitCommand({ ...mockDeps }).parseAsync(["-m", "wip"], {
+				from: "user",
+			});
+			expect(process.exitCode).toBe(1);
+
+			mockStagedFiles = ["src/bad.ts"];
+			mockPipelineResult = {
+				...mockPipelineResult,
+				passed: false,
+				syntaxPassed: false,
+			};
+			process.exitCode = 0;
+			await commitCommand({ ...mockDeps }).parseAsync(["-m", "wip"], {
+				from: "user",
+			});
+			expect(process.exitCode).toBe(1);
+
+			mockPipelineResult = {
+				...mockPipelineResult,
+				passed: true,
+				syntaxPassed: true,
+			};
+			process.exitCode = 0;
+			await commitCommand({ ...mockDeps }).parseAsync(["-m", "feat: ok"], {
+				from: "user",
+			});
+			expect(process.exitCode).toBe(0);
+		} finally {
+			process.exitCode = prev;
+		}
 	});
 });

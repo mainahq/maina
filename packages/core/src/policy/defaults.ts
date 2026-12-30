@@ -106,6 +106,8 @@ const REVERSIBLE_ACTION_CLASSES = {
 	"deps.install": allowed,
 	"network.fetch": allowed,
 	"mcp.call": allowed,
+	/** Connected MCP server calls that are not clearly read-only or Maina tools. */
+	"mcp.write": asked,
 } as const satisfies Readonly<Record<string, ActionClassPolicy>>;
 
 /** Every built-in action class; the gate classifier only produces these. */

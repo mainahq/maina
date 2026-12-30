@@ -147,6 +147,26 @@ function manifest(): FileEntry[] {
 			path: ".maina/config.yml",
 			content: CONFIG_YML_STUB,
 		},
+		{
+			path: ".maina/.gitignore",
+			content: `# Maina local runtime files (kept out of git)
+cache/
+context/
+private/
+runs/
+workflow/
+backups/
+*.db
+*.db-shm
+*.db-wal
+wiki/.search-index.json
+wiki/.signals.json
+wiki/.state.json
+wiki/graph.html
+dogfood/log.jsonl
+dogfood/receipts/
+`,
+		},
 	];
 }
 

@@ -25,6 +25,7 @@ import {
 import { Command } from "commander";
 import { aiContext, processEnv } from "../env";
 import { exitCodeFromResult, outputJson } from "../json.ts";
+import { prepareStagedWorkspace } from "./staged-workspace";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -163,9 +164,10 @@ export interface CommitDeps {
 		message: string,
 		cwd: string,
 	) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
+	prepareStagedWorkspace?: typeof prepareStagedWorkspace;
 }
 
-const defaultDeps: CommitDeps = { gitCommit };
+const defaultDeps: CommitDeps = { gitCommit, prepareStagedWorkspace };
 
 /**
  * The core commit logic, extracted so tests can call it directly
@@ -233,14 +235,32 @@ export async function commitAction(
 
 	// ── Step 3: Verification pipeline (unless --skip or --no-verify) ──────
 	if (!options.skip && !options.noVerify) {
-		pipelineResult = await runPipeline({
-			files: stagedFiles,
-			baseBranch: process.env.MAINA_BASE,
-			cwd,
-			mainaDir,
-			env: process.env,
-			process: systemProcess,
-		});
+		const prepare = deps.prepareStagedWorkspace ?? prepareStagedWorkspace;
+		const stagedWorkspace = await prepare(cwd, stagedFiles);
+		if (!stagedWorkspace.ok) {
+			if (!options.json) {
+				log.error(stagedWorkspace.reason);
+			}
+			recordOutcome(mainaDir, "commit-gate", {
+				accepted: false,
+				command: "commit",
+				context: "staged workspace error",
+			});
+			return { committed: false, reason: stagedWorkspace.reason };
+		}
+
+		try {
+			pipelineResult = await runPipeline({
+				files: stagedFiles,
+				baseBranch: process.env.MAINA_BASE,
+				cwd: stagedWorkspace.cwd,
+				mainaDir,
+				env: process.env,
+				process: systemProcess,
+			});
+		} finally {
+			await stagedWorkspace.cleanup();
+		}
 
 		// Syntax failure → abort immediately
 		if (!pipelineResult.syntaxPassed) {
@@ -607,7 +627,7 @@ export async function commitAction(
 
 // ── Commander Command ────────────────────────────────────────────────────────
 
-export function commitCommand(): Command {
+export function commitCommand(deps?: CommitDeps): Command {
 	return new Command("commit")
 		.description("Verify and commit staged changes")
 		.option("-m, --message <msg>", "Commit message")
@@ -620,12 +640,15 @@ export function commitCommand(): Command {
 				intro("maina commit");
 			}
 
-			const result = await commitAction({
-				message: options.message,
-				skip: options.skip,
-				noVerify: !options.verify, // Commander parses --no-verify as verify: false
-				json: options.json,
-			});
+			const result = await commitAction(
+				{
+					message: options.message,
+					skip: options.skip,
+					noVerify: !options.verify, // Commander parses --no-verify as verify: false
+					json: options.json,
+				},
+				deps,
+			);
 
 			if (options.json) {
 				const jsonOutput = {
@@ -647,6 +670,7 @@ export function commitCommand(): Command {
 				outro("Committed!");
 			} else {
 				outro(`Aborted: ${result.reason}`);
+				process.exitCode = exitCodeFromResult({ passed: false });
 			}
 		});
 }

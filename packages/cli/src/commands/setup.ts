@@ -41,6 +41,7 @@ import { buildMainaEntry } from "../hosts/entry";
 import { hostPathContext, runSetupHosts } from "../hosts/index";
 import { EXIT_CONFIG_ERROR, EXIT_PASSED } from "../json";
 import { applyOps, snapshotFiles } from "../onboarding/apply";
+import { detectInstalledAgents } from "../onboarding/detect-agents";
 import { isPolicyCommitted } from "../onboarding/discovery";
 import {
 	describeMigrationChange,
@@ -244,6 +245,8 @@ export interface SetupActionDeps {
 	) => Promise<{ findings: VerifyFinding[]; clean: boolean } | null>;
 	/** Interactive confirm hook (used for "not a git repo? init?", "resume vs reset?"). */
 	confirm?: (opts: { message: string; initial?: boolean }) => Promise<boolean>;
+	/** Override installed-agent detection (defaults to filesystem + PATH check). */
+	detectAgents?: (opts: { cwd: string; home: string }) => Promise<AgentKind[]>;
 	/** Override the wiki seed step. Default: real `seedWiki` from `./setup-wiki`. */
 	seedWiki?: (opts: {
 		cwd: string;
@@ -497,6 +500,7 @@ export async function setupAction(
 			| "runVerify"
 			| "confirm"
 			| "seedWiki"
+			| "detectAgents"
 		>
 	> = {
 		intro: baseDeps.intro ?? (ciOrJson ? () => {} : intro),
@@ -511,6 +515,7 @@ export async function setupAction(
 		runVerify: baseDeps.runVerify ?? defaultRunVerify,
 		confirm: baseDeps.confirm ?? defaultConfirm,
 		seedWiki: baseDeps.seedWiki ?? seedWiki,
+		detectAgents: baseDeps.detectAgents ?? detectInstalledAgents,
 	};
 
 	const result: SetupResult = {
@@ -724,6 +729,20 @@ export async function setupAction(
 			repoSummary,
 			fingerprint: deviceFingerprint(),
 			userAgent: userAgent(ci),
+			...(options.telemetry === undefined
+				? {}
+				: { telemetry: options.telemetry }),
+			confirmCloud: async () => {
+				if (!interactive) return false;
+				sp2.stop("No host AI or local API key found.");
+				const approved = await deps.confirm({
+					message:
+						"Send a repo summary (file count, stack, top-level names, and package.json name/description/scripts) and a hashed device ID to api.mainahq.com/v1/setup to tailor your constitution?",
+					initial: false,
+				});
+				sp2.start("Generating tailored constitution…");
+				return approved;
+			},
 		};
 		if (options.forceAISource !== undefined) {
 			aiResolveOptions.forceSource = options.forceAISource;
@@ -854,8 +873,23 @@ export async function setupAction(
 	// apply them through the fs port. Never overwrites: user files get a
 	// managed region or a managed JSON key, and an existing constitution is
 	// kept as-is (`--reset` backs up `.maina/` to regenerate it).
+	const selectedAgents =
+		options.agents !== undefined && options.agents !== null
+			? options.agents
+			: options.globalHosts !== undefined && options.plugin !== true
+				? await deps.detectAgents({
+						cwd,
+						home: options.globalHosts.home,
+					})
+				: undefined;
+	if (
+		selectedAgents !== undefined &&
+		(options.agents === undefined || options.agents === null)
+	) {
+		deps.log.info(`Detected agents: ${selectedAgents.join(", ")}`);
+	}
 	const planOptions: PlanOptions = {
-		...(options.agents ? { agents: options.agents } : {}),
+		...(selectedAgents !== undefined ? { agents: selectedAgents } : {}),
 		legacyAgents: options.legacyAgents === true,
 		managedOnly: options.plugin === true,
 	};

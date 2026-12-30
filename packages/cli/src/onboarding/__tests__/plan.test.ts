@@ -14,6 +14,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Result } from "@mainahq/core";
+import { isMainaManagedFile } from "@mainahq/core";
 import { applyOps, type OnboardingFs, snapshotFiles } from "../apply";
 import {
 	type FileOp,
@@ -366,8 +367,20 @@ describe("planOnboarding — targets", () => {
 			(o) => o.path,
 		);
 		expect(paths).toContain("CLAUDE.md");
+		expect(paths).toContain(".mcp.json");
 		expect(paths).not.toContain("AGENTS.md");
+		expect(paths).not.toContain(".cursor/mcp.json");
 		expect(paths).not.toContain(".windsurf/rules/maina.md");
+	});
+
+	test("duplicate agents do not plan duplicate MCP configs", () => {
+		const options: PlanOptions = { agents: ["claude", "claude"] };
+		const { fs } = memoryFs();
+		const paths = planOnboarding(factsFor(fs, options), options).map(
+			(o) => o.path,
+		);
+		expect(paths.filter((p) => p === ".mcp.json")).toEqual([".mcp.json"]);
+		expect(paths.filter((p) => p === "CLAUDE.md")).toEqual(["CLAUDE.md"]);
 	});
 
 	test("agent files quote the existing constitution, not a regenerated one", () => {
@@ -377,5 +390,16 @@ describe("planOnboarding — targets", () => {
 		runOnce(fs, { agents: ["claude"] });
 		expect(files.get("CLAUDE.md")).toContain("Ship small.");
 		expect(files.get("CLAUDE.md")).not.toContain("Tests first.");
+	});
+
+	test("isMainaManagedFile covers every setup onboarding target and deployed skills (#720)", () => {
+		const targets = [
+			...onboardingTargets({ legacyAgents: true }),
+			".agents/skills/verify/SKILL.md",
+			".agents/skills/gate/SKILL.md",
+		];
+		for (const target of targets) {
+			expect(isMainaManagedFile(target), target).toBe(true);
+		}
 	});
 });

@@ -4,7 +4,7 @@
 
 ### Patch Changes
 
-- [#280](https://github.com/mainahq/maina/pull/280) [`ee29a32`](https://github.com/mainahq/maina/commit/ee29a325c78c9719766c9056ccab26759a062aa5) Thanks [@beeeku](https://github.com/beeeku)! - fix(core,verify,wiki): exclude bundled artifacts from verify and index tiny repos in wiki init ([#207](https://github.com/mainahq/maina/issues/207))
+- [#280](https://github.com/mainahq/maina/pull/280) [`ee29a32`](https://github.com/mainahq/maina/commit/ee29a325c78c9719766c9056ccab26759a062aa5) - fix(core,verify,wiki): exclude bundled artifacts from verify and index tiny repos in wiki init ([#207](https://github.com/mainahq/maina/issues/207))
 
   - **verify**: `maina verify` now skips files inside `dist/`, `build/`, `out/`,
     `node_modules/`, `coverage/`, `target/`, `vendor/` and friends, plus files
@@ -24,7 +24,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`812aa6b`](https://github.com/mainahq/maina/commit/812aa6ba3fc820177bfec083079f02ea52ad51ef) Thanks [@beeeku](https://github.com/beeeku)! - **Wiki graph as product**
+- [`812aa6b`](https://github.com/mainahq/maina/commit/812aa6ba3fc820177bfec083079f02ea52ad51ef) - **Wiki graph as product**
 
   Ships the four wiki-graph improvements from PRs [#199](https://github.com/mainahq/maina/pull/199)–[#204](https://github.com/mainahq/maina/pull/204) in one release.
 
@@ -45,7 +45,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`99e2e68`](https://github.com/mainahq/maina/commit/99e2e68c470f06e555086e7905817ce07a5b6c80) Thanks [@beeeku](https://github.com/beeeku)! - **Harden `maina sync pull` + broaden `--debug`**
+- [`99e2e68`](https://github.com/mainahq/maina/commit/99e2e68c470f06e555086e7905817ce07a5b6c80) - **Harden `maina sync pull` + broaden `--debug`**
 
   Follow-up to [#194](https://github.com/mainahq/maina/issues/194), addresses [#196](https://github.com/mainahq/maina/issues/196).
 
@@ -58,7 +58,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`d90d126`](https://github.com/mainahq/maina/commit/d90d126231ddaff236e9bb5025f88a9c1057a47e) Thanks [@beeeku](https://github.com/beeeku)! - **CLI errors & GitHub login**
+- [`d90d126`](https://github.com/mainahq/maina/commit/d90d126231ddaff236e9bb5025f88a9c1057a47e) - **CLI errors & GitHub login**
 
   - `maina login --github` — sign in with GitHub via device flow, then exchange for a maina token at `/auth/github/exchange`. Fixes the duplicate-account bug where the device flow created UUID+email members while the web flow keyed by `github_id` ([#193](https://github.com/mainahq/maina/issues/193)).
   - Top-level `uncaughtException` / `unhandledRejection` handler prints `err.code` + `err.message` instead of the generic `"Something went wrong"`. Pass `--debug` (or set `MAINA_DEBUG=1`) for the full stack trace ([#192](https://github.com/mainahq/maina/issues/192)).
@@ -70,7 +70,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`4fcf247`](https://github.com/mainahq/maina/commit/4fcf2479cf316403126a13668ee7f1ba1c18de64) Thanks [@beeeku](https://github.com/beeeku)! - feat(cli): zero-friction setup wizard
+- [`4fcf247`](https://github.com/mainahq/maina/commit/4fcf2479cf316403126a13668ee7f1ba1c18de64) - feat(cli): zero-friction setup wizard
 
   Adds `maina setup`, a one-command onboarding wizard that detects your stack,
   tailors a constitution via host-delegated or cloud AI (anonymous, no API key),
@@ -93,19 +93,19 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`10649d3`](https://github.com/mainahq/maina/commit/10649d3733a38a1530ff3a2eb09a6123455fe84d) Thanks [@beeeku](https://github.com/beeeku)! - Post-release fixes: Orama search, wiki-aware commands, 12-tool support, install script, delegation output suppression, cloud sync fix, non-interactive mode.
+- [`10649d3`](https://github.com/mainahq/maina/commit/10649d3733a38a1530ff3a2eb09a6123455fe84d) - Post-release fixes: Orama search, wiki-aware commands, 12-tool support, install script, delegation output suppression, cloud sync fix, non-interactive mode.
 
 ## 1.1.1
 
 ### Patch Changes
 
-- [#73](https://github.com/mainahq/maina/pull/73) [`331c58d`](https://github.com/mainahq/maina/commit/331c58d6287658934d8b434dffa5fab88a6db06e) Thanks [@beeeku](https://github.com/beeeku)! - Post-release fixes: MCP stdout fix, 12-tool support, install script, CI test fixes, docs updates.
+- [#73](https://github.com/mainahq/maina/pull/73) [`331c58d`](https://github.com/mainahq/maina/commit/331c58d6287658934d8b434dffa5fab88a6db06e) - Post-release fixes: MCP stdout fix, 12-tool support, install script, CI test fixes, docs updates.
 
 ## 1.1.0
 
 ### Minor Changes
 
-- [`3ae23de`](https://github.com/mainahq/maina/commit/3ae23de520dcfe6c75b5ffbe70d11af87c40ec99) Thanks [@beeeku](https://github.com/beeeku)! - Wiki: Codebase Knowledge Compiler (v1.2.0)
+- [`3ae23de`](https://github.com/mainahq/maina/commit/3ae23de520dcfe6c75b5ffbe70d11af87c40ec99) - Wiki: Codebase Knowledge Compiler (v1.2.0)
 
   Adds a persistent, compounding knowledge layer that compiles code, plans, specs, ADRs, and workflow traces into interlinked wiki articles.
 
@@ -144,7 +144,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Patch Changes
 
-- [`f96460e`](https://github.com/mainahq/maina/commit/f96460ecf95ca9ac84038c0713d65604956e82a2) Thanks [@beeeku](https://github.com/beeeku)! - AI-driven interactive init with API key setup, project-aware tool detection, MCP/agent file generation, landing page light mode, and Mermaid workflow diagrams.
+- [`f96460e`](https://github.com/mainahq/maina/commit/f96460ecf95ca9ac84038c0713d65604956e82a2) - AI-driven interactive init with API key setup, project-aware tool detection, MCP/agent file generation, landing page light mode, and Mermaid workflow diagrams.
 
 ## 1.0.0
 
@@ -156,7 +156,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`c978eff`](https://github.com/beeeku/maina/commit/c978eff517e566a02bb27aa2190f8bceb77bfa7e) Thanks [@beeeku](https://github.com/beeeku)! - v0.5.0 release
+- [`c978eff`](https://github.com/mainahq/maina/commit/c978eff517e566a02bb27aa2190f8bceb77bfa7e) - v0.5.0 release
 
   - Built-in typecheck, consistency check, 0-tools warning, Biome auto-config
   - --json flag on all commands, exit codes, GitHub Action
@@ -197,7 +197,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`e5a82ae`](https://github.com/beeeku/maina/commit/e5a82aedb0fb61d95758d5465c424a8cff3e9e8e) Thanks [@beeeku](https://github.com/beeeku)! - v0.3.0 — AI delegation, brainstorm command, enterprise languages.
+- [`e5a82ae`](https://github.com/mainahq/maina/commit/e5a82aedb0fb61d95758d5465c424a8cff3e9e8e) - v0.3.0 — AI delegation, brainstorm command, enterprise languages.
 
   - Structured AI delegation protocol (`---MAINA_AI_REQUEST---`) for Claude Code, Codex, OpenCode
   - `maina brainstorm` — interactive idea exploration that generates structured GitHub issues
@@ -209,7 +209,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 ### Minor Changes
 
-- [`59fcf84`](https://github.com/beeeku/maina/commit/59fcf844638af24ef25e849712397ff5b4b69095) Thanks [@beeeku](https://github.com/beeeku)! - Initial release of Maina — verification-first developer OS.
+- [`59fcf84`](https://github.com/mainahq/maina/commit/59fcf844638af24ef25e849712397ff5b4b69095) - Initial release of Maina — verification-first developer OS.
 
   - 24 CLI commands, 8 MCP tools, 5 cross-platform skills
   - 12-tool verify pipeline (Biome, Semgrep, Trivy, Secretlint, SonarQube, Stryker, diff-cover, AI review, slop detection, visual regression)
