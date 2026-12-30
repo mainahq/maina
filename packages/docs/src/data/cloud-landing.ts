@@ -206,9 +206,7 @@ export const OSS_VS_CLOUD = {
 		{
 			capability: "Cost",
 			oss: "$0 forever",
-			// [NEEDS CLARIFICATION: pricing row] — spec open Q. Placeholder
-			// copy; reviewer sign-off required before shipping.
-			cloud: "Pricing by team size, shared on the demo call",
+			cloud: "$20 per active developer a month, opening after v1",
 		},
 	],
 	cap: "If you're a solo dev, stop here and run the OSS. If you're a team, the coordination and receipts are the point.",
@@ -326,11 +324,11 @@ export const CLOUD_FAQ = {
 		},
 		{
 			q: "Can we self-host?",
-			a: "Not in the private beta. The Enterprise / self-hosted tier lands after v2.0 per the public roadmap.",
+			a: "Not yet. A version you run in your own infrastructure is planned, free for your company's own use, with paid updates and support.",
 		},
 		{
 			q: "What's the pricing?",
-			a: "Pricing scales with team size. We share it on the demo call, because the right tier depends on how you'll use it. No surprises, no per-seat traps.",
+			a: "Team is $20 per active developer a month, opening after v1. An active developer is someone whose coding agent Maina checked at least once that month. Viewers, auditors, idle teammates and CI accounts are free.",
 		},
 		{
 			q: "What happens if we cancel?",

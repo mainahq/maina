@@ -439,7 +439,7 @@ export const COMPARISON = {
 	],
 } as const;
 
-/** Pricing. The team price is announced at launch. */
+/** Pricing. Team stays on the waitlist until billing opens. */
 export const PRICING = {
 	eyebrow: "Pricing",
 	title: "Free on your machine. Paid for your team.",
@@ -447,19 +447,19 @@ export const PRICING = {
 		{
 			name: "Free",
 			price: "$0, forever",
-			body: "Local gate, verify and receipts for individuals. No account needed.",
+			body: "Local gate, verify, receipts and your own decision log. No account needed.",
 			cta: { label: "Get early access", href: "#waitlist" },
 		},
 		{
 			name: "Team",
-			price: "Price at launch",
-			body: "Shared policy, team dashboard, calibration on your own repos.",
+			price: "$20 per active developer a month",
+			body: "One shared policy and one audit trail for every coding agent your team runs, hosted and kept up to date for you. You pay only for developers whose agents Maina checked that month. Opening after v1.",
 			cta: { label: "Join waitlist", href: "#waitlist" },
 		},
 		{
 			name: "Enterprise",
-			price: "Custom",
-			body: "On-prem or VPC, SSO, audit trail, data residency.",
+			price: "Planned",
+			body: "You'll be able to run Maina Cloud in your own infrastructure, free for your company's own use, with free security fixes. A yearly plan will add faster releases, longer support and help. Tell us what you need first.",
 			cta: { label: "Talk to us", href: "#contact" },
 		},
 	],
@@ -509,9 +509,9 @@ export const FAQ = {
 export const HOME_FOOTER = {
 	cta: "Let your agents move fast. Keep the judgment.",
 	founder: {
-		initials: "BD",
-		lead: "I read every reply.",
-		body: " Tell me what your agents broke last week. Bikash Dash, founder",
+		initials: "MA",
+		lead: "We read every reply.",
+		body: " Tell us what your agents broke last week. The Maina team",
 	},
 	site: "Maina · mainahq.com",
 	email: "b@mainahq.com",

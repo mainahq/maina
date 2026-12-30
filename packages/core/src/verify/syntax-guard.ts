@@ -9,7 +9,14 @@
  */
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { extname, isAbsolute, join, relative } from "node:path";
+import {
+	dirname,
+	extname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+} from "node:path";
 import type { Result } from "../db/index";
 import type { LanguageProfile } from "../language/profile";
 import { TYPESCRIPT_PROFILE } from "../language/profile";
@@ -90,12 +97,16 @@ function findBiomeBinary(cwd: string): string {
 
 const NON_SYNTAX_BIOME_CATEGORIES: ReadonlySet<string> = new Set(["format"]);
 
-function isNonSyntaxBiomeCategory(category: string | undefined): boolean {
+function isNonSyntaxBiomeCategory(
+	category: string | undefined,
+	ignoreLintRules = false,
+): boolean {
 	if (!category) return false;
 	return (
 		NON_SYNTAX_BIOME_CATEGORIES.has(category) ||
 		category.startsWith("lint/style/") ||
-		category.startsWith("assist/")
+		category.startsWith("assist/") ||
+		(ignoreLintRules && category.startsWith("lint/"))
 	);
 }
 
@@ -107,6 +118,48 @@ function isBiomeLintCategory(category: string | undefined): boolean {
 			category.startsWith("lint/") ||
 			category.startsWith("assist/"))
 	);
+}
+
+const BIOME_CONFIG_NAMES: readonly string[] = [
+	"biome.json",
+	"biome.jsonc",
+	".biome.json",
+	".biome.jsonc",
+];
+
+/**
+ * Walk upward from a file's folder (stopping at the repository root `.git`)
+ * to check whether Biome is explicitly configured for that file.
+ */
+function hasBiomeConfigForFile(
+	file: string,
+	workDir: string,
+	cache: Map<string, boolean>,
+): boolean {
+	let dir = dirname(resolve(workDir, file));
+	const visited: string[] = [];
+	for (;;) {
+		const cached = cache.get(dir);
+		if (cached !== undefined) {
+			for (const v of visited) cache.set(v, cached);
+			return cached;
+		}
+		visited.push(dir);
+		if (BIOME_CONFIG_NAMES.some((name) => existsSync(join(dir, name)))) {
+			for (const v of visited) cache.set(v, true);
+			return true;
+		}
+		if (existsSync(join(dir, ".git"))) {
+			for (const v of visited) cache.set(v, false);
+			return false;
+		}
+		const parent = dirname(dir);
+		if (parent === dir) {
+			for (const v of visited) cache.set(v, false);
+			return false;
+		}
+		dir = parent;
+	}
 }
 
 export type SyntaxToolUnavailable = Readonly<{
@@ -264,18 +317,52 @@ function validateManagedJsonFiles(
 	return errors;
 }
 
-/**
- * Parse Biome's JSON reporter output into structured SyntaxDiagnostic[].
- * Returns an empty array if the output cannot be parsed.
- */
-export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
+function parseBiomeJsonText(output: string): BiomeJsonOutput | null {
 	try {
-		const parsed: BiomeJsonOutput = JSON.parse(output);
-		if (!parsed.diagnostics || !Array.isArray(parsed.diagnostics)) {
-			return [];
+		return JSON.parse(output) as BiomeJsonOutput;
+	} catch {
+		if (!output.includes('"diagnostics"')) return null;
+		// Biome on Windows can emit unescaped path separators inside `"path":"..."`.
+		const repaired = output.replace(
+			/"path":"([^"\r\n]*)"/g,
+			(_, p: string) => `"path":"${p.replace(/\\/g, "\\\\")}"`,
+		);
+		try {
+			return JSON.parse(repaired) as BiomeJsonOutput;
+		} catch {
+			return null;
 		}
+	}
+}
 
-		return parsed.diagnostics
+interface ParseBiomeOptions {
+	readonly ignoreLintRules?: boolean | ((filePath: string) => boolean);
+}
+
+function shouldIgnoreLintForFile(
+	ignoreLintRules: ParseBiomeOptions["ignoreLintRules"],
+	filePath: string,
+): boolean {
+	if (typeof ignoreLintRules === "function") return ignoreLintRules(filePath);
+	return ignoreLintRules ?? false;
+}
+
+/**
+ * Parse Biome's JSON reporter output into structured diagnostics, or signal
+ * `{ ok: false }` when the output is missing or malformed JSON.
+ */
+function parseBiomeResult(
+	output: string,
+	options?: ParseBiomeOptions,
+): { ok: true; diagnostics: SyntaxDiagnostic[] } | { ok: false } {
+	const parsed = parseBiomeJsonText(output);
+	if (!parsed || !Array.isArray(parsed.diagnostics)) {
+		return { ok: false };
+	}
+
+	return {
+		ok: true,
+		diagnostics: parsed.diagnostics
 			.filter(
 				(d) =>
 					d.location?.path &&
@@ -289,22 +376,38 @@ export function parseBiomeOutput(output: string): SyntaxDiagnostic[] {
 				column: d.location.start.column,
 				message: d.message,
 				severity:
-					d.severity === "error" && !isNonSyntaxBiomeCategory(d.category)
+					d.severity === "error" &&
+					!isNonSyntaxBiomeCategory(
+						d.category,
+						shouldIgnoreLintForFile(options?.ignoreLintRules, d.location.path),
+					)
 						? ("error" as const)
 						: ("warning" as const),
 				...(isBiomeLintCategory(d.category) ? { lint: true as const } : {}),
-			}));
-	} catch {
-		return [];
-	}
+			})),
+	};
 }
 
-/** The single error diagnostic reported when a checker cannot run. */
-function failedToRun(tool: string, error: ProcessError): SyntaxGuardResult {
-	const reason =
-		error.kind === "timeout"
-			? `timed out after ${error.timeoutMs}ms`
-			: error.message;
+/**
+ * Parse Biome's JSON reporter output into structured SyntaxDiagnostic[].
+ * Returns an empty array if the output cannot be parsed.
+ */
+export function parseBiomeOutput(
+	output: string,
+	options?: ParseBiomeOptions,
+): SyntaxDiagnostic[] {
+	const parsed = parseBiomeResult(output, options);
+	return parsed.ok ? parsed.diagnostics : [];
+}
+
+function firstNonEmptyLine(text: string): string | undefined {
+	return text
+		.split(/\r?\n/)
+		.map((l) => l.trim())
+		.find((l) => l.length > 0);
+}
+
+function failedToRunMessage(tool: string, reason: string): SyntaxGuardResult {
 	return {
 		ok: false,
 		error: [
@@ -317,6 +420,15 @@ function failedToRun(tool: string, error: ProcessError): SyntaxGuardResult {
 			},
 		],
 	};
+}
+
+/** The single error diagnostic reported when a checker cannot run. */
+function failedToRun(tool: string, error: ProcessError): SyntaxGuardResult {
+	const reason =
+		error.kind === "timeout"
+			? `timed out after ${error.timeoutMs}ms`
+			: error.message;
+	return failedToRunMessage(tool, reason);
 }
 
 /**
@@ -377,13 +489,30 @@ export async function syntaxGuard(
 		return failedToRun("biome", result.error);
 	}
 
-	// Parse diagnostics from JSON output
-	const allDiagnostics = [
-		...jsonErrors,
-		...(result.value.exitCode === 0
-			? []
-			: parseBiomeOutput(result.value.stdout)),
-	];
+	// Parse diagnostics from JSON output; a non-zero exit without valid JSON
+	// means Biome crashed before producing a report, not a clean pass.
+	// Without a Biome config covering a file, skip Biome's default lint rules (#721).
+	const configCache = new Map<string, boolean>();
+	let biomeDiagnostics: SyntaxDiagnostic[] = [];
+	if (result.value.exitCode !== 0) {
+		const parsed = parseBiomeResult(result.value.stdout, {
+			ignoreLintRules: (filePath) =>
+				!hasBiomeConfigForFile(filePath, workDir, configCache),
+		});
+		if (!parsed.ok) {
+			if (jsonErrors.length > 0) {
+				return { ok: false, error: jsonErrors };
+			}
+			const detail =
+				firstNonEmptyLine(result.value.stderr) ??
+				firstNonEmptyLine(result.value.stdout) ??
+				`exited with status ${result.value.exitCode}`;
+			return failedToRunMessage("biome", detail);
+		}
+		biomeDiagnostics = parsed.diagnostics;
+	}
+
+	const allDiagnostics = [...jsonErrors, ...biomeDiagnostics];
 
 	// Only reject on errors, not warnings
 	const errors = allDiagnostics.filter((d) => d.severity === "error");

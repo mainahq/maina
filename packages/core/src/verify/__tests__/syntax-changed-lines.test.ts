@@ -48,6 +48,8 @@ function repo(file: string): string {
 	dirs.push(root);
 	git(root, "init", "-q", "-b", "main");
 	writeFileSync(join(root, file), "old\n");
+	// Without a Biome config its lint rules don't count at all (#721).
+	writeFileSync(join(root, "biome.json"), "{}\n");
 	git(root, "add", "-A");
 	git(root, "commit", "-qm", "init");
 	writeFileSync(join(root, file), "old\nnew\n");

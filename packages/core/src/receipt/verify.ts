@@ -43,6 +43,49 @@ export type VerifyErrorCode =
 	| "hash-mismatch"
 	| "canonicalize-failed";
 
+const RECEIPT_KEYS = new Set([
+	"prTitle",
+	"repo",
+	"timestamp",
+	"status",
+	"hash",
+	"diff",
+	"agent",
+	"promptVersion",
+	"checks",
+	"walkthrough",
+	"feedback",
+	"retries",
+]);
+const DIFF_KEYS = new Set(["additions", "deletions", "files"]);
+const AGENT_KEYS = new Set(["id", "modelVersion"]);
+const PROMPT_VERSION_KEYS = new Set(["constitutionHash", "promptsHash"]);
+const CHECK_KEYS = new Set([
+	"id",
+	"name",
+	"status",
+	"tool",
+	"findings",
+	"patch",
+]);
+const FINDING_KEYS = new Set(["severity", "file", "line", "message", "rule"]);
+const PATCH_KEYS = new Set(["diff", "rationale"]);
+const FEEDBACK_KEYS = new Set(["checkId", "reason", "constitutionHash"]);
+
+function extraKeyError(
+	obj: Record<string, unknown>,
+	allowed: ReadonlySet<string>,
+	prefix = "",
+) {
+	for (const key of Object.keys(obj)) {
+		if (!allowed.has(key)) {
+			const path = prefix ? `${prefix}.${key}` : key;
+			return invalid(path, "not allowed by the v1 receipt schema");
+		}
+	}
+	return null;
+}
+
 /**
  * Compute the canonical sha256 hash for a receipt payload (minus the `hash`
  * field). Returns a Result — if the payload contains unsupported JS types
@@ -119,6 +162,8 @@ function validateShape(
 			};
 		}
 	}
+	const topExtra = extraKeyError(r, RECEIPT_KEYS);
+	if (topExtra) return topExtra;
 
 	if (typeof r.prTitle !== "string" || r.prTitle.length === 0) {
 		return invalid("prTitle", "non-empty string");
@@ -164,8 +209,6 @@ function validateShape(
 	if (checksErr) return checksErr;
 	const fbErr = validateFeedback(r.feedback);
 	if (fbErr) return fbErr;
-	const triageErr = validateTriage(r.triage);
-	if (triageErr) return triageErr;
 
 	return { ok: true };
 }
@@ -181,6 +224,8 @@ function invalid(field: string, expect: string) {
 function validateDiff(v: unknown) {
 	if (typeof v !== "object" || v === null) return invalid("diff", "object");
 	const d = v as Record<string, unknown>;
+	const extra = extraKeyError(d, DIFF_KEYS, "diff");
+	if (extra) return extra;
 	for (const k of ["additions", "deletions", "files"]) {
 		if (
 			typeof d[k] !== "number" ||
@@ -196,6 +241,8 @@ function validateDiff(v: unknown) {
 function validateAgent(v: unknown) {
 	if (typeof v !== "object" || v === null) return invalid("agent", "object");
 	const a = v as Record<string, unknown>;
+	const extra = extraKeyError(a, AGENT_KEYS, "agent");
+	if (extra) return extra;
 	if (typeof a.id !== "string" || a.id.length === 0)
 		return invalid("agent.id", "non-empty string");
 	if (typeof a.modelVersion !== "string" || a.modelVersion.length === 0) {
@@ -208,6 +255,8 @@ function validatePromptVersion(v: unknown) {
 	if (typeof v !== "object" || v === null)
 		return invalid("promptVersion", "object");
 	const p = v as Record<string, unknown>;
+	const extra = extraKeyError(p, PROMPT_VERSION_KEYS, "promptVersion");
+	if (extra) return extra;
 	for (const k of ["constitutionHash", "promptsHash"]) {
 		if (typeof p[k] !== "string" || !HEX64.test(p[k] as string)) {
 			return invalid(`promptVersion.${k}`, "64 lowercase hex chars");
@@ -230,6 +279,8 @@ function validateChecks(v: unknown) {
 					message: `checks[${i}].${k} missing`,
 				};
 		}
+		const checkExtra = extraKeyError(c, CHECK_KEYS, `checks[${i}]`);
+		if (checkExtra) return checkExtra;
 		if (typeof c.id !== "string" || c.id.length === 0)
 			return invalid(`checks[${i}].id`, "non-empty string");
 		if (typeof c.name !== "string" || c.name.length === 0)
@@ -249,6 +300,12 @@ function validateChecks(v: unknown) {
 			const f = c.findings[j] as Record<string, unknown>;
 			if (typeof f !== "object" || f === null)
 				return invalid(`checks[${i}].findings[${j}]`, "object");
+			const findingExtra = extraKeyError(
+				f,
+				FINDING_KEYS,
+				`checks[${i}].findings[${j}]`,
+			);
+			if (findingExtra) return findingExtra;
 			if (typeof f.severity !== "string" || !SEVERITIES.includes(f.severity)) {
 				return invalid(
 					`checks[${i}].findings[${j}].severity`,
@@ -274,20 +331,13 @@ function validateChecks(v: unknown) {
 					"string when present",
 				);
 			}
-			if (
-				f.realProbability !== undefined &&
-				!isProbability(f.realProbability)
-			) {
-				return invalid(
-					`checks[${i}].findings[${j}].realProbability`,
-					"a number in [0, 1] when present",
-				);
-			}
 		}
 		if (c.patch !== undefined) {
 			const p = c.patch as Record<string, unknown>;
 			if (typeof p !== "object" || p === null)
 				return invalid(`checks[${i}].patch`, "object");
+			const patchExtra = extraKeyError(p, PATCH_KEYS, `checks[${i}].patch`);
+			if (patchExtra) return patchExtra;
 			if (typeof p.diff !== "string")
 				return invalid(`checks[${i}].patch.diff`, "string");
 			if (typeof p.rationale !== "string" || p.rationale.length === 0) {
@@ -298,31 +348,14 @@ function validateChecks(v: unknown) {
 	return null;
 }
 
-function isProbability(v: unknown): boolean {
-	return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
-}
-
-/** `triage` is optional (#329); when present every field is checked. */
-function validateTriage(v: unknown) {
-	if (v === undefined) return null;
-	if (typeof v !== "object" || v === null || Array.isArray(v))
-		return invalid("triage", "object when present");
-	const t = v as Record<string, unknown>;
-	if (typeof t.decisionId !== "string" || t.decisionId.length === 0)
-		return invalid("triage.decisionId", "non-empty string");
-	if (typeof t.needsReview !== "boolean")
-		return invalid("triage.needsReview", "boolean");
-	if (!isProbability(t.confidence))
-		return invalid("triage.confidence", "a number in [0, 1]");
-	return null;
-}
-
 function validateFeedback(v: unknown) {
 	if (!Array.isArray(v)) return invalid("feedback", "array");
 	for (let i = 0; i < v.length; i++) {
 		const f = v[i] as Record<string, unknown>;
 		if (typeof f !== "object" || f === null)
 			return invalid(`feedback[${i}]`, "object");
+		const fbExtra = extraKeyError(f, FEEDBACK_KEYS, `feedback[${i}]`);
+		if (fbExtra) return fbExtra;
 		if (typeof f.checkId !== "string" || f.checkId.length === 0)
 			return invalid(`feedback[${i}].checkId`, "non-empty string");
 		if (typeof f.reason !== "string" || f.reason.length === 0)

@@ -10,9 +10,13 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { formatGateMessage } from "@mainahq/core";
+import {
+	DEFAULT_POLICY,
+	evaluateRules,
+	formatGateMessage,
+} from "@mainahq/core";
 import Ajv from "ajv";
-import type { GateDecision, GateEvent } from "../../gate";
+import { type GateDecision, type GateEvent, toCoreGateEvent } from "../../gate";
 import {
 	type ClaudeEvent,
 	type ClaudeResult,
@@ -576,5 +580,50 @@ describe("withTerminalSequence", () => {
 	test("no sequence, no change", () => {
 		const out = toClaude({ hookEvent: "Stop", context: "note" });
 		expect(withTerminalSequence(out, null)).toEqual(out);
+	});
+});
+
+describe("MCP plugin naming through the Claude Code adapter", () => {
+	const toCoreFromClaude = (toolName: string) => {
+		const ev = fromClaude({
+			hook_event_name: "PreToolUse",
+			session_id: "s1",
+			cwd: "/home/user/project",
+			tool_name: toolName,
+			tool_input: {},
+		});
+		expect(ev.type, toolName).toBe("gate");
+		if (ev.type !== "gate") return null;
+		return toCoreGateEvent(ev.event, "/home/user/project");
+	};
+
+	test("Maina plugin tools (mcp__plugin_maina_maina__*) stay allowed while external writes ask", () => {
+		for (const toolName of [
+			"mcp__plugin_maina_maina__decide",
+			"mcp__plugin_maina_maina__status",
+			"mcp__plugin_maina_maina__receipt",
+			"mcp__plugin_maina_maina__ask_question",
+		]) {
+			const coreEvent = toCoreFromClaude(toolName);
+			expect(coreEvent, toolName).not.toBeNull();
+			if (coreEvent === null) continue;
+			expect(
+				evaluateRules(coreEvent, DEFAULT_POLICY, { shell: null }).kind,
+				toolName,
+			).toBe("no_rule");
+		}
+
+		for (const toolName of [
+			"mcp__plugin_maina_maina__delete_file",
+			"mcp__github__create_issue",
+		]) {
+			const coreEvent = toCoreFromClaude(toolName);
+			expect(coreEvent, toolName).not.toBeNull();
+			if (coreEvent === null) continue;
+			expect(
+				evaluateRules(coreEvent, DEFAULT_POLICY, { shell: null }).kind,
+				toolName,
+			).toBe("ask");
+		}
 	});
 });

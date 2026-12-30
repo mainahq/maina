@@ -336,6 +336,31 @@ describe("parseBiomeOutput", () => {
 		).toBeNull();
 	});
 
+	it("downgrades all biome lint categories when ignoreLintRules is true (#721)", () => {
+		const json = JSON.stringify({
+			summary: { errors: 1, warnings: 0 },
+			diagnostics: [
+				{
+					severity: "error",
+					message: "Use === instead of ==.",
+					category: "lint/suspicious/noDoubleEquals",
+					location: {
+						path: "/tmp/a.ts",
+						start: { line: 1, column: 10 },
+						end: { line: 1, column: 12 },
+					},
+					advices: [],
+				},
+			],
+			command: "check",
+		});
+
+		expect(parseBiomeOutput(json)[0]?.severity).toBe("error");
+		expect(parseBiomeOutput(json, { ignoreLintRules: true })[0]?.severity).toBe(
+			"warning",
+		);
+	});
+
 	it("parseFallbackSyntax passes valid TS and catches broken TS and JSON (#715)", () => {
 		const dir = mkdtempSync(join(tmpdir(), "maina-fallback-syntax-"));
 		try {

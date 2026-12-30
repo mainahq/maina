@@ -729,6 +729,20 @@ export async function setupAction(
 			repoSummary,
 			fingerprint: deviceFingerprint(),
 			userAgent: userAgent(ci),
+			...(options.telemetry === undefined
+				? {}
+				: { telemetry: options.telemetry }),
+			confirmCloud: async () => {
+				if (!interactive) return false;
+				sp2.stop("No host AI or local API key found.");
+				const approved = await deps.confirm({
+					message:
+						"Send a repo summary (file count, stack, top-level names, and package.json name/description/scripts) and a hashed device ID to api.mainahq.com/v1/setup to tailor your constitution?",
+					initial: false,
+				});
+				sp2.start("Generating tailored constitution…");
+				return approved;
+			},
 		};
 		if (options.forceAISource !== undefined) {
 			aiResolveOptions.forceSource = options.forceAISource;
