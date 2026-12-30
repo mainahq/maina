@@ -23,6 +23,7 @@ import {
 	getDiffStats,
 	getHeadCommitMessage,
 	getRepoSlug,
+	hasMergeBase,
 	parseNumstat,
 	refExists,
 } from "../index";
@@ -87,6 +88,18 @@ describe("git functions over an injected GitPort", () => {
 				root: "/repo",
 				args: ["rev-parse", "--verify", "--quiet", "nosuchbranch^{commit}"],
 			},
+		]);
+	});
+
+	test("hasMergeBase verifies a shared commit and rejects empty or flag-like refs", async () => {
+		const git = createFakeGit({ "merge-base main HEAD": "abc123\n" });
+		expect(await hasMergeBase("main", "HEAD", "/repo", git)).toBe(true);
+		expect(await hasMergeBase("origin/main", "HEAD", "/repo", git)).toBe(false);
+		expect(await hasMergeBase("", "HEAD", "/repo", git)).toBe(false);
+		expect(await hasMergeBase("--all", "HEAD", "/repo", git)).toBe(false);
+		expect(git.calls()).toEqual([
+			{ root: "/repo", args: ["merge-base", "main", "HEAD"] },
+			{ root: "/repo", args: ["merge-base", "origin/main", "HEAD"] },
 		]);
 	});
 });

@@ -9,6 +9,7 @@ import {
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { comprehensiveReview, type ToolReport } from "@mainahq/core";
 import { type ReviewDeps, reviewAction, reviewCommand } from "../review";
 
@@ -264,6 +265,7 @@ describe("reviewAction missing base handling", () => {
 		const realGitDeps: ReviewDeps = {
 			...makeDeps("passed"),
 			refExists: (ref, dir) => core.refExists(ref, dir),
+			hasMergeBase: (left, right, dir) => core.hasMergeBase(left, right, dir),
 			getDiff: (r1, r2, dir) => core.getDiff(r1, r2, dir),
 			getChangedFiles: (since, dir) => core.getChangedFiles(since, dir),
 		};
@@ -278,6 +280,80 @@ describe("reviewAction missing base handling", () => {
 			const res = await reviewAction({ base, cwd: repo }, realGitDeps);
 			expect(res.reviewed, base).toBe(false);
 			expect(res.error, base).toContain(base);
+		}
+	});
+
+	test("fails with exit code 3 when a three-dot range has no shared commit in shallow clone", async () => {
+		const upstream = initRepo();
+		writeFileSync(join(upstream, "app.ts"), "export const x = 1;\n");
+		git(upstream, "add", "app.ts");
+		git(upstream, "commit", "-qm", "base");
+		git(upstream, "checkout", "-qb", "feature");
+		writeFileSync(join(upstream, "app.ts"), "export const x = 2;\n");
+		git(upstream, "add", "app.ts");
+		git(upstream, "commit", "-qm", "feature commit");
+
+		const shallow = mkdtempSync(join(tmpdir(), "maina-review-shallow-"));
+		dirs.push(shallow);
+		const url = pathToFileURL(upstream).href;
+		git(
+			shallow,
+			"-c",
+			"protocol.file.allow=always",
+			"clone",
+			"--depth",
+			"1",
+			"--branch",
+			"feature",
+			url,
+			".",
+		);
+		git(
+			shallow,
+			"-c",
+			"protocol.file.allow=always",
+			"fetch",
+			"--depth",
+			"1",
+			"origin",
+			"main:refs/remotes/origin/main",
+		);
+
+		const actionRes = await reviewAction({
+			base: "origin/main...HEAD",
+			cwd: shallow,
+		});
+		expect(actionRes.reviewed).toBe(false);
+		expect(actionRes.error).toContain("no shared commit");
+		expect(actionRes.error).toContain("fetch");
+
+		const origCwd = process.cwd();
+		const origExitCode = process.exitCode;
+		const chunks: string[] = [];
+		const writeSpy = spyOn(process.stdout, "write").mockImplementation(((
+			chunk: string | Uint8Array,
+		) => {
+			chunks.push(typeof chunk === "string" ? chunk : chunk.toString());
+			return true;
+		}) as typeof process.stdout.write);
+
+		try {
+			process.chdir(shallow);
+			await reviewCommand().parseAsync(
+				["--base", "origin/main...HEAD", "--json"],
+				{ from: "user" },
+			);
+			expect(process.exitCode).toBe(3);
+			const payload = JSON.parse(chunks.join("")) as {
+				passed: boolean;
+				error?: string;
+			};
+			expect(payload.passed).toBe(false);
+			expect(payload.error).toContain("no shared commit");
+		} finally {
+			writeSpy.mockRestore();
+			process.exitCode = origExitCode ?? 0;
+			process.chdir(origCwd);
 		}
 	});
 

@@ -7,6 +7,7 @@ import {
 	type Finding,
 	getChangedFiles,
 	getDiff,
+	hasMergeBase,
 	recordFeedbackWithCompression,
 	refExists,
 	runPipeline,
@@ -34,6 +35,7 @@ interface ReviewActionResult {
 
 export interface ReviewDeps {
 	refExists?: (ref: string, cwd: string) => Promise<boolean>;
+	hasMergeBase?: (left: string, right: string, cwd: string) => Promise<boolean>;
 	getDiff: (
 		ref1: string | undefined,
 		ref2: string | undefined,
@@ -49,6 +51,7 @@ export interface ReviewDeps {
 
 const defaultDeps: ReviewDeps = {
 	refExists,
+	hasMergeBase,
 	getDiff,
 	getChangedFiles,
 	comprehensiveReview,
@@ -148,24 +151,49 @@ function displayReview(result: ComprehensiveReviewResult): void {
 	log.info(`Verdict: ${verdictIcon} — ${result.verdictReason}`);
 }
 
-function parseDiffRange(ref: string): readonly [string, string] | null {
-	const sep = ref.includes("...") ? "..." : ref.includes("..") ? ".." : null;
+function parseDiffRange(
+	ref: string,
+): Readonly<{ left: string; right: string; threeDot: boolean }> | null {
+	const threeDot = ref.includes("...");
+	const sep = threeDot ? "..." : ref.includes("..") ? ".." : null;
 	if (!sep) return null;
 	const idx = ref.indexOf(sep);
 	const leftRaw = ref.slice(0, idx);
 	const rightRaw = ref.slice(idx + sep.length);
 	if (rightRaw.includes("..") || (!leftRaw && !rightRaw)) return null;
-	return [leftRaw || "HEAD", rightRaw || "HEAD"];
+	return {
+		left: leftRaw || "HEAD",
+		right: rightRaw || "HEAD",
+		threeDot,
+	};
 }
 
-async function baseRefExists(
+async function validateBaseRef(
 	checkRef: (ref: string, cwd: string) => Promise<boolean>,
+	checkMergeBase: (
+		left: string,
+		right: string,
+		cwd: string,
+	) => Promise<boolean>,
 	base: string,
 	cwd: string,
-): Promise<boolean> {
+): Promise<string | null> {
 	const range = parseDiffRange(base);
-	if (!range) return checkRef(base, cwd);
-	return (await checkRef(range[0], cwd)) && (await checkRef(range[1], cwd));
+	if (!range) {
+		return (await checkRef(base, cwd))
+			? null
+			: `Base ref "${base}" does not exist.`;
+	}
+	if (
+		!(await checkRef(range.left, cwd)) ||
+		!(await checkRef(range.right, cwd))
+	) {
+		return `Base ref "${base}" does not exist.`;
+	}
+	if (range.threeDot && !(await checkMergeBase(range.left, range.right, cwd))) {
+		return `Base range "${base}" has no shared commit between "${range.left}" and "${range.right}"; a deeper git fetch (for example \`git fetch --unshallow\`) is needed.`;
+	}
+	return null;
 }
 
 // ── Core Action ─────────────────────────────────────────────────────────────
@@ -180,9 +208,15 @@ export async function reviewAction(
 	// Check that the base ref exists first; otherwise git diff fails cleanly
 	// to "" and an unverified/missing base would be misread as "no changes".
 	const checkRefExists = deps.refExists ?? refExists;
-	if (!(await baseRefExists(checkRefExists, base, cwd))) {
-		const message = `Base ref "${base}" does not exist.`;
-		return { reviewed: false, error: message, reason: message };
+	const checkMergeBase = deps.hasMergeBase ?? hasMergeBase;
+	const baseError = await validateBaseRef(
+		checkRefExists,
+		checkMergeBase,
+		base,
+		cwd,
+	);
+	if (baseError) {
+		return { reviewed: false, error: baseError, reason: baseError };
 	}
 
 	// ── AI availability check ────────────────────────────────────────────
