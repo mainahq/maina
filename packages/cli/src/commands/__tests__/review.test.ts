@@ -1,6 +1,59 @@
-import { describe, expect, test } from "bun:test";
+import {
+	afterEach,
+	describe,
+	expect,
+	setDefaultTimeout,
+	spyOn,
+	test,
+} from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { comprehensiveReview, type ToolReport } from "@mainahq/core";
-import { type ReviewDeps, reviewAction } from "../review";
+import { type ReviewDeps, reviewAction, reviewCommand } from "../review";
+
+setDefaultTimeout(30_000);
+
+const dirs: string[] = [];
+
+afterEach(() => {
+	for (const dir of dirs.splice(0)) {
+		try {
+			rmSync(dir, { recursive: true, force: true });
+		} catch {
+			// best effort on Windows temp locks
+		}
+	}
+});
+
+function git(cwd: string, ...args: string[]): string {
+	const res = Bun.spawnSync(
+		[
+			"git",
+			"-c",
+			"user.name=tester",
+			"-c",
+			"user.email=tester@example.com",
+			"-c",
+			"core.hooksPath=/dev/null",
+			"-c",
+			"commit.gpgsign=false",
+			...args,
+		],
+		{ cwd },
+	);
+	expect(res.exitCode, `git ${args.join(" ")}: ${res.stderr.toString()}`).toBe(
+		0,
+	);
+	return res.stdout.toString().trim();
+}
+
+function initRepo(): string {
+	const dir = mkdtempSync(join(tmpdir(), "maina-review-test-"));
+	dirs.push(dir);
+	git(dir, "init", "-q", "-b", "main");
+	return dir;
+}
 
 const CLEAN_DIFF = [
 	"diff --git a/src/hello.ts b/src/hello.ts",
@@ -42,6 +95,7 @@ function makeDeps(
 	} = {},
 ): ReviewDeps {
 	return {
+		refExists: async () => true,
 		getDiff: async () => CLEAN_DIFF,
 		getChangedFiles: async () => ["src/hello.ts"],
 		comprehensiveReview,
@@ -132,5 +186,106 @@ describe("reviewAction verify pipeline wiring (#735)", () => {
 			}),
 		);
 		expect(lintFail.result?.verdict).toBe("not-ready");
+	});
+});
+
+describe("reviewAction missing base handling", () => {
+	test("returns error naming missing base when ref does not exist", async () => {
+		let diffCalled = false;
+		const res = await reviewAction(
+			{ base: "nosuchbranch", cwd: "/repo" },
+			{
+				...makeDeps("passed"),
+				refExists: async () => false,
+				getDiff: async () => {
+					diffCalled = true;
+					return "";
+				},
+			},
+		);
+		expect(diffCalled).toBe(false);
+		expect(res.reviewed).toBe(false);
+		expect(res.error).toContain("nosuchbranch");
+	});
+
+	test("keeps empty-diff behavior without error when base exists and diff is empty", async () => {
+		const res = await reviewAction(
+			{ base: "main", cwd: "/repo" },
+			{
+				...makeDeps("passed"),
+				refExists: async () => true,
+				getDiff: async () => "",
+			},
+		);
+		expect(res.reviewed).toBe(false);
+		expect(res.error).toBeUndefined();
+		expect(res.reason).toBe("No changes to review");
+	});
+
+	test("fails with error in real single-commit repo for default HEAD~1 or missing --base, while passing valid empty base", async () => {
+		const repo = initRepo();
+		writeFileSync(join(repo, "app.ts"), "export const x = 1;\n");
+		git(repo, "add", "app.ts");
+		git(repo, "commit", "-qm", "initial");
+
+		// Default base HEAD~1 does not exist on a single-commit repo
+		const missingDefault = await reviewAction({ cwd: repo });
+		expect(missingDefault.reviewed).toBe(false);
+		expect(missingDefault.error).toContain("HEAD~1");
+
+		// Explicit missing base ref
+		const missingBranch = await reviewAction({
+			base: "nosuchbranch",
+			cwd: repo,
+		});
+		expect(missingBranch.reviewed).toBe(false);
+		expect(missingBranch.error).toContain("nosuchbranch");
+
+		// Existing base ref with no changes returns clean no-changes reason
+		const validEmpty = await reviewAction({ base: "main", cwd: repo });
+		expect(validEmpty.reviewed).toBe(false);
+		expect(validEmpty.error).toBeUndefined();
+		expect(validEmpty.reason).toBe("No changes to review");
+	});
+
+	test("reviewCommand --json outputs passed:false and non-zero exit when base does not exist", async () => {
+		const repo = initRepo();
+		writeFileSync(join(repo, "app.ts"), "export const ok = true;\n");
+		git(repo, "add", "app.ts");
+		git(repo, "commit", "-qm", "init");
+
+		const origCwd = process.cwd();
+		const origExitCode = process.exitCode;
+		const chunks: string[] = [];
+		const writeSpy = spyOn(process.stdout, "write").mockImplementation(((
+			chunk: string | Uint8Array,
+		) => {
+			chunks.push(typeof chunk === "string" ? chunk : chunk.toString());
+			return true;
+		}) as typeof process.stdout.write);
+
+		try {
+			process.chdir(repo);
+			await reviewCommand().parseAsync(["--base", "nosuchbranch", "--json"], {
+				from: "user",
+			});
+			expect(process.exitCode).toBe(3);
+			const payload = JSON.parse(chunks.join("")) as {
+				passed: boolean;
+				error?: string;
+				stage1: unknown;
+				stage2: unknown;
+				findings: unknown[];
+			};
+			expect(payload.passed).toBe(false);
+			expect(payload.error).toContain("nosuchbranch");
+			expect(payload.stage1).toBeNull();
+			expect(payload.stage2).toBeNull();
+			expect(payload.findings).toEqual([]);
+		} finally {
+			writeSpy.mockRestore();
+			process.exitCode = origExitCode ?? 0;
+			process.chdir(origCwd);
+		}
 	});
 });

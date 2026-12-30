@@ -8,12 +8,13 @@ import {
 	getChangedFiles,
 	getDiff,
 	recordFeedbackWithCompression,
+	refExists,
 	runPipeline,
 	systemProcess,
 } from "@mainahq/core";
 import { Command } from "commander";
 import { processEnv } from "../env";
-import { exitCodeFromResult, outputJson } from "../json";
+import { EXIT_CONFIG_ERROR, exitCodeFromResult, outputJson } from "../json";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -26,11 +27,13 @@ interface ReviewActionOptions {
 
 interface ReviewActionResult {
 	reviewed: boolean;
+	error?: string;
 	reason?: string;
 	result?: ComprehensiveReviewResult;
 }
 
 export interface ReviewDeps {
+	refExists?: (ref: string, cwd: string) => Promise<boolean>;
 	getDiff: (
 		ref1: string | undefined,
 		ref2: string | undefined,
@@ -45,6 +48,7 @@ export interface ReviewDeps {
 }
 
 const defaultDeps: ReviewDeps = {
+	refExists,
 	getDiff,
 	getChangedFiles,
 	comprehensiveReview,
@@ -153,9 +157,17 @@ export async function reviewAction(
 	const cwd = options.cwd ?? process.cwd();
 	const base = options.base ?? "HEAD~1";
 
+	// Check that the base ref exists first; otherwise git diff fails cleanly
+	// to "" and an unverified/missing base would be misread as "no changes".
+	const checkRefExists = deps.refExists ?? refExists;
+	if (!(await checkRefExists(base, cwd))) {
+		const message = `Base ref "${base}" does not exist.`;
+		return { reviewed: false, error: message, reason: message };
+	}
+
 	// ── AI availability check ────────────────────────────────────────────
 	const ai = checkAIAvailability(processEnv);
-	if (!ai.available) {
+	if (!ai.available && !options.json) {
 		log.warning("Running without AI — deterministic checks only.");
 	}
 
@@ -247,6 +259,25 @@ export function reviewCommand(): Command {
 			});
 
 			if (!result.reviewed) {
+				if (result.error) {
+					if (options.json) {
+						outputJson(
+							{
+								passed: false,
+								error: result.error,
+								stage1: null,
+								stage2: null,
+								findings: [],
+							},
+							EXIT_CONFIG_ERROR,
+						);
+						return;
+					}
+					log.error(result.error);
+					process.exitCode = EXIT_CONFIG_ERROR;
+					outro("Review failed.");
+					return;
+				}
 				if (options.json) {
 					outputJson(
 						{ passed: true, stage1: null, stage2: null, findings: [] },

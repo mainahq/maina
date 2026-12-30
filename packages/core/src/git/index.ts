@@ -143,16 +143,20 @@ export async function getDiff(
 	return exec(args, cwd, git);
 }
 
-const refExists = async (
+export async function refExists(
 	ref: string,
 	cwd: string,
-	git: GitPort,
-): Promise<boolean> =>
-	(await exec(
-		["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
-		cwd,
-		git,
-	)) !== "";
+	git: GitPort = systemGit,
+): Promise<boolean> {
+	if (!ref.trim() || ref.trimStart().startsWith("-")) return false;
+	return (
+		(await exec(
+			["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
+			cwd,
+			git,
+		)) !== ""
+	);
+}
 
 /**
  * Resolve the branch to diff against. Precedence: `preferred` exactly as
