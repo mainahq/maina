@@ -94,8 +94,8 @@ function linkAllNodeModules(
 			return;
 		}
 		for (const entry of entries) {
-			if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
 			if (entry.name === "node_modules") {
+				if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
 				const sourceModules = join(dir, "node_modules");
 				const targetModules = rel
 					? join(tempRoot, rel, "node_modules")
@@ -104,7 +104,14 @@ function linkAllNodeModules(
 				if (link !== null) linked.push(link);
 				continue;
 			}
-			if (SKIP_SCAN_DIRS.has(entry.name)) continue;
+			// Never follow symlinked directories (such as links pointing to `..`).
+			if (
+				entry.isSymbolicLink() ||
+				!entry.isDirectory() ||
+				SKIP_SCAN_DIRS.has(entry.name)
+			) {
+				continue;
+			}
 			const nextDir = join(dir, entry.name);
 			const nextRel = rel ? join(rel, entry.name) : entry.name;
 			if (existsSync(join(tempRoot, nextRel))) {
@@ -130,13 +137,14 @@ function unlinkIfPresent(path: string | null): void {
 
 /**
  * Ensures verification inspects staged index contents rather than divergent
- * working-tree files. When every staged file matches disk, returns `cwd`
- * directly; when any staged file differs on disk, checks out the staged index
- * into a temporary directory/worktree for the duration of verification.
+ * working-tree files. When the working tree matches the staged index (no
+ * unstaged tracked changes and no untracked files), returns `cwd` directly;
+ * otherwise checks out the staged index into a temporary directory/worktree
+ * for the duration of verification.
  */
 export async function prepareStagedWorkspace(
 	cwd: string,
-	stagedFiles: readonly string[],
+	_stagedFiles: readonly string[],
 	processPort: ProcessPort = systemProcess,
 ): Promise<StagedWorkspaceResult> {
 	const diff = await runGit(processPort, cwd, ["diff", "--name-only", "-z"]);
@@ -145,12 +153,6 @@ export async function prepareStagedWorkspace(
 			ok: false,
 			reason: `Cannot compare staged and working-tree files: ${diff.detail}`,
 		};
-	}
-
-	const dirty = new Set(diff.stdout.split("\0").filter((p) => p.length > 0));
-	const hasDrift = stagedFiles.some((f) => dirty.has(f));
-	if (!hasDrift) {
-		return { ok: true, cwd, cleanup: async () => {} };
 	}
 
 	const topRes = await runGit(processPort, cwd, [
@@ -164,6 +166,32 @@ export async function prepareStagedWorkspace(
 		};
 	}
 	const repoRoot = topRes.stdout.trim();
+
+	const dirty = diff.stdout.split("\0").filter((p) => p.length > 0);
+	let hasDrift = dirty.length > 0;
+	if (!hasDrift) {
+		const untrackedRes = await runGit(processPort, repoRoot, [
+			"ls-files",
+			"--others",
+			"--exclude-standard",
+			"-z",
+		]);
+		if (!untrackedRes.ok) {
+			return {
+				ok: false,
+				reason: `Cannot list untracked files for staged verification: ${untrackedRes.detail}`,
+			};
+		}
+		const untracked = untrackedRes.stdout
+			.split("\0")
+			.filter(
+				(p) => p.length > 0 && p !== ".maina" && !p.startsWith(".maina/"),
+			);
+		hasDrift = untracked.length > 0;
+	}
+	if (!hasDrift) {
+		return { ok: true, cwd, cleanup: async () => {} };
+	}
 
 	const treeRes = await runGit(processPort, cwd, ["write-tree"]);
 	if (!treeRes.ok) {

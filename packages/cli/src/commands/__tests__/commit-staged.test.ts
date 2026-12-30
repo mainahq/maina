@@ -5,6 +5,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -289,6 +290,108 @@ describe("prepareStagedWorkspace", () => {
 		expect(
 			git(dir, "worktree", "list", "--porcelain").split("worktree ").length,
 		).toBe(2);
+	});
+
+	test("uses temporary staged copy when another tracked file has unstaged edits or untracked files exist", async () => {
+		const dir = initRepo();
+		mkdirSync(join(dir, "src"), { recursive: true });
+		const fileA = join(dir, "src", "a.ts");
+		const fileB = join(dir, "src", "b.ts");
+		writeFileSync(fileB, "export const x = 1;\n");
+		writeFileSync(fileA, 'import { x } from "./b";\nexport const y = x;\n');
+		git(dir, "add", "src/a.ts", "src/b.ts");
+		git(dir, "commit", "-qm", "init");
+
+		// Edit b.ts WITHOUT staging it, and import the new export in staged a.ts.
+		writeFileSync(
+			fileB,
+			"export const x = 1;\nexport const unStagedExport = 2;\n",
+		);
+		writeFileSync(
+			fileA,
+			'import { unStagedExport } from "./b";\nexport const y = unStagedExport;\n',
+		);
+		git(dir, "add", "src/a.ts");
+
+		const ws = await prepareStagedWorkspace(dir, ["src/a.ts"]);
+		expect(ws.ok).toBe(true);
+		if (!ws.ok) return;
+		expect(ws.cwd).not.toBe(dir);
+
+		try {
+			expect(
+				readFileSync(join(ws.cwd, "src", "b.ts"), "utf-8").replace(
+					/\r\n/g,
+					"\n",
+				),
+			).toBe("export const x = 1;\n");
+		} finally {
+			await ws.cleanup();
+		}
+
+		// Commit a.ts, then leave an untracked helper file on disk while staging a change.
+		git(dir, "add", "src/b.ts");
+		git(dir, "commit", "-qm", "sync");
+		writeFileSync(join(dir, "src", "helper.ts"), "export const h = 1;\n");
+		writeFileSync(
+			fileA,
+			'import { h } from "./helper";\nexport const y = h;\n',
+		);
+		git(dir, "add", "src/a.ts");
+
+		const wsUntracked = await prepareStagedWorkspace(dir, ["src/a.ts"]);
+		expect(wsUntracked.ok).toBe(true);
+		if (!wsUntracked.ok) return;
+		expect(wsUntracked.cwd).not.toBe(dir);
+
+		try {
+			expect(existsSync(join(wsUntracked.cwd, "src", "helper.ts"))).toBe(false);
+		} finally {
+			await wsUntracked.cleanup();
+		}
+	});
+
+	test("does not follow cyclic symlinked folders when scanning for node_modules", async () => {
+		const dir = initRepo();
+		mkdirSync(join(dir, "src"), { recursive: true });
+		mkdirSync(join(dir, "node_modules"), { recursive: true });
+		const fileA = join(dir, "src", "a.ts");
+		writeFileSync(fileA, "export const a = 1;\n");
+		let createdCycle = false;
+		if (process.platform !== "win32") {
+			symlinkSync("..", join(dir, "src", "x"), "dir");
+			symlinkSync("..", join(dir, "src", "y"), "dir");
+			createdCycle = true;
+		} else {
+			try {
+				symlinkSync("..", join(dir, "src", "x"), "dir");
+				symlinkSync("..", join(dir, "src", "y"), "dir");
+				createdCycle = true;
+			} catch {
+				// Windows without symlink privilege restricts directory symlinks
+			}
+		}
+		if (createdCycle) {
+			git(dir, "add", "src/a.ts", "src/x", "src/y");
+		} else {
+			git(dir, "add", "src/a.ts");
+		}
+		git(dir, "commit", "-qm", "init");
+
+		writeFileSync(fileA, "export const a = 2;\n");
+		git(dir, "add", "src/a.ts");
+		writeFileSync(fileA, "export const a = 3;\n");
+
+		const started = Date.now();
+		const ws = await prepareStagedWorkspace(dir, ["src/a.ts"]);
+		expect(Date.now() - started).toBeLessThan(10_000);
+		expect(ws.ok).toBe(true);
+		if (!ws.ok) return;
+		try {
+			expect(existsSync(join(ws.cwd, "node_modules"))).toBe(true);
+		} finally {
+			await ws.cleanup();
+		}
 	});
 
 	test("fails closed inside a git repo when index-vs-disk comparison fails", async () => {
