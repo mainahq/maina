@@ -231,8 +231,23 @@ function shownReports(pipeline: PipelineResult): ToolReport[] {
 }
 
 /**
+ * `text` without `root` in front of the paths under it. A match must start a
+ * path: with the root `/app`, `src/app/a.ts` stays as it is.
+ */
+function stripRoot(text: string, root: string): string {
+	const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+	if (prefix === sep) return text;
+	const literal = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return text.replace(
+		new RegExp(`(?<![\\p{L}\\p{N}_.~@%+/\\\\-])${literal}`, "gu"),
+		"",
+	);
+}
+
+/**
  * `finding` with paths under `root` made relative to it, as adr/0030
  * requires: an absolute one shows the author's user name and folders (#729).
+ * A path that is already relative needs no change.
  */
 function withRepoPaths(finding: ReceiptFinding, root: string): ReceiptFinding {
 	const path = isAbsolute(finding.file) ? relative(root, finding.file) : "";
@@ -241,10 +256,7 @@ function withRepoPaths(finding: ReceiptFinding, root: string): ReceiptFinding {
 		...finding,
 		file:
 			inside && !isAbsolute(path) ? path.replaceAll(sep, "/") : finding.file,
-		message: finding.message.replaceAll(
-			root.endsWith(sep) ? root : `${root}${sep}`,
-			"",
-		),
+		message: stripRoot(finding.message, root),
 	};
 }
 

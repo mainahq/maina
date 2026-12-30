@@ -278,13 +278,13 @@ describe("buildReceipt", () => {
 			skipped: false,
 			duration: 1,
 		});
-		const receiptFor = async (pipeline: PipelineResult) => {
+		const receiptFor = async (pipeline: PipelineResult, cwd = ROOT) => {
 			const result = await buildReceipt({
 				prTitle: "scoped PR",
 				pipeline,
 				constitutionHash: "a".repeat(64),
 				promptsHash: "b".repeat(64),
-				cwd: ROOT,
+				cwd,
 				env: createFakeEnv(),
 				git: createFakeGit(),
 			});
@@ -373,6 +373,26 @@ describe("buildReceipt", () => {
 				);
 				expect(JSON.stringify(receipt)).not.toContain(ROOT);
 			}
+		});
+
+		test("only whole paths under the root are shortened in a message", async () => {
+			const messageFor = async (message: string, cwd: string) => {
+				const f = { ...finding("semgrep", "src/a.ts", 1), message };
+				const receipt = await receiptFor(
+					stubPipeline({ tools: [report("semgrep", [f])], findings: [f] }),
+					cwd,
+				);
+				return receipt.checks[0]?.findings[0]?.message;
+			};
+			expect(
+				await messageFor('see "/app/src/b.ts" and src/app/c.ts', "/app"),
+			).toBe('see "src/b.ts" and src/app/c.ts');
+			expect(await messageFor("/app.v1/x and /appXv1/y", "/app.v1")).toBe(
+				"x and /appXv1/y",
+			);
+			expect(await messageFor("use a / b, not a/b", "/")).toBe(
+				"use a / b, not a/b",
+			);
 		});
 	});
 
