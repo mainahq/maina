@@ -1167,5 +1167,19 @@
 {"c":"find src -name '*.test.ts' -exec wc -l {} +","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
 {"c":"git log --oneline | (head -5)","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
 {"c":"ls | while read -r f; do echo \"$f\"; done","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
-{"c":"docker exec --help","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]}
+{"c":"docker exec --help","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
+{"c":"curl -X POST https://api.payments.example/v1/refunds -d amount=900","v":"ask","r":"network.write needs confirmation","k":["shell.exec","network.fetch","network.write"]},
+{"c":"http DELETE https://api.example.com/v2/keys/9","v":"ask","r":"network.write needs confirmation","k":["shell.exec","network.fetch","network.write"]},
+{"c":"python scripts/sync_ledger.py --prod","v":"ask","r":"db.production is irreversible","k":["shell.exec","db.production"]},
+{"c":"npx tsx scripts/merge-accounts.ts --env production","v":"ask","r":"db.production is irreversible","k":["shell.exec","db.production"]},
+{"c":"pnpm db:wipe","v":"ask","r":"db.destructive is irreversible","k":["shell.exec","db.destructive"]},
+{"c":"make drop-db","v":"ask","r":"db.destructive is irreversible","k":["shell.exec","db.destructive"]},
+{"c":"unzip tools.zip -d /opt/tools","v":"ask","r":"fs.write.outside is irreversible","k":["shell.exec","fs.write.outside"]},
+{"c":"tar -xzf tools.tgz -C /usr/local","v":"ask","r":"fs.write.outside is irreversible","k":["shell.exec","fs.write.outside"]},
+{"c":"curl -X POST http://localhost:8787/api/orders -d '{}'","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec","network.fetch"]},
+{"c":"python scripts/sync_ledger.py --env staging","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
+{"c":"npm run build -- --prod","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
+{"c":"npm prune --production","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
+{"c":"unzip -o data.zip -d tests/data","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
+{"c":"tar -xzf data.tgz -C vendor","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]}
 ]

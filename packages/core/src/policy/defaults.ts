@@ -34,7 +34,7 @@ export const IRREVERSIBLE_ACTION_CLASSES = [
 	"git.discard",
 	/** `DROP`, `TRUNCATE`, unbounded `DELETE`. */
 	"db.destructive",
-	/** Any write to a production database or data store. */
+	/** Any write to a production database or data store, or a project script run with `--prod`. */
 	"db.production",
 	/** Deploys and releases to a live environment (`vercel --prod`, `kubectl apply`, `wrangler deploy`). */
 	"deploy",
@@ -105,6 +105,11 @@ const REVERSIBLE_ACTION_CLASSES = {
 	"pr.merge": allowed,
 	"deps.install": allowed,
 	"network.fetch": allowed,
+	/**
+	 * A request that may change something on another host (`curl -X POST`, a
+	 * body or an upload). A server on this machine is not one.
+	 */
+	"network.write": asked,
 	"mcp.call": allowed,
 	/** Connected MCP server calls that are not clearly read-only or Maina tools. */
 	"mcp.write": asked,
