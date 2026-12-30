@@ -18,6 +18,7 @@ export const PERMISSION_MODES = [
 	"default",
 	"plan",
 	"accept_edits",
+	"auto",
 	"bypass",
 	"unknown",
 ] as const;

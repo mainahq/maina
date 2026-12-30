@@ -725,6 +725,7 @@ describe("untrusted text never enters the trusted segment (property)", () => {
 		"default",
 		"plan",
 		"accept_edits",
+		"auto",
 		"bypass",
 		"unknown",
 	]);
