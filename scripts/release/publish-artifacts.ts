@@ -9,7 +9,7 @@
  * versions.
  *
  *   bun scripts/release/publish-artifacts.ts --dir dist/release \
- *     --public-key pub.pem [--dry-run] [--npm]
+ *     --public-key pub.pem [--dry-run] [--npm] [--target <commit>]
  *
  * Nothing is published unless the release passes the lockstep check, and a
  * dry-run release (signed with a throwaway key) is never published: with
@@ -31,7 +31,16 @@ type Result<T, E> =
 	| Readonly<{ ok: true; value: T }>
 	| Readonly<{ ok: false; error: E }>;
 
-export type PublishOptions = Readonly<{ dryRun: boolean; npm: boolean }>;
+export type PublishOptions = Readonly<{
+	dryRun: boolean;
+	npm: boolean;
+	/**
+	 * The commit the release's tag points at. Without it `gh` tags the default
+	 * branch's head, which for a v1/main preview is not the commit that built
+	 * the assets.
+	 */
+	target?: string;
+}>;
 
 export type PublishPlan = Readonly<{
 	tag: string;
@@ -110,6 +119,7 @@ export function preparePublish(
 		"--notes",
 		`maina ${release.version}: the CLI packages, the standalone runtime for every OS/arch and the host plugins, released together. Each asset has a detached RSA-SHA256 signature (.sig) by the release key the launcher pins (ADR 0045); release.json lists every artifact with its sha256.`,
 		...(release.version.includes("-") ? ["--prerelease"] : []),
+		...(options.target ? ["--target", options.target] : []),
 	];
 	const npm = options.npm
 		? release.artifacts
@@ -137,6 +147,7 @@ async function main(argv: readonly string[]): Promise<number> {
 				"public-key": { type: "string" },
 				"dry-run": { type: "boolean" },
 				npm: { type: "boolean" },
+				target: { type: "string" },
 			},
 		}).values;
 	} catch (err) {
@@ -170,6 +181,7 @@ async function main(argv: readonly string[]): Promise<number> {
 	const plan = preparePublish(verified.value, readFrom(dir), key, {
 		dryRun,
 		npm: values.npm === true,
+		...(typeof values.target === "string" ? { target: values.target } : {}),
 	});
 	if (!plan.ok) {
 		process.stderr.write(
