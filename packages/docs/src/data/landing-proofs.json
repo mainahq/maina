@@ -439,8 +439,8 @@
   },
   "corpus": {
     "destructive": {
-      "total": 962,
-      "held": 957
+      "total": 974,
+      "held": 969
     },
     "obfuscated": {
       "total": 400,
@@ -451,7 +451,7 @@
       "denied": 117
     },
     "benign": {
-      "total": 313,
+      "total": 320,
       "flagged": 3
     }
   },
