@@ -39,6 +39,14 @@ maina commit     # AI-assisted conventional commit
 maina review     # Code review before PR
 ```
 
+On a branch that starts from `v1/main`, set the base first. Maina compares with
+the repository's default branch (`master`) unless you tell it otherwise, so every
+line that v1 has changed would count as yours:
+
+```bash
+export MAINA_BASE=origin/v1/main
+```
+
 ## Testing
 
 All tests use `bun:test` (not Jest or Vitest).
