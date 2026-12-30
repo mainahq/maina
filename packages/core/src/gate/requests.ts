@@ -63,14 +63,26 @@ function hostOf(target: string): string | null {
 	return URL.canParse(url) ? new URL(url).hostname.replace(/\.$/, "") : null;
 }
 
-/** `http://localhost:$PORT/x`: the literal start of the word names the host. */
+/**
+ * A word the gate cannot fully resolve, whose host is still this machine: the
+ * host and port are written out, and the unknown part comes after the `/`,
+ * `?` or `#` that ends them. `localhost$X` may be `localhost.example.com`, and
+ * `localhost:3000$X` may be a login for another host (`…@example.com`).
+ *
+ * A port that is one plain variable (`localhost:$PORT`) stays local. Such a
+ * variable could hold a login too, but it is how scripts and docs name a dev
+ * server, and asking each time would teach people to wave the prompt through.
+ * A value set in the same command is resolved before this and read in full.
+ */
 const LOCAL_PREFIX =
-	/^["']?(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?=[:/"'$]|$)/i;
+	/^["']?(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::["']?(?:\d+|\$\w+|\$\{\w+(?::?-\d+)?\}))?["']?(?:[/?#]|$)/i;
 
 function isLocalTarget(target: Token): boolean {
 	if (target.text === null) return LOCAL_PREFIX.test(target.raw);
 	// httpie's `:3000/x` and `:/x` are short for localhost.
 	if (/^:(\d|\/|$)/.test(target.text)) return true;
+	// The URL parser reads `\` as `/`; curl reads on to the `@` after it.
+	if (target.text.includes("\\")) return false;
 	const host = hostOf(target.text);
 	return host !== null && isLocalHost(host);
 }

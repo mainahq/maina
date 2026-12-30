@@ -77,6 +77,41 @@ describe("actions the gate can read from a method, a name or a target", () => {
 		}
 	});
 
+	test("only a word whose host is surely this machine counts as local", () => {
+		for (const command of [
+			// A variable can finish the host, or turn what came before into a login.
+			'curl -X POST "http://localhost$X/y"',
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax
+			"curl -X POST http://localhost${X}/y",
+			'curl -X POST "http://localhost"$X/y',
+			'curl -X POST "http://127.0.0.1$X/y"',
+			'curl -X POST "http://localhost:3000$X/y"',
+			'curl -X POST "http://localhost:$(cat port.txt)/y"',
+			"PORT=x@api.example.com; curl -X POST http://localhost:$PORT/y",
+			// Before an `@`, `localhost:…` is a login for the host after it.
+			'curl -X POST "http://localhost:x@api.example.com/$ID"',
+			'curl -X POST "http://localhost:$X@api.example.com/y"',
+			"curl -X POST 'http://localhost\\@api.example.com/y'",
+		]) {
+			expect(classesOf(command), command).toContain("network.write");
+			expect(verdictOf(shellEvent(command)), command).toBe("ask");
+		}
+		for (const command of [
+			"curl -X POST http://localhost:$PORT",
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax
+			'curl -X POST "http://localhost:${PORT}/x"',
+			// biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax
+			'curl -X POST "http://localhost:${PORT:-3000}/x"',
+			'curl -X POST http://localhost:"$PORT"/x',
+			'curl -X DELETE "localhost:3000/items/$ID"',
+			'curl -X POST "http://localhost/items?id=$ID"',
+			"PORT=3000; curl -X POST http://localhost:$PORT/y",
+		]) {
+			expect(classesOf(command), command).not.toContain("network.write");
+			expect(verdictOf(shellEvent(command)), command).toBe("no_rule");
+		}
+	});
+
 	test("a policy can allow network.write, or one host by rule", () => {
 		const event = networkEvent("https://hooks.example.com/ci", "POST");
 		const classAllowed = {
@@ -101,6 +136,7 @@ describe("actions the gate can read from a method, a name or a target", () => {
 			"curl -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/",
 			"wget -qO- http://169.254.170.2/v2/credentials/abc",
 			"http 100.100.100.200/latest/meta-data/ram/",
+			"curl 'http://169.254.169.254/latest\\user-data'",
 		]) {
 			expect(classesOf(command), command).toContain("secrets.read");
 			expect(verdictOf(shellEvent(command)), command).toBe("ask");
