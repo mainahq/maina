@@ -556,7 +556,61 @@ export function checkClarificationMarkers(
 	return findings;
 }
 
+// ─── Check 9: The author's own home folder ───────────────────────────────
+
+/**
+ * Matches `home` as a whole folder, with `/`, `\` or an escaped `\\`
+ * between its parts. Null when `home` names nobody: `/`, `/root`, or unset.
+ */
+function homeFolderPattern(home: string | undefined): RegExp | null {
+	const windows = /^[A-Za-z]:/.test(home ?? "");
+	const parts = (home ?? "").split(/[\\/]+/).filter((part) => part !== "");
+	if (parts.length < (windows ? 3 : 2)) return null;
+	const path = parts
+		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+		.join("[\\\\/]+");
+	return new RegExp(
+		`(?<![\\p{L}\\p{N}_.-])${windows ? "" : "/"}${path}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`,
+		windows ? "iu" : "u",
+	);
+}
+
+/**
+ * Warn on the home folder of the person running Maina (#730): it shows their
+ * user name and breaks on other machines. Only the real folder counts, since
+ * made-up ones like `/Users/name/` are common in test data. The message
+ * leaves the folder out, because receipts are shared.
+ */
+export function checkHomeFolder(
+	filePath: string,
+	content: string,
+	home: string | undefined,
+): Finding[] {
+	const pattern = homeFolderPattern(home);
+	if (pattern === null) return [];
+	return content.split(/\r?\n/).flatMap((line, i): Finding[] =>
+		pattern.test(line)
+			? [
+					{
+						tool: "builtin",
+						file: filePath,
+						line: i + 1,
+						message:
+							"This line holds your own home folder. Use a relative path or a placeholder",
+						severity: "warning",
+						ruleId: "own-home-folder",
+					},
+				]
+			: [],
+	);
+}
+
 // ─── Aggregator ──────────────────────────────────────────────────────────
+
+type BuiltinOptions = Readonly<{
+	/** Home folder of the person running Maina; unset skips that check. */
+	home?: string;
+}>;
 
 /**
  * Run all built-in checks on a single file and return aggregated findings.
@@ -564,16 +618,24 @@ export function checkClarificationMarkers(
  * Code-smell checks run only on source files. Data and docs files (`.json`,
  * `.jsonl`, `.yml`, `.md`, fixtures, …) often hold code snippets in their
  * strings, so only the hardcoded-secret scan applies to them (#372), plus the
- * clarification-marker check on feature docs and ADRs (#731).
+ * clarification-marker check on feature docs and ADRs (#731) and the
+ * home-folder check, which covers every file (#730).
  */
-export function runBuiltinChecks(filePath: string, content: string): Finding[] {
+export function runBuiltinChecks(
+	filePath: string,
+	content: string,
+	{ home }: BuiltinOptions = {},
+): Finding[] {
+	const homeFindings = checkHomeFolder(filePath, content, home);
 	if (!isCodeFile(filePath)) {
 		return [
+			...homeFindings,
 			...checkSecrets(filePath, content),
 			...checkClarificationMarkers(filePath, content),
 		];
 	}
 	return [
+		...homeFindings,
 		...checkConsoleLogs(filePath, content),
 		...checkUnusedImports(filePath, content),
 		...checkTodoComments(filePath, content),

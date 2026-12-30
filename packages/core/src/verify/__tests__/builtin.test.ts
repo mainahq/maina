@@ -14,6 +14,7 @@ import {
 	checkConsoleLogs,
 	checkEmptyCatch,
 	checkFileSize,
+	checkHomeFolder,
 	checkSecrets,
 	checkTodoComments,
 	checkUnusedImports,
@@ -814,5 +815,70 @@ describe("checkClarificationMarkers (#731)", () => {
 		expect(flagged("README.md")).toBe(false);
 		expect(flagged("packages/docs/adr/0001-choice.md")).toBe(false);
 		expect(flagged(".maina/features/001-login/data.json")).toBe(false);
+	});
+});
+
+// ─── checkHomeFolder ─────────────────────────────────────────────────────
+
+describe("checkHomeFolder (#730)", () => {
+	const HOME = "/Users/ada";
+	const lines = (content: string, home: string | undefined = HOME) =>
+		checkHomeFolder("docs/a.md", content, home).map((f) => f.line);
+
+	it("warns on the author's own home folder, without repeating it", () => {
+		const [finding] = checkHomeFolder(
+			"docs/a.md",
+			"# Setup\ncd /Users/ada/code/maina\n",
+			HOME,
+		);
+		expect(finding).toMatchObject({
+			tool: "builtin",
+			line: 2,
+			severity: "warning",
+			ruleId: "own-home-folder",
+		});
+		expect(finding?.message).not.toContain("ada");
+	});
+
+	it("matches quoted, bare and file:// forms", () => {
+		expect(
+			lines(
+				'"/Users/ada"\nfile:///Users/ada/a.ts\nHOME=/Users/ada\n/Users/ada.',
+			),
+		).toEqual([1, 2, 3, 4]);
+	});
+
+	it("ignores other people's folders and longer names", () => {
+		expect(
+			lines(
+				"/Users/name/a\n/Users/adam/a\n/Users/ada-old\n/Users/ada.bak\n/mnt/Users/ada\nhttps://x.dev/Users/ada\n",
+			),
+		).toEqual([]);
+	});
+
+	it("matches Windows folders, escaped or with forward slashes", () => {
+		const home = "C:\\Users\\Ada";
+		expect(
+			lines(
+				'C:\\Users\\Ada\\code\n"C:\\\\Users\\\\Ada\\\\code"\nc:/users/ada/code\nC:\\Users\\Adam\n',
+				home,
+			),
+		).toEqual([1, 2, 3]);
+	});
+
+	it("skips a home folder that names nobody", () => {
+		expect(lines("/root/a\n/\n", "/root")).toEqual([]);
+		expect(lines("/a\n", "/")).toEqual([]);
+		expect(checkHomeFolder("a.md", "/Users/ada", undefined)).toEqual([]);
+	});
+
+	it("runs on code and on data files, only when a home is given", () => {
+		const rules = (path: string, home?: string) =>
+			runBuiltinChecks(path, 'x = "/Users/ada/a"\n', { home }).map(
+				(f) => f.ruleId,
+			);
+		expect(rules("a.py", HOME)).toContain("own-home-folder");
+		expect(rules("a.json", HOME)).toContain("own-home-folder");
+		expect(rules("a.json")).not.toContain("own-home-folder");
 	});
 });
