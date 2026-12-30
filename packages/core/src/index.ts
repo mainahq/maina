@@ -683,6 +683,7 @@ export {
 	getStagedFiles,
 	getTrackedFiles,
 	parseShortstat,
+	refExists,
 	resolveBaseBranch,
 } from "./git/index";
 export {
