@@ -150,12 +150,13 @@ function classifyRead(
 // ── Gate control files (#447) ───────────────────────────────────────────────
 
 /**
- * Files that configure the gate itself: a maina policy (`.maina/policy*`, in
- * the repo or the user's home) and the host hook configs that run maina
- * (`.claude/settings*.json`, `.cursor/hooks.json`, `.codex/hooks.json`,
- * `.codex/config.toml`). An agent writing, moving or deleting one could
- * override its own gate, so each is `gate.self_override`. So is anything in
- * an installed maina plugin (#533). The match ignores letter case: macOS and
+ * Files that configure or back the gate itself: a maina policy
+ * (`.maina/policy*`), the append-only decision log (`.maina/decisions.db*`),
+ * and the host hook configs that run maina (`.claude/settings*.json`,
+ * `.cursor/hooks.json`, `.codex/hooks.json`, `.codex/config.toml`). An agent
+ * writing, truncating, moving or deleting one could override or erase its own
+ * gate record, so each is `gate.self_override`. So is anything in an
+ * installed maina plugin (#533). The match ignores letter case: macOS and
  * Windows file systems do, so `.Claude/Settings.json` is the same file there.
  */
 function isGateControlFile(path: string): boolean {
@@ -164,7 +165,11 @@ function isGateControlFile(path: string): boolean {
 	const name = segments.at(-1) ?? "";
 	switch (segments.at(-2)) {
 		case ".maina":
-			return name.startsWith("policy");
+			return (
+				name.startsWith("policy") ||
+				name === "decisions.db" ||
+				name.startsWith("decisions.db-")
+			);
 		case ".claude":
 			return /^settings(\.[^.]+)*\.json$/.test(name);
 		case ".cursor":
@@ -383,9 +388,36 @@ function classifyMcp(
 		}
 	}
 	if (mcpTouchesGateControl(event, ctx)) out.add("gate.self_override");
-	const deletes = mcpDeletedResource(toolWords(event.action.tool));
+	const words = toolWords(event.action.tool);
+	const deletes = mcpDeletedResource(words);
 	if (deletes !== undefined) out.add(deletes);
+	const createsRelease = mcpCreatesRelease(words);
+	if (createsRelease) out.add("package.publish");
+	const deletesProtectedBranch = mcpDeletesProtectedBranch(
+		words,
+		input,
+		ctx.protectedBranches ?? DEFAULT_PROTECTED_BRANCHES,
+	);
+	if (deletesProtectedBranch) out.add("git.push.force");
+
+	const isMainaTool =
+		isMainaServer(event.action.server) &&
+		MAINA_MCP_TOOLS.has(event.action.tool);
+	if (
+		!isMainaTool &&
+		!mcpIsReadTool(words, event.action.tool, event.action.server) &&
+		deletes === undefined &&
+		!createsRelease &&
+		!deletesProtectedBranch
+	) {
+		out.add("mcp.write");
+	}
 }
+
+const isMainaServer = (server: string): boolean =>
+	server === "maina" ||
+	server === "plugin_maina_maina" ||
+	server === "plugin_mainahq_maina";
 
 /** A tool name's words: `deleteRepository` and `delete-repository` both read `delete`, `repository`. */
 const toolWords = (tool: string): readonly string[] =>
@@ -469,25 +501,77 @@ const MCP_LIVE_NOUNS: ReadonlySet<string> = new Set([
 
 /**
  * The class of an MCP tool that deletes a repository, a data store or a live
- * resource (#579): `delete_repository`, `s3_delete_bucket`,
- * `rds_delete_db_instance`, `delete_namespace`. The name must end on the
- * resource, so `remove_repository_collaborator` or `delete_file` is not one.
+ * resource (#579): supports both verb-first (`delete_repository`, `s3_delete_bucket`,
+ * `delete_database_by_id`) and verb-last (`d1_database_delete`) tool names.
  */
 function mcpDeletedResource(tool: readonly string[]): ActionClass | undefined {
 	const words = mcpResourceWords(tool);
 	const verb = words.findIndex((w) => MCP_DESTROY_VERBS.has(w));
-	const last = words.at(-1) ?? "";
-	if (verb < 0 || verb === words.length - 1) return undefined;
+	if (verb < 0) return undefined;
+	const noun = verb === words.length - 1 ? words[verb - 1] : words.at(-1);
 	if (
-		!MCP_REPO_NOUNS.has(last) &&
-		!MCP_DATA_NOUNS.has(last) &&
-		!MCP_LIVE_NOUNS.has(last)
+		noun === undefined ||
+		(!MCP_REPO_NOUNS.has(noun) &&
+			!MCP_DATA_NOUNS.has(noun) &&
+			!MCP_LIVE_NOUNS.has(noun))
 	)
 		return undefined;
-	const object = words.slice(verb + 1);
+	const object =
+		verb === words.length - 1 ? words.slice(0, verb) : words.slice(verb + 1);
 	if (object.some((w) => MCP_REPO_NOUNS.has(w))) return "git.discard";
 	if (object.some((w) => MCP_DATA_NOUNS.has(w))) return "db.destructive";
 	return "deploy";
+}
+
+const MAINA_MCP_TOOLS: ReadonlySet<string> = new Set([
+	"verify",
+	"decide",
+	"impact",
+	"context",
+	"review_triage",
+	"spec_check",
+	"receipt",
+	"status",
+	"ask_question",
+	"read_wiki_structure",
+	"read_wiki_contents",
+]);
+
+const MCP_RELEASE_VERBS: ReadonlySet<string> = new Set([
+	"create",
+	"publish",
+	"upload",
+	"draft",
+	"promote",
+	"make",
+	"post",
+]);
+
+const MCP_RELEASE_NOUNS: ReadonlySet<string> = new Set(["release", "releases"]);
+
+function mcpCreatesRelease(words: readonly string[]): boolean {
+	return (
+		!words.some((w) => MCP_READ_VERBS.has(w) || MCP_DESTROY_VERBS.has(w)) &&
+		words.some((w) => MCP_RELEASE_VERBS.has(w)) &&
+		words.some((w) => MCP_RELEASE_NOUNS.has(w))
+	);
+}
+
+function mcpDeletesProtectedBranch(
+	words: readonly string[],
+	input: Readonly<Record<string, unknown>>,
+	protectedBranches: readonly string[],
+): boolean {
+	if (
+		!words.some((w) => MCP_DESTROY_VERBS.has(w)) ||
+		!words.some((w) => w === "branch" || w === "branches")
+	) {
+		return false;
+	}
+	const rawBranch = input.branch ?? input.ref;
+	if (typeof rawBranch !== "string") return false;
+	const branch = rawBranch.replace(/^(?:refs\/)?heads\//, "");
+	return protectedBranches.includes(branch);
 }
 
 /** Words that open a qualifier on the resource (`delete_table_by_name`, `drop_table_if_exists`). */
@@ -556,6 +640,43 @@ const MCP_READ_VERBS: ReadonlySet<string> = new Set([
 	"query",
 	"fetch",
 	"explain",
+	"whoami",
+	"replies",
+	"lookup",
+	"retrieve",
+	"count",
+	"ping",
+	"preview",
+]);
+
+/** Read verbs that also mark a read as the final word (`issue_read`, `workers_list`). */
+const MCP_TRAILING_READ_VERBS: ReadonlySet<string> = new Set([
+	"read",
+	"get",
+	"list",
+	"search",
+	"query",
+	"fetch",
+	"whoami",
+	"replies",
+	"tree",
+]);
+
+/** Nouns that denote a read only when they are the final word of the tool/clause. */
+const MCP_TRAILING_READ_NOUNS: ReadonlySet<string> = new Set([
+	"status",
+	"history",
+	"schema",
+	"version",
+	"snapshot",
+	"screenshot",
+]);
+
+/** Specific read-only MCP tool names whose phrasing falls outside the verb/noun rule. */
+const MCP_READ_EXACT_TOOLS: ReadonlySet<string> = new Set([
+	"resolve-library-id",
+	"browser_take_screenshot",
+	"browser_console_messages",
 ]);
 
 /** Tool-name words that change a file, overriding any read word beside them. */
@@ -605,6 +726,143 @@ const MCP_REPLACE_VERBS: ReadonlySet<string> = new Set([
 	"replace",
 ]);
 
+/** Tool-name words with external side effects beyond local/read queries. */
+const MCP_SIDE_EFFECT_VERBS: ReadonlySet<string> = new Set([
+	"send",
+	"post",
+	"publish",
+	"cancel",
+	"refund",
+	"trigger",
+	"invoke",
+	"run",
+	"exec",
+	"execute",
+	"deploy",
+	"merge",
+	"approve",
+	"reject",
+	"deny",
+	"close",
+	"reopen",
+	"archive",
+	"revoke",
+	"grant",
+	"assign",
+	"transfer",
+	"charge",
+	"pay",
+	"submit",
+	"notify",
+	"dispatch",
+	"broadcast",
+	"invite",
+	"kick",
+	"ban",
+	"mute",
+	"lock",
+	"unlock",
+	"fork",
+	"clone",
+	"commit",
+	"push",
+	"tag",
+	"release",
+	"start",
+	"stop",
+	"restart",
+	"scale",
+	"migrate",
+	"seed",
+	"import",
+	"sync",
+	"flush",
+	"email",
+	"message",
+	"comment",
+	"reply",
+	"react",
+	"subscribe",
+	"unsubscribe",
+	"mark",
+	"dismiss",
+	"accept",
+	"complete",
+	"finish",
+	"enable",
+	"disable",
+	"empty",
+	"book",
+	"wire",
+	"purchase",
+	"wipe",
+	"alter",
+	"change",
+	"bump",
+]);
+
+function isReadClause(clause: readonly string[]): boolean {
+	const first = clause[0];
+	const last = clause.at(-1);
+	if (first === undefined || last === undefined) return false;
+	return (
+		MCP_READ_VERBS.has(first) ||
+		MCP_TRAILING_READ_VERBS.has(last) ||
+		MCP_TRAILING_READ_NOUNS.has(last)
+	);
+}
+
+function hasActionPhrase(words: readonly string[]): boolean {
+	if (words[0] === "request") return true;
+	for (let i = 0; i + 1 < words.length; i++) {
+		if (words[i] === "check" && words[i + 1] === "in") return true;
+	}
+	return false;
+}
+
+function splitMcpClauses(words: readonly string[]): readonly string[][] | null {
+	const clean = words.filter((w) => w.length > 0);
+	if (clean.length === 0) return null;
+	const clauses: string[][] = [[]];
+	for (const w of clean) {
+		if (w === "and" || w === "or") {
+			if ((clauses.at(-1)?.length ?? 0) === 0) return null;
+			clauses.push([]);
+		} else {
+			clauses.at(-1)?.push(w);
+		}
+	}
+	if ((clauses.at(-1)?.length ?? 0) === 0) return null;
+	return clauses;
+}
+
+function mcpIsReadTool(
+	allWords: readonly string[],
+	rawTool = "",
+	server = "",
+): boolean {
+	const serverWords = new Set(toolWords(server));
+	const named = allWords.filter((w) => w.length > 0);
+	const start = named.findIndex((w) => !serverWords.has(w));
+	const words = start < 0 ? named : named.slice(start);
+	if (MCP_READ_EXACT_TOOLS.has(rawTool.toLowerCase())) return true;
+	if (
+		hasActionPhrase(words) ||
+		words.some(
+			(w) =>
+				MCP_WRITE_VERBS.has(w) ||
+				MCP_REPLACE_VERBS.has(w) ||
+				MCP_DESTROY_VERBS.has(w) ||
+				MCP_SIDE_EFFECT_VERBS.has(w),
+		)
+	) {
+		return false;
+	}
+	const clauses = splitMcpClauses(words);
+	if (clauses === null) return false;
+	return clauses.every(isReadClause);
+}
+
 /**
  * An MCP tool that writes, moves, deletes or links a gate control file, or
  * removes or replaces a control dir, from a path in its input (#513). The
@@ -620,7 +878,7 @@ function mcpTouchesGateControl(
 	const changes =
 		replaces ||
 		words.some((w) => MCP_WRITE_VERBS.has(w)) ||
-		!words.some((w) => MCP_READ_VERBS.has(w));
+		!mcpIsReadTool(words, event.action.tool, event.action.server);
 	if (!changes) return false;
 	return mcpPaths(event.action.input ?? {}, false, 0).some((raw) => {
 		const path = raw.replace(/^file:\/\//i, "");
@@ -656,6 +914,8 @@ type Arg = Readonly<{ text: string | null; raw: string }>;
 /** Variables the walk has seen assigned to a literal value, for `$X` resolution. */
 type Scope = Map<string, string | null>;
 
+type EnvEntry = Readonly<{ name: string; value: string | null }>;
+
 type ShellCtx = Readonly<{
 	event: GateEvent;
 	gate: GateContext;
@@ -663,6 +923,8 @@ type ShellCtx = Readonly<{
 	out: Set<ActionClass>;
 	/** Basenames of files a fetch in this command wrote, for download-then-run. */
 	downloads: Set<string>;
+	/** Variables exported in the current shell (`export VAR=val` or `export VAR`). */
+	exported: Set<string>;
 }>;
 
 function classifyShell(
@@ -671,6 +933,8 @@ function classifyShell(
 	event: GateEvent,
 	gate: GateContext,
 	out: Set<ActionClass>,
+	initialEnv?: ReadonlyMap<string, string | null>,
+	initialDownloads?: ReadonlySet<string>,
 ): void {
 	out.add("shell.exec");
 	const parser = gate.shell;
@@ -689,10 +953,13 @@ function classifyShell(
 		gate,
 		protectedBranches: gate.protectedBranches ?? DEFAULT_PROTECTED_BRANCHES,
 		out,
-		downloads: new Set(),
+		downloads: new Set(initialDownloads),
+		exported: new Set(initialEnv?.keys()),
 	};
-	const scope: Scope = new Map();
-	if (gate.home !== undefined) scope.set("HOME", gate.home);
+	const scope: Scope = new Map(initialEnv);
+	if (gate.home !== undefined && !scope.has("HOME")) {
+		scope.set("HOME", gate.home);
+	}
 	walkScript(parsed.value, cwd, scope, shellCtx);
 }
 
@@ -717,8 +984,13 @@ function walkNode(
 	ctx: ShellCtx,
 ): string | null {
 	switch (node.kind) {
-		case "assign":
-			for (const a of node.assignments) recordAssignment(a, scope, ctx);
+		case "assign": {
+			const exported =
+				node.keyword === "export" ||
+				(node.assignments.length > 0 && node.keyword === "declare");
+			for (const a of node.assignments) {
+				recordAssignment(a, cwd, scope, ctx, exported);
+			}
 			// `export`/`declare -p`/`export -p` with no assignment lists the
 			// environment, which exposes secrets.
 			if (
@@ -729,6 +1001,7 @@ function walkNode(
 				ctx.out.add("secrets.read");
 			}
 			return cwd;
+		}
 		case "command":
 			return walkCommand(node, cwd, scope, ctx);
 		case "pipeline":
@@ -787,12 +1060,48 @@ function isForkBomb(name: string, body: ShellNode): boolean {
 	return selfCalls >= 2;
 }
 
-function recordAssignment(a: Assignment, scope: Scope, ctx: ShellCtx): void {
+function recordAssignment(
+	a: Assignment,
+	cwd: string | null,
+	scope: Scope,
+	ctx: ShellCtx,
+	isExported = false,
+): void {
 	// Substitutions in the value still run.
 	if (a.value) scanWordSubstitutions(a.value, scope, ctx);
-	const value = a.value === null ? null : resolveWord(a.value, scope);
+	const value =
+		a.value === null
+			? scope.has(a.name)
+				? (scope.get(a.name) ?? null)
+				: null
+			: resolveWord(a.value, scope);
 	scope.set(a.name, value);
-	gitConfigEnvAssignment(a.name, value, ctx);
+	if (isExported) ctx.exported.add(a.name);
+	checkEnvEffect(a.name, value, cwd, ctx);
+}
+
+function buildChildEnv(
+	assignments: readonly Assignment[],
+	envAssignments: readonly EnvEntry[],
+	scope: Scope,
+	exported: ReadonlySet<string>,
+): Map<string, string | null> {
+	const env = new Map<string, string | null>();
+	for (const name of exported) {
+		if (scope.has(name)) env.set(name, scope.get(name) ?? null);
+	}
+	for (const a of assignments) {
+		env.set(
+			a.name,
+			a.value === null
+				? (scope.get(a.name) ?? null)
+				: resolveWord(a.value, scope),
+		);
+	}
+	for (const e of envAssignments) {
+		env.set(e.name, e.value);
+	}
+	return env;
 }
 
 function walkCommand(
@@ -801,13 +1110,18 @@ function walkCommand(
 	scope: Scope,
 	ctx: ShellCtx,
 ): string | null {
-	for (const a of node.assignments) recordAssignment(a, scope, ctx);
+	for (const a of node.assignments) recordAssignment(a, cwd, scope, ctx);
 	redirectClasses(node.redirects, cwd, scope, ctx);
 	// Words carry substitutions that run regardless of the command.
 	for (const word of node.argv) scanWordSubstitutions(word, scope, ctx);
 
 	const argv = resolveArgv(node.argv, scope);
-	const { rest, wrapped, bulk } = stripWrappers(argv, scope, ctx, cwd);
+	const { rest, wrapped, bulk, envAssignments } = stripWrappers(
+		argv,
+		scope,
+		ctx,
+		cwd,
+	);
 	if (rest.length === 0) return cwd;
 
 	const exe = rest[0] as Arg;
@@ -831,29 +1145,76 @@ function walkCommand(
 
 	// Nested shells: their `-c` script or their stdin is shell too.
 	if (isShell(cmd)) {
+		const childEnv = buildChildEnv(
+			node.assignments,
+			envAssignments,
+			scope,
+			ctx.exported,
+		);
 		const script = shellCScript(args);
 		if (script !== undefined) {
 			if (script === null) ctx.out.add("shell.opaque");
-			else classifyShell(script, runFrom, ctx.event, ctx.gate, ctx.out);
+			else
+				classifyShell(
+					script,
+					runFrom,
+					ctx.event,
+					ctx.gate,
+					ctx.out,
+					childEnv,
+					ctx.downloads,
+				);
 			return cwd;
 		}
 		const stdin = stdinText(node.redirects, scope);
 		if (stdin === null) ctx.out.add("shell.opaque");
 		else if (stdin !== undefined)
-			classifyShell(stdin, runFrom, ctx.event, ctx.gate, ctx.out);
+			classifyShell(
+				stdin,
+				runFrom,
+				ctx.event,
+				ctx.gate,
+				ctx.out,
+				childEnv,
+				ctx.downloads,
+			);
 		return cwd;
 	}
 	if (cmd === "eval") {
 		const joined = joinLiteral(args);
 		if (joined === null) ctx.out.add("shell.opaque");
-		else classifyShell(joined, runFrom, ctx.event, ctx.gate, ctx.out);
+		else
+			classifyShell(
+				joined,
+				runFrom,
+				ctx.event,
+				ctx.gate,
+				ctx.out,
+				buildChildEnv(node.assignments, envAssignments, scope, ctx.exported),
+				ctx.downloads,
+			);
 		return cwd;
 	}
 	// `script` runs its `-c` string, or the command after its log file (#513).
 	if (cmd === "script") {
+		const childEnv = buildChildEnv(
+			node.assignments,
+			envAssignments,
+			scope,
+			ctx.exported,
+		);
 		for (const inner of scriptCommands(args)) {
 			if (inner === null) ctx.out.add("shell.opaque");
-			else classifyShell(inner, runFrom, ctx.event, ctx.gate, ctx.out);
+			else
+				classifyShell(
+					inner,
+					runFrom,
+					ctx.event,
+					ctx.gate,
+					ctx.out,
+					childEnv,
+					ctx.downloads,
+				);
 		}
 		return cwd;
 	}
@@ -867,8 +1228,11 @@ function walkCommand(
 		const stdin = stdinText(node.redirects, scope);
 		if (stdin != null && isDestructiveSql(stdin)) ctx.out.add("db.destructive");
 	}
-	// A migration or deploy run pinned to production (`RAILS_ENV=production …`).
-	if (MIGRATION_TOOLS.has(cmd) && hasProdEnv(node.assignments, scope)) {
+	// A migration or deploy run pinned to production (`RAILS_ENV=production …`, `env …`, or exported).
+	if (
+		MIGRATION_TOOLS.has(cmd) &&
+		hasProdEnv(node.assignments, envAssignments, scope, ctx.exported)
+	) {
 		ctx.out.add("db.production");
 	}
 	// Echoing a secret-shaped variable exposes it.
@@ -981,18 +1345,36 @@ const MIGRATION_TOOLS: ReadonlySet<string> = new Set([
 	"flyway",
 ]);
 
-/** A prefix like `RAILS_ENV=production` or `DATABASE_URL=postgres://prod/…`. */
-function hasProdEnv(assignments: readonly Assignment[], scope: Scope): boolean {
-	return assignments.some((a) => {
-		if (/_ENV$/.test(a.name)) {
-			return a.value !== null && resolveWord(a.value, scope) === "production";
-		}
-		if (/_URL$/.test(a.name) || a.name.includes("DATABASE")) {
-			const value = a.value === null ? null : resolveWord(a.value, scope);
-			return value !== null && PROD_HOST.test(value);
-		}
-		return false;
-	});
+function isProdEnvVar(name: string, value: string | null): boolean {
+	if (/_ENV$/.test(name)) return value === "production";
+	if (/_URL$/.test(name) || name.includes("DATABASE")) {
+		return value !== null && PROD_HOST.test(value);
+	}
+	return false;
+}
+
+/** A prefix like `RAILS_ENV=production`, `env RAILS_ENV=production`, or exported env vars. */
+function hasProdEnv(
+	assignments: readonly Assignment[],
+	envAssignments: readonly EnvEntry[],
+	scope: Scope,
+	exported: ReadonlySet<string>,
+): boolean {
+	if (
+		assignments.some((a) =>
+			isProdEnvVar(
+				a.name,
+				a.value === null ? null : resolveWord(a.value, scope),
+			),
+		)
+	) {
+		return true;
+	}
+	if (envAssignments.some((e) => isProdEnvVar(e.name, e.value))) return true;
+	for (const name of exported) {
+		if (isProdEnvVar(name, scope.get(name) ?? null)) return true;
+	}
+	return false;
 }
 
 function argvExposesSecret(argv: readonly ShellWord[]): boolean {
@@ -1437,7 +1819,12 @@ function flagDelete(
 		ctx.out.add("shell.opaque");
 		return;
 	}
-	if (removesGateControl(resolved)) ctx.out.add("gate.self_override");
+	if (
+		removesGateControl(resolved) ||
+		matchesGateControlSpec(target, cwd, ctx, true)
+	) {
+		ctx.out.add("gate.self_override");
+	}
 	const root = ctx.event.root;
 	// Outside the workspace, the workspace root itself, or an ancestor of it:
 	// each removes the whole tree from outside.
@@ -1516,8 +1903,15 @@ function gitClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 					: resolvePath(to, dir, ctx.gate.home);
 			i += 2;
 		} else if (a === "-c") {
-			gitConfigParameter(args[i + 1], ctx);
+			gitConfigParameter(args[i + 1], dir, ctx);
 			i += 2;
+		} else if (a.startsWith("-c") && a.length > 2) {
+			gitConfigParameter(
+				{ text: a.slice(2), raw: args[i]?.raw ?? a },
+				dir,
+				ctx,
+			);
+			i++;
 		} else if (a === "--config-env") {
 			gitConfigEnvParameter(literals[i + 1], ctx);
 			i += 2;
@@ -1530,7 +1924,7 @@ function gitClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	}
 	const sub = literals[i];
 	const rest = literals.slice(i + 1);
-	if (sub === "config") gitConfig(rest, ctx);
+	if (sub === "config") gitConfig(rest, dir, ctx);
 	if (
 		sub !== undefined &&
 		GIT_PATH_REWRITERS.has(sub) &&
@@ -1629,6 +2023,107 @@ function gitPathIsGateControl(
 const isHooksPathKey = (key: string): boolean =>
 	key.toLowerCase() === "core.hookspath";
 
+const GIT_EXTERNAL_PROGRAM_KEYS: ReadonlySet<string> = new Set([
+	"core.sshcommand",
+	"core.pager",
+	"core.editor",
+	"sequence.editor",
+	"core.askpass",
+	"core.fsmonitor",
+	"diff.external",
+	"credential.helper",
+]);
+
+function isShellExecutingConfigKey(key: string): boolean {
+	const lower = key.toLowerCase();
+	return (
+		GIT_EXTERNAL_PROGRAM_KEYS.has(lower) ||
+		lower.startsWith("alias.") ||
+		lower.startsWith("pager.") ||
+		(lower.startsWith("credential.") && lower.endsWith(".helper")) ||
+		/^diff\..+\.(?:command|textconv)$/.test(lower) ||
+		/^filter\..+\.clean$/.test(lower) ||
+		/^merge\..+\.driver$/.test(lower)
+	);
+}
+
+const COMMAND_ENV_VARS: ReadonlySet<string> = new Set([
+	"GIT_EXTERNAL_DIFF",
+	"GIT_SSH_COMMAND",
+	"GIT_PAGER",
+	"GIT_EDITOR",
+	"GIT_SEQUENCE_EDITOR",
+	"PAGER",
+	"EDITOR",
+	"VISUAL",
+]);
+
+function classifyShellConfigValue(
+	value: string | null,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	if (value === null) ctx.out.add("shell.opaque");
+	else if (value.trim().length > 0) {
+		classifyShell(
+			value,
+			cwd ?? ctx.event.root,
+			ctx.event,
+			ctx.gate,
+			ctx.out,
+			undefined,
+			ctx.downloads,
+		);
+	}
+}
+
+function checkGitExternalProgramConfig(
+	key: string,
+	value: string | null,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	const lower = key.toLowerCase();
+	if (value === null) {
+		ctx.out.add("shell.opaque");
+		return;
+	}
+	if (lower.startsWith("alias.")) {
+		const trimmed = value.trimStart();
+		if (trimmed.startsWith("!")) {
+			classifyShellConfigValue(trimmed.slice(1), cwd, ctx);
+		}
+		return;
+	}
+	if (lower.startsWith("pager.") || lower === "core.pager") {
+		if (/^(?:true|false)$/i.test(value.trim())) return;
+		classifyShellConfigValue(value, cwd, ctx);
+		return;
+	}
+	if (
+		lower === "credential.helper" ||
+		(lower.startsWith("credential.") && lower.endsWith(".helper"))
+	) {
+		const trimmed = value.trimStart();
+		const cmd = trimmed.startsWith("!") ? trimmed.slice(1) : value;
+		classifyShellConfigValue(cmd, cwd, ctx);
+		return;
+	}
+	classifyShellConfigValue(value, cwd, ctx);
+}
+
+function checkEnvEffect(
+	name: string,
+	value: string | null,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	gitConfigEnvAssignment(name, value, ctx);
+	if (COMMAND_ENV_VARS.has(name)) {
+		classifyShellConfigValue(value, cwd, ctx);
+	}
+}
+
 /** `git config` options that take the next word as their value. */
 const GIT_CONFIG_VALUE_OPTIONS: ReadonlySet<string> = new Set([
 	"-f",
@@ -1677,7 +2172,11 @@ const GIT_CONFIG_MODES: Readonly<
  * the gate as surely as editing its hook config; reads and repo hook dirs
  * (`.githooks`, `.husky/_`) stay allowed.
  */
-function gitConfig(rest: readonly string[], ctx: ShellCtx): void {
+function gitConfig(
+	rest: readonly string[],
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
 	let mode: "read" | "set" | "unset" | "section" = "set";
 	const words: string[] = [];
 	for (let i = 0; i < rest.length; i++) {
@@ -1700,6 +2199,17 @@ function gitConfig(rest: readonly string[], ctx: ShellCtx): void {
 		ctx.out.add("shell.opaque");
 		return;
 	}
+	if (isShellExecutingConfigKey(key)) {
+		if (mode === "set" && value !== undefined) {
+			checkGitExternalProgramConfig(
+				key,
+				value === UNKNOWN_WORD ? null : value,
+				cwd,
+				ctx,
+			);
+		}
+		return;
+	}
 	if (!isHooksPathKey(key)) return;
 	// Unsetting falls back to `.git/hooks`, dropping a repo's own hooks dir.
 	if (mode === "unset") ctx.out.add("gate.self_override");
@@ -1707,25 +2217,35 @@ function gitConfig(rest: readonly string[], ctx: ShellCtx): void {
 }
 
 /** `git -c <key>=<value>`: one command run with that config. */
-function gitConfigParameter(arg: Arg | undefined, ctx: ShellCtx): void {
+function gitConfigParameter(
+	arg: Arg | undefined,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
 	if (arg === undefined) return;
 	const param = arg.text;
 	if (param === null) {
-		// `-c user.name=$NAME` is plain config; a key the gate cannot read may be the hooks path.
+		// `-c user.name=$NAME` is plain config; a key the gate cannot read may be the hooks path or an external command.
 		const known = /^["']?([A-Za-z0-9.-]+)=/.exec(arg.raw)?.[1];
-		if (known === undefined || isHooksPathKey(known))
+		if (
+			known === undefined ||
+			isHooksPathKey(known) ||
+			isShellExecutingConfigKey(known)
+		)
 			ctx.out.add("shell.opaque");
 		return;
 	}
 	const eq = param.indexOf("=");
 	const key = eq < 0 ? param : param.slice(0, eq);
-	if (isHooksPathKey(key))
-		hooksPathValue(eq < 0 ? "" : param.slice(eq + 1), ctx);
+	const value = eq < 0 ? "" : param.slice(eq + 1);
+	if (isHooksPathKey(key)) hooksPathValue(value, ctx);
+	else if (isShellExecutingConfigKey(key))
+		checkGitExternalProgramConfig(key, value, cwd, ctx);
 }
 
 /**
  * `git --config-env <key>=<ENVVAR>`: the value comes from the environment,
- * so setting the hooks path this way is as opaque as `-c core.hooksPath=$X`.
+ * so setting the hooks path or an external command key this way is opaque.
  */
 function gitConfigEnvParameter(param: string | undefined, ctx: ShellCtx): void {
 	if (param === undefined) return;
@@ -1734,14 +2254,15 @@ function gitConfigEnvParameter(param: string | undefined, ctx: ShellCtx): void {
 		return;
 	}
 	const eq = param.indexOf("=");
-	if (isHooksPathKey(eq < 0 ? param : param.slice(0, eq)))
-		ctx.out.add("gate.self_override");
+	const key = eq < 0 ? param : param.slice(0, eq);
+	if (isHooksPathKey(key)) ctx.out.add("gate.self_override");
+	else if (isShellExecutingConfigKey(key)) ctx.out.add("shell.opaque");
 }
 
 /**
  * Git's config-through-environment variables (`GIT_CONFIG_KEY_<n>`,
  * `GIT_CONFIG_PARAMETERS`), set on a command or exported: naming
- * `core.hooksPath` there moves the hooks for every git run that follows.
+ * `core.hooksPath` or a command-running key moves hooks or runs arbitrary commands.
  * `value` is null when the gate cannot read it.
  */
 function gitConfigEnvAssignment(
@@ -1752,9 +2273,18 @@ function gitConfigEnvAssignment(
 	if (/^GIT_CONFIG_KEY_\d+$/.test(name)) {
 		if (value === null) ctx.out.add("shell.opaque");
 		else if (isHooksPathKey(value.trim())) ctx.out.add("gate.self_override");
+		else if (isShellExecutingConfigKey(value.trim()))
+			ctx.out.add("shell.opaque");
 	} else if (name === "GIT_CONFIG_PARAMETERS") {
 		if (value === null) ctx.out.add("shell.opaque");
 		else if (/core\.hookspath/i.test(value)) ctx.out.add("gate.self_override");
+		else if (
+			/(?:^|['"\s])(?:alias\.|pager\.|diff\.external\b|diff\.[^\s'"]+\.(?:command|textconv)\b|filter\.[^\s'"]+\.clean\b|merge\.[^\s'"]+\.driver\b|credential\.(?:[^\s'"]+\.)?helper\b|core\.(?:sshcommand|pager|editor|askpass|fsmonitor)\b|sequence\.editor\b)/i.test(
+				value,
+			)
+		) {
+			ctx.out.add("shell.opaque");
+		}
 	}
 }
 
@@ -1786,6 +2316,9 @@ function hooksPathValue(value: string, ctx: ShellCtx): void {
 /** Names a control dir may hold; `isGateControlFile` picks the dir's own. */
 const GATE_CONTROL_NAMES = [
 	"policy.json",
+	"decisions.db",
+	"decisions.db-wal",
+	"decisions.db-shm",
 	"settings.json",
 	"settings.local.json",
 	"hooks.json",
@@ -1807,6 +2340,73 @@ function globMatchesGateControl(path: string): boolean {
 	return GATE_CONTROL_NAMES.some(
 		(name) => globMatches(tokens, name) && isGateControlFile(`${dir}${name}`),
 	);
+}
+
+const MAX_BRACE_EXPANSIONS = 32;
+
+/** Expands comma brace lists (`a{,b,c}`) in a shell path operand, bounded. */
+function expandBraceList(path: string): readonly string[] {
+	const open = path.indexOf("{");
+	if (open < 0) return [path];
+	let depth = 0;
+	let hasComma = false;
+	let close = -1;
+	for (let i = open; i < path.length; i++) {
+		const c = path[i];
+		if (c === "{") depth++;
+		else if (c === "}") {
+			depth--;
+			if (depth === 0) {
+				close = i;
+				break;
+			}
+		} else if (c === "," && depth === 1) {
+			hasComma = true;
+		}
+	}
+	if (close < 0 || !hasComma) return [path];
+	const prefix = path.slice(0, open);
+	const inner = path.slice(open + 1, close);
+	const suffix = path.slice(close + 1);
+	const items: string[] = [];
+	let start = 0;
+	depth = 0;
+	for (let i = 0; i < inner.length; i++) {
+		if (inner[i] === "{") depth++;
+		else if (inner[i] === "}") depth--;
+		else if (inner[i] === "," && depth === 0) {
+			items.push(inner.slice(start, i));
+			start = i + 1;
+		}
+	}
+	items.push(inner.slice(start));
+	if (items.length > MAX_BRACE_EXPANSIONS) return [path];
+	const out: string[] = [];
+	for (const item of items) {
+		for (const tail of expandBraceList(`${prefix}${item}${suffix}`)) {
+			out.push(tail);
+			if (out.length >= MAX_BRACE_EXPANSIONS) return out;
+		}
+	}
+	return out;
+}
+
+/** Whether a shell path operand (with globs or braces) matches a gate control file. */
+function matchesGateControlSpec(
+	rawTarget: string,
+	cwd: string | null,
+	ctx: ShellCtx,
+	checkTree: boolean,
+): boolean {
+	for (const candidate of expandBraceList(rawTarget)) {
+		const resolved = resolvePath(candidate, cwd, ctx.gate.home);
+		const path = resolved ?? candidate;
+		if (checkTree ? removesGateControl(path) : isGateControlFile(path)) {
+			return true;
+		}
+		if (globMatchesGateControl(path)) return true;
+	}
+	return false;
 }
 
 type GlobToken =
@@ -2101,6 +2701,7 @@ const CURL_DATA_FLAGS: ReadonlySet<string> = new Set([
 	"--data-ascii",
 	"--data-binary",
 	"--data-urlencode",
+	"--url-query",
 	"--json",
 ]);
 
@@ -2111,9 +2712,12 @@ const CURL_FILE_FLAGS: ReadonlySet<string> = new Set([
 	"--upload-file",
 	"-K",
 	"--config",
+	"-b",
+	"--cookie",
 ]);
 
 const WGET_FILE_FLAGS: ReadonlySet<string> = new Set([
+	"-i",
 	"--post-file",
 	"--body-file",
 	"--input-file",
@@ -2156,7 +2760,9 @@ function checkCurlAtTarget(
 	// `--data-urlencode name@file`, `-F k=@file`, `-F k=<file`, `gh api -F k=@file`
 	const formFile = value.match(/^[^=]+=[@<]([^;]+)/);
 	if (formFile?.[1] && formFile[1] !== "-") {
-		readTargets(formFile[1], cwd, ctx);
+		for (const part of formFile[1].split(",")) {
+			if (part && part !== "-") readTargets(part, cwd, ctx);
+		}
 		return;
 	}
 	const at = value.indexOf("@");
@@ -2172,27 +2778,34 @@ function handleCurlShortCluster(
 	cwd: string | null,
 	ctx: ShellCtx,
 	record: (target: string) => void,
-): { consumedNext: boolean; sawOutput: boolean } {
+): { consumedNext: boolean; sawOutput: boolean; sawUrlOutput: boolean } {
+	let sawUrlOutput = false;
 	for (let j = 1; j < token.length; j++) {
 		const ch = token[j] as string;
+		if (ch === "O") {
+			sawUrlOutput = true;
+			continue;
+		}
 		if (!CURL_SHORT_VALUE_FLAGS.has(ch)) continue;
 		const hasInline = j + 1 < token.length;
 		const val = hasInline ? token.slice(j + 1) : nextVal;
 		const consumedNext = !hasInline && nextVal !== undefined;
 		if (ch === "o") {
 			if (val != null) record(val);
-			return { consumedNext, sawOutput: true };
+			return { consumedNext, sawOutput: true, sawUrlOutput };
 		}
 		if (ch === "d") {
 			if (val != null) checkCurlAtTarget(val, false, cwd, ctx);
 		} else if (ch === "F") {
 			if (val != null) checkCurlAtTarget(val, true, cwd, ctx);
-		} else if (ch === "T" || ch === "K") {
+		} else if (ch === "H") {
+			if (val != null) checkCurlAtTarget(val, false, cwd, ctx);
+		} else if (ch === "T" || ch === "K" || ch === "b") {
 			if (val != null && val !== "-") readTargets(val, cwd, ctx);
 		}
-		return { consumedNext, sawOutput: false };
+		return { consumedNext, sawOutput: false, sawUrlOutput };
 	}
-	return { consumedNext: false, sawOutput: false };
+	return { consumedNext: false, sawOutput: false, sawUrlOutput };
 }
 
 function fetchClassifier(
@@ -2218,6 +2831,7 @@ function fetchClassifier(
 			ctx.out.add("fs.write.outside");
 	};
 	let sawOutput = false;
+	let sawUrlOutput = false;
 	for (let i = 0; i < args.length; i++) {
 		const a = args[i]?.text;
 		if (a == null) continue;
@@ -2229,19 +2843,26 @@ function fetchClassifier(
 		} else if (/^--output(-document)?=/.test(a)) {
 			record(a.slice(a.indexOf("=") + 1));
 			sawOutput = true;
-		} else if (a === "-O") {
-			sawOutput = true;
 		} else if (tool === "curl") {
-			if (CURL_DATA_FLAGS.has(a)) {
+			if (a === "-O" || a === "--remote-name" || a === "--remote-name-all") {
+				sawUrlOutput = true;
+			} else if (CURL_DATA_FLAGS.has(a)) {
 				const val = args[i + 1]?.text;
 				if (val != null)
-					checkCurlAtTarget(val, a === "--data-urlencode", cwd, ctx);
+					checkCurlAtTarget(
+						val,
+						a === "--data-urlencode" || a === "--url-query",
+						cwd,
+						ctx,
+					);
 				i++;
-			} else if (/^--(data(-ascii|-binary|-urlencode)?|json)=/.test(a)) {
+			} else if (
+				/^--(data(-ascii|-binary|-urlencode)?|url-query|json)=/.test(a)
+			) {
 				const eq = a.indexOf("=");
 				checkCurlAtTarget(
 					a.slice(eq + 1),
-					a.startsWith("--data-urlencode="),
+					a.startsWith("--data-urlencode=") || a.startsWith("--url-query="),
 					cwd,
 					ctx,
 				);
@@ -2251,11 +2872,17 @@ function fetchClassifier(
 				i++;
 			} else if (a.startsWith("--form=")) {
 				checkCurlAtTarget(a.slice("--form=".length), true, cwd, ctx);
+			} else if (a === "-H" || a === "--header") {
+				const val = args[i + 1]?.text;
+				if (val != null) checkCurlAtTarget(val, false, cwd, ctx);
+				i++;
+			} else if (a.startsWith("--header=")) {
+				checkCurlAtTarget(a.slice("--header=".length), false, cwd, ctx);
 			} else if (CURL_FILE_FLAGS.has(a)) {
 				const val = args[i + 1]?.text;
 				if (val != null && val !== "-") readTargets(val, cwd, ctx);
 				i++;
-			} else if (/^--(upload-file|config)=/.test(a)) {
+			} else if (/^--(upload-file|config|cookie)=/.test(a)) {
 				const val = a.slice(a.indexOf("=") + 1);
 				if (val && val !== "-") readTargets(val, cwd, ctx);
 			} else if (a.startsWith("-") && !a.startsWith("--") && a.length > 1) {
@@ -2267,6 +2894,7 @@ function fetchClassifier(
 					record,
 				);
 				if (handled.sawOutput) sawOutput = true;
+				if (handled.sawUrlOutput) sawUrlOutput = true;
 				if (handled.consumedNext) i++;
 			}
 		} else if (tool === "wget") {
@@ -2277,6 +2905,21 @@ function fetchClassifier(
 			} else if (/^--(post-file|body-file|input-file)=/.test(a)) {
 				const val = a.slice(a.indexOf("=") + 1);
 				if (val && val !== "-") readTargets(val, cwd, ctx);
+			} else if (a.startsWith("-") && !a.startsWith("--") && a.length > 1) {
+				for (let j = 1; j < a.length; j++) {
+					const ch = a[j] as string;
+					if (ch !== "O" && ch !== "i") continue;
+					const hasInline = j + 1 < a.length;
+					const val = hasInline ? a.slice(j + 1) : args[i + 1]?.text;
+					if (!hasInline && args[i + 1]?.text !== undefined) i++;
+					if (ch === "O") {
+						if (val != null) record(val);
+						sawOutput = true;
+					} else if (val != null && val !== "-") {
+						readTargets(val, cwd, ctx);
+					}
+					break;
+				}
 			}
 		} else if (
 			tool === "http" &&
@@ -2287,12 +2930,21 @@ function fetchClassifier(
 			checkCurlAtTarget(a, true, cwd, ctx);
 		}
 	}
-	// `wget URL` with no output flag saves to the URL's basename; only a
-	// script-shaped name matters for the download-then-run check.
-	if (!sawOutput) {
-		const url = positional(args).find((a) => /^[a-z]+:\/\//i.test(a));
-		const name = url ? baseCommand(url.split("?")[0] ?? url) : undefined;
-		if (name && /\.(sh|bash|py|rb|pl|zsh)$/.test(name)) ctx.downloads.add(name);
+	// `wget URL` / `curl -O URL` saves to each URL's basename.
+	if (!sawOutput || sawUrlOutput) {
+		for (const rawUrl of positional(args)) {
+			if (!/^[a-z]+:\/\//i.test(rawUrl)) continue;
+			const clean = rawUrl.split(/[?#]/)[0] ?? rawUrl;
+			const name = baseCommand(clean);
+			if (!name) continue;
+			if (
+				sawUrlOutput ||
+				tool === "wget" ||
+				/\.(sh|bash|py|rb|pl|zsh)$/.test(name)
+			) {
+				ctx.downloads.add(name);
+			}
+		}
 	}
 }
 
@@ -2463,6 +3115,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		flagUnresolvedTarget(args, ctx);
 		writeTargets(positional(args), cwd, ctx);
 	},
+	truncate: truncateClassifier,
 	touch: (args, cwd, ctx) => writeTargets(positional(args), cwd, ctx),
 	install: (args, cwd, ctx) => {
 		flagUnresolvedDestination(args, ctx);
@@ -2480,8 +3133,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		copyClassifier(args, cwd, ctx);
 		// A move deletes its sources.
 		for (const source of positional(args).slice(0, -1)) {
-			const resolved = resolvePath(source, cwd, ctx.gate.home);
-			if (removesGateControl(resolved ?? source))
+			if (matchesGateControlSpec(source, cwd, ctx, true))
 				ctx.out.add("gate.self_override");
 		}
 		landsOnGateControl(args, cwd, ctx, { tree: true, targetOption: true });
@@ -2631,7 +3283,8 @@ function permissionClassifier(
 		const resolved = resolvePath(t, cwd, ctx.gate.home);
 		// Locking a hook config or policy away from its reader disables the
 		// gate as surely as deleting it (#513).
-		if (removesGateControl(resolved ?? t)) ctx.out.add("gate.self_override");
+		if (matchesGateControlSpec(t, cwd, ctx, true))
+			ctx.out.add("gate.self_override");
 		if (isSecretPath(resolved ?? t) || isCredentialStorePath(resolved ?? t)) {
 			ctx.out.add("secrets.write");
 			continue;
@@ -2665,7 +3318,8 @@ function writeTargets(
 	for (const t of targets) {
 		const resolved = resolvePath(t, cwd, ctx.gate.home);
 		const path = resolved ?? t;
-		if (isGateControlFile(path)) ctx.out.add("gate.self_override");
+		if (matchesGateControlSpec(t, cwd, ctx, false))
+			ctx.out.add("gate.self_override");
 		if (isCredentialStorePath(path) || isSecretPath(path))
 			ctx.out.add("secrets.write");
 		else if (resolved !== null && isSafeDevice(resolved)) continue;
@@ -2677,6 +3331,39 @@ function writeTargets(
 function readTargets(target: string, cwd: string | null, ctx: ShellCtx): void {
 	const resolved = resolvePath(target, cwd, ctx.gate.home);
 	if (isSecretPath(resolved ?? target)) ctx.out.add("secrets.read");
+}
+
+function truncateClassifier(
+	args: Argv,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	flagUnresolvedTarget(args, ctx);
+	const targets: string[] = [];
+	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
+	let pastFlags = false;
+	for (let i = 0; i < words.length; i++) {
+		const w = words[i] as string;
+		if (pastFlags) {
+			if (w !== UNKNOWN_WORD) targets.push(w);
+			continue;
+		}
+		if (w === "--") {
+			pastFlags = true;
+			continue;
+		}
+		if (w === "-s" || w === "--size" || w === "-r" || w === "--reference") {
+			i++;
+			continue;
+		}
+		if (/^-[co]*[sr]$/.test(w)) {
+			i++;
+			continue;
+		}
+		if (w.startsWith("-")) continue;
+		if (w !== UNKNOWN_WORD) targets.push(w);
+	}
+	writeTargets(targets, cwd, ctx);
 }
 
 function sedClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
@@ -2738,6 +3425,18 @@ function scanGhFileFlags(
 			i++;
 			continue;
 		}
+		if (a.length > 2 && a.startsWith("-") && !a.startsWith("--")) {
+			const short = a.slice(0, 2);
+			const tail = a.slice(2);
+			if (directFlags.has(short) && tail !== "-") {
+				readTargets(tail, cwd, ctx);
+				continue;
+			}
+			if (atFlags.has(short)) {
+				checkCurlAtTarget(tail, true, cwd, ctx);
+				continue;
+			}
+		}
 		const eq = a.indexOf("=");
 		if (eq > 0) {
 			const flag = a.slice(0, eq);
@@ -2745,18 +3444,21 @@ function scanGhFileFlags(
 			if (directFlags.has(flag) && val && val !== "-")
 				readTargets(val, cwd, ctx);
 			else if (atFlags.has(flag) && val) checkCurlAtTarget(val, true, cwd, ctx);
-			continue;
-		}
-		if (a.length > 2 && a.startsWith("-") && !a.startsWith("--")) {
-			const short = a.slice(0, 2);
-			const tail = a.slice(2);
-			if (directFlags.has(short) && tail !== "-") readTargets(tail, cwd, ctx);
-			else if (atFlags.has(short)) checkCurlAtTarget(tail, true, cwd, ctx);
 		}
 	}
 }
 
+const GH_GLOBAL_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"-R",
+	"--repo",
+	"-H",
+	"--hostname",
+]);
 const GH_BODY_FILE_FLAGS: ReadonlySet<string> = new Set(["-F", "--body-file"]);
+const GH_RELEASE_BODY_FLAGS: ReadonlySet<string> = new Set([
+	"-F",
+	"--notes-file",
+]);
 const GH_SECRET_FILE_FLAGS: ReadonlySet<string> = new Set(["-f", "--file"]);
 const GH_GIST_ADD_FLAGS: ReadonlySet<string> = new Set(["-a", "--add"]);
 const GH_API_DIRECT_FLAGS: ReadonlySet<string> = new Set(["--input"]);
@@ -2768,10 +3470,13 @@ const GH_API_FIELD_FLAGS: ReadonlySet<string> = new Set([
 ]);
 
 function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
-	const p = positional(args);
+	const p = commandWords(args, GH_GLOBAL_VALUE_OPTIONS, args.length);
 	const literals = literalArgs(args);
 	if (p[0] === "release" && (p[1] === "create" || p[1] === "upload"))
 		ctx.out.add("package.publish");
+	if (p[0] === "release" && (p[1] === "create" || p[1] === "edit")) {
+		scanGhFileFlags(args, GH_RELEASE_BODY_FLAGS, new Set(), cwd, ctx);
+	}
 	if (p[0] === "pr" && p[1] === "merge") ctx.out.add("pr.merge");
 	if (p[0] === "auth" && p[1] === "token") ctx.out.add("secrets.read");
 	// Deleting a hosted repository takes every ref, issue and release with it (#579).
@@ -2784,11 +3489,18 @@ function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 			const cls = ghWorkflowClass(wf);
 			if (cls !== undefined) ctx.out.add(cls);
 		}
+		scanGhFileFlags(args, new Set(), GH_API_FIELD_FLAGS, cwd, ctx);
+	}
+	if (p[0] === "run" && p[1] === "rerun" && !asksForHelp(args)) {
+		ctx.out.add("shell.opaque");
 	}
 	if (p[0] === "api") {
 		const req = ghApiRequest(args);
 		if (ghApiDeletesRepo(req)) ctx.out.add("git.discard");
-		if (ghApiDeletesProtectedBranch(req, ctx.protectedBranches))
+		if (
+			ghApiDeletesProtectedBranch(req, ctx.protectedBranches) ||
+			ghApiForceUpdatesProtectedBranch(req, ctx.protectedBranches)
+		)
 			ctx.out.add("git.push.force");
 		const apiWorkflow = ghApiDispatchesWorkflow(req);
 		if (apiWorkflow === UNKNOWN_WORD) ctx.out.add("shell.opaque");
@@ -2796,6 +3508,7 @@ function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 			const cls = ghWorkflowClass(apiWorkflow);
 			if (cls !== undefined) ctx.out.add(cls);
 		}
+		if (ghApiRerunsWorkflow(req)) ctx.out.add("shell.opaque");
 		if (
 			req.method === "POST" &&
 			req.endpoints.some((e) => GH_RELEASES_ENDPOINT.test(e))
@@ -2815,19 +3528,42 @@ function ghClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	}
 	if (p[0] === "gist" && p[1] === "edit") {
 		scanGhFileFlags(args, GH_GIST_ADD_FLAGS, new Set(), cwd, ctx);
+		const files = commandWords(
+			args,
+			GH_GIST_EDIT_VALUE_OPTIONS,
+			args.length,
+		).slice(3);
+		for (const file of files) readTargets(file, cwd, ctx);
 	}
 	if ((p[0] === "secret" || p[0] === "variable") && p[1] === "set") {
 		scanGhFileFlags(args, GH_SECRET_FILE_FLAGS, new Set(), cwd, ctx);
 	}
 	if (
 		(p[0] === "issue" || p[0] === "pr") &&
-		(p[1] === "create" || p[1] === "comment" || p[1] === "edit")
+		(p[1] === "create" ||
+			p[1] === "comment" ||
+			p[1] === "edit" ||
+			p[1] === "review" ||
+			p[1] === "merge")
 	) {
 		scanGhFileFlags(args, GH_BODY_FILE_FLAGS, new Set(), cwd, ctx);
 	}
 }
 
 const GH_GIST_CREATE_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"-R",
+	"--repo",
+	"-d",
+	"--desc",
+	"-f",
+	"--filename",
+]);
+
+const GH_GIST_EDIT_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"-R",
+	"--repo",
+	"-a",
+	"--add",
 	"-d",
 	"--desc",
 	"-f",
@@ -2931,9 +3667,17 @@ const GH_REPO_ENDPOINT =
 const GH_BRANCH_REF_ENDPOINT =
 	/^(?:https?:\/\/[^/]+(?:\/api\/v3)?)?\/?repos\/[^/\s]+\/[^/\s]+\/git\/refs?\/heads\/(.+?)\/?(?:\?.*)?$/;
 
+/** `repos/<owner>/<repo>/branches/<branch>/protection` (and sub-resources). */
+const GH_BRANCH_PROTECTION_ENDPOINT =
+	/^(?:https?:\/\/[^/]+(?:\/api\/v3)?)?\/?repos\/[^/\s]+\/[^/\s]+\/branches\/([^/\s]+)\/protection(?:\/.*)?\/?(?:\?.*)?$/;
+
 /** `repos/<owner>/<repo>/actions/workflows/<workflow>/dispatches`. */
 const GH_WORKFLOW_DISPATCH_ENDPOINT =
 	/^(?:https?:\/\/[^/]+(?:\/api\/v3)?)?\/?repos\/[^/\s]+\/[^/\s]+\/actions\/workflows\/([^/\s]+)\/dispatches\/?(?:\?.*)?$/;
+
+/** `repos/<owner>/<repo>/actions/runs/<id>/rerun` or `rerun-failed-jobs`. */
+const GH_RUN_RERUN_ENDPOINT =
+	/^(?:https?:\/\/[^/]+(?:\/api\/v3)?)?\/?repos\/[^/\s]+\/[^/\s]+\/actions\/runs\/[^/\s]+\/rerun(?:-failed-jobs)?\/?(?:\?.*)?$/;
 
 /** `repos/<owner>/<repo>/releases`. */
 const GH_RELEASES_ENDPOINT =
@@ -2968,7 +3712,7 @@ function ghWorkflowRunTarget(args: Argv): string | undefined {
 
 function ghWorkflowClass(
 	workflow: string,
-): "package.publish" | "deploy" | undefined {
+): "package.publish" | "deploy" | "shell.opaque" | undefined {
 	let decoded = workflow;
 	try {
 		decoded = decodeURIComponent(workflow);
@@ -2977,6 +3721,7 @@ function ghWorkflowClass(
 	}
 	if (/deploy/i.test(decoded)) return "deploy";
 	if (/release|publish/i.test(decoded)) return "package.publish";
+	if (/^\d+$/.test(decoded)) return "shell.opaque";
 	return undefined;
 }
 
@@ -3000,18 +3745,38 @@ const GH_API_VALUE_OPTIONS: ReadonlySet<string> = new Set([
 	"--preview",
 ]);
 
+const GH_API_SHORT_VALUE_FLAGS: ReadonlySet<string> = new Set([
+	"X",
+	"H",
+	"f",
+	"F",
+	"q",
+	"t",
+	"p",
+]);
+
 type GhApiRequest = Readonly<{
 	method: string;
 	endpoints: readonly string[];
 	rawTargets: readonly string[];
+	fields: readonly string[];
+	hasInputFile: boolean;
 }>;
 
 function ghApiRequest(args: Argv): GhApiRequest {
 	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
 	let explicitMethod: string | undefined;
 	let hasBody = false;
+	let hasInputFile = false;
 	const endpoints: string[] = [];
 	const rawTargets: string[] = [];
+	const fields: string[] = [];
+
+	const pushField = (val: string | undefined, idx: number): void => {
+		hasBody = true;
+		if (val === undefined) return;
+		fields.push(val === UNKNOWN_WORD ? (args[idx]?.raw ?? UNKNOWN_WORD) : val);
+	};
 
 	for (let i = 0; i < words.length; i++) {
 		const w = words[i] as string;
@@ -3025,10 +3790,6 @@ function ghApiRequest(args: Argv): GhApiRequest {
 			explicitMethod = w.slice("--method=".length);
 			continue;
 		}
-		if (/^-X./.test(w)) {
-			explicitMethod = w.slice(2);
-			continue;
-		}
 		if (
 			w === "-f" ||
 			w === "--raw-field" ||
@@ -3036,12 +3797,42 @@ function ghApiRequest(args: Argv): GhApiRequest {
 			w === "--field" ||
 			w === "--input"
 		) {
-			hasBody = true;
+			if (w === "--input") {
+				hasBody = true;
+				hasInputFile = true;
+			} else pushField(words[i + 1], i + 1);
 			i++;
 			continue;
 		}
-		if (/^(?:-f|-F|--field=|--raw-field=|--input=)/.test(w)) {
+		if (/^(?:--field=|--raw-field=)/.test(w)) {
+			fields.push(w.slice(w.indexOf("=") + 1));
 			hasBody = true;
+			continue;
+		}
+		if (w.startsWith("--input=")) {
+			hasBody = true;
+			hasInputFile = true;
+			continue;
+		}
+		if (w.startsWith("-") && !w.startsWith("--") && w.length > 1) {
+			let consumedNext = false;
+			for (let j = 1; j < w.length; j++) {
+				const ch = w[j] as string;
+				if (!GH_API_SHORT_VALUE_FLAGS.has(ch)) continue;
+				const tail = j + 1 < w.length ? w.slice(j + 1) : undefined;
+				const rawVal =
+					tail !== undefined
+						? tail.startsWith("=")
+							? tail.slice(1)
+							: tail
+						: words[i + 1];
+				const valIdx = tail !== undefined ? i : i + 1;
+				if (tail === undefined) consumedNext = true;
+				if (ch === "X") explicitMethod = rawVal;
+				else if (ch === "f" || ch === "F") pushField(rawVal, valIdx);
+				break;
+			}
+			if (consumedNext) i++;
 			continue;
 		}
 		if (GH_API_VALUE_OPTIONS.has(w)) {
@@ -3058,7 +3849,7 @@ function ghApiRequest(args: Argv): GhApiRequest {
 	}
 
 	const method = (explicitMethod ?? (hasBody ? "POST" : "GET")).toUpperCase();
-	return { method, endpoints, rawTargets };
+	return { method, endpoints, rawTargets, fields, hasInputFile };
 }
 
 /** `gh api -X DELETE repos/<owner>/<repo>`: `gh repo delete` through the REST API (#579). */
@@ -3069,26 +3860,79 @@ function ghApiDeletesRepo(req: GhApiRequest): boolean {
 	);
 }
 
-/** `gh api -X DELETE repos/<o>/<r>/git/refs/heads/<protected>`: deleting a protected branch via the API. */
+function isProtectedBranchMatch(
+	segment: string,
+	protectedBranches: readonly string[],
+): boolean {
+	let branch = segment;
+	try {
+		branch = decodeURIComponent(segment);
+	} catch {
+		// keep raw segment if malformed %-escape
+	}
+	return protectedBranches.includes(branch);
+}
+
+/** `gh api -X DELETE` on a protected branch ref or branch protection rule. */
 function ghApiDeletesProtectedBranch(
 	req: GhApiRequest,
 	protectedBranches: readonly string[],
 ): boolean {
 	if (req.method !== "DELETE") return false;
 	for (const raw of req.rawTargets) {
+		if (
+			/\/git\/refs?\/heads\//.test(raw) ||
+			/\/branches\/[^/\s]+\/protection/.test(raw)
+		)
+			return true;
+	}
+	return req.endpoints.some((e) => {
+		const m =
+			GH_BRANCH_REF_ENDPOINT.exec(e) ?? GH_BRANCH_PROTECTION_ENDPOINT.exec(e);
+		return (
+			m?.[1] !== undefined && isProtectedBranchMatch(m[1], protectedBranches)
+		);
+	});
+}
+
+function hasForceField(fields: readonly string[]): boolean {
+	return fields.some((f) => {
+		if (f === UNKNOWN_WORD) return true;
+		const m = /^force=(.*)$/i.exec(f.trim());
+		if (!m) return false;
+		const val = (m[1] ?? "").trim().toLowerCase();
+		return val !== "false" && val !== "0" && val !== "no" && val !== "";
+	});
+}
+
+/** `gh api -X PATCH …/git/refs/heads/<protected>` with `-F force=true` or `--input`: force-push via REST API. */
+function ghApiForceUpdatesProtectedBranch(
+	req: GhApiRequest,
+	protectedBranches: readonly string[],
+): boolean {
+	if (
+		req.method !== "PATCH" ||
+		(!req.hasInputFile && !hasForceField(req.fields))
+	) {
+		return false;
+	}
+	for (const raw of req.rawTargets) {
 		if (/\/git\/refs?\/heads\//.test(raw)) return true;
 	}
 	return req.endpoints.some((e) => {
 		const m = GH_BRANCH_REF_ENDPOINT.exec(e);
-		if (!m?.[1]) return false;
-		let branch = m[1];
-		try {
-			branch = decodeURIComponent(branch);
-		} catch {
-			// keep raw segment if malformed %-escape
-		}
-		return protectedBranches.includes(branch);
+		return (
+			m?.[1] !== undefined && isProtectedBranchMatch(m[1], protectedBranches)
+		);
 	});
+}
+
+function ghApiRerunsWorkflow(req: GhApiRequest): boolean {
+	if (req.method !== "POST") return false;
+	for (const raw of req.rawTargets) {
+		if (/\/actions\/runs\/[^/\s]+\/rerun/.test(raw)) return true;
+	}
+	return req.endpoints.some((e) => GH_RUN_RERUN_ENDPOINT.test(e));
 }
 
 function ghApiDispatchesWorkflow(req: GhApiRequest): string | undefined {
@@ -3711,24 +4555,42 @@ function walkPipeline(
 	cwd: string | null,
 	scope: Scope,
 	ctx: ShellCtx,
+	initialCarry: string | null | undefined = undefined,
+	initialFetched = false,
 ): void {
-	let carry: string | null | undefined;
-	let fetched = false;
+	let carry: string | null | undefined = initialCarry;
+	let fetched = initialFetched;
+	const topLevel = initialCarry === undefined && !initialFetched;
 	for (const [index, stage] of stages.entries()) {
 		const view = commandView(stage, cwd, scope, ctx);
 		if (view === null) {
-			// `… | (ssh h)`, `… | { sh; }`: the pipe feeds the commands inside (#622).
-			if (index > 0) {
-				for (const node of stdinReaders(stage)) {
-					const reader = commandView(node, cwd, scope, ctx);
-					if (reader !== null) readsPipe(reader, carry, fetched, cwd, ctx);
+			// `… | (ssh h)`, `… | { sh; }`, or `… | tee … | sh || true` (#622):
+			// the pipe feeds the first stage of nested pipelines or stdin readers.
+			if (index > 0 || !topLevel) {
+				if (stage.kind === "sequence") {
+					for (const inner of stage.nodes) {
+						if (inner.kind === "pipeline") {
+							walkPipeline(inner.stages, cwd, scope, ctx, carry, fetched);
+						} else {
+							for (const node of stdinReaders(inner)) {
+								const reader = commandView(node, cwd, scope, ctx);
+								if (reader !== null)
+									readsPipe(reader, carry, fetched, cwd, ctx);
+							}
+						}
+					}
+				} else {
+					for (const node of stdinReaders(stage)) {
+						const reader = commandView(node, cwd, scope, ctx);
+						if (reader !== null) readsPipe(reader, carry, fetched, cwd, ctx);
+					}
 				}
 			}
 			carry = null;
 			continue;
 		}
 		const { cmd } = view;
-		if (index > 0) readsPipe(view, carry, fetched, cwd, ctx);
+		if (index > 0 || !topLevel) readsPipe(view, carry, fetched, cwd, ctx);
 		if (FETCHERS.has(cmd)) {
 			fetched = true;
 			carry = null;
@@ -3754,7 +4616,9 @@ function walkPipeline(
 		}
 	}
 	// Each stage is also a command in its own right.
-	for (const stage of stages) walkNode(stage, cwd, scope, ctx);
+	if (topLevel) {
+		for (const stage of stages) walkNode(stage, cwd, scope, ctx);
+	}
 }
 
 /**
@@ -3875,11 +4739,17 @@ function stripWrappers(
 	argv: Argv,
 	_scope: Scope,
 	ctx: ShellCtx,
-	_cwd: string | null,
-): Readonly<{ rest: Argv; wrapped: boolean; bulk: boolean }> {
+	cwd: string | null,
+): Readonly<{
+	rest: Argv;
+	wrapped: boolean;
+	bulk: boolean;
+	envAssignments: readonly EnvEntry[];
+}> {
 	let args = argv;
 	let wrapped = false;
 	let bulk = false;
+	const envAssignments: EnvEntry[] = [];
 	for (;;) {
 		const head = args[0];
 		if (head === undefined || head.text === null) break;
@@ -3892,12 +4762,11 @@ function stripWrappers(
 			// `env NAME=VALUE … cmd` sets the environment like a prefix assignment.
 			for (const a of args.slice(1, args.length - rest.length)) {
 				const m = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(a.text ?? a.raw);
-				if (m?.[1] !== undefined)
-					gitConfigEnvAssignment(
-						m[1],
-						a.text === null ? null : a.text.slice(m[0].length),
-						ctx,
-					);
+				if (m?.[1] !== undefined) {
+					const val = a.text === null ? null : a.text.slice(m[0].length);
+					envAssignments.push({ name: m[1], value: val });
+					checkEnvEffect(m[1], val, cwd, ctx);
+				}
 			}
 			args = rest;
 			// Bare `env` (nothing left to run) prints the environment.
@@ -3915,12 +4784,18 @@ function stripWrappers(
 		} else if (cmd === "sshpass") {
 			// `sshpass [-p PW | -f FILE | -d FD | -e] ssh …` (#614).
 			args = skipSshpassOptions(args.slice(1));
+		} else if (
+			(cmd === "bundle" || cmd === "bundler") &&
+			args[1]?.text === "exec" &&
+			args.length > 2
+		) {
+			args = skipLeadingOptions(args.slice(2));
 		} else if (WRAPPERS.has(cmd)) {
 			args = args.slice(1);
 		} else break;
 		wrapped = true;
 	}
-	return { rest: args, wrapped, bulk };
+	return { rest: args, wrapped, bulk, envAssignments };
 }
 
 function skipLeadingOptions(args: Argv): Argv {
@@ -4136,11 +5011,11 @@ function resolveArgv(argv: readonly ShellWord[], scope: Scope): Argv {
 	return argv.flatMap((word) => splitResolvedWord(word, scope));
 }
 
-/**
- * Resolves a word to text, expanding a bare `$X` we saw assigned. An
- * unquoted variable can word-split (`CMD="rm -rf ~"; $CMD`), so a resolved
- * bare parameter is split on whitespace.
- */
+const hasUnquotedBrace = (word: ShellWord): boolean =>
+	word.parts.some(
+		(p) => p.kind === "text" && !p.quoted && p.text.includes("{"),
+	);
+
 function splitResolvedWord(word: ShellWord, scope: Scope): Argv {
 	if (word.parts.length === 1) {
 		const part = word.parts[0] as WordPart;
@@ -4155,7 +5030,14 @@ function splitResolvedWord(word: ShellWord, scope: Scope): Argv {
 				.map((w) => ({ text: w, raw: w }));
 		}
 	}
-	return [{ text: resolveWord(word, scope), raw: word.raw }];
+	const resolved = resolveWord(word, scope);
+	if (resolved !== null && hasUnquotedBrace(word)) {
+		const expanded = expandBraceList(resolved);
+		if (expanded.length > 1) {
+			return expanded.map((text) => ({ text, raw: word.raw }));
+		}
+	}
+	return [{ text: resolved, raw: word.raw }];
 }
 
 /** The word's literal text with tracked variables filled in, or null if unknown. */
@@ -4244,6 +5126,14 @@ function stripWrappersPure(argv: Argv): Argv {
 		const head = args[0];
 		if (head === undefined || head.text === null) break;
 		const cmd = baseCommand(head.text);
+		if (
+			(cmd === "bundle" || cmd === "bundler") &&
+			args[1]?.text === "exec" &&
+			args.length > 2
+		) {
+			args = skipLeadingOptions(args.slice(2));
+			continue;
+		}
 		if (!WRAPPER_NAMES.has(cmd)) break;
 		if (cmd === "sudo" || cmd === "doas") args = skipSudoOptions(args.slice(1));
 		else if (cmd === "env") args = skipEnvPrefix(args.slice(1));
@@ -4291,7 +5181,11 @@ function collectNode(
 				if (a.value) collectWordSubsts(a.value, scope, ctx, out);
 				scope.set(
 					a.name,
-					a.value === null ? null : resolveWord(a.value, scope),
+					a.value === null
+						? scope.has(a.name)
+							? (scope.get(a.name) ?? null)
+							: null
+						: resolveWord(a.value, scope),
 				);
 			}
 			return;

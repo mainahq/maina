@@ -32,6 +32,8 @@ const ENV_KEYS = [
 	"MAINA_API_KEY",
 	"OPENROUTER_API_KEY",
 	"ANTHROPIC_API_KEY",
+	"DO_NOT_TRACK",
+	"MAINA_TELEMETRY",
 ];
 
 let savedEnv: Record<string, string | undefined>;
@@ -116,6 +118,7 @@ describe("resolveSetupAI — host tier", () => {
 				stack: STACK,
 				repoSummary: SUMMARY,
 				fingerprint: "abcd1234abcd1234",
+				allowCloud: true,
 				hostGenerate: async () => ({
 					text: null,
 					fromAI: false,
@@ -163,6 +166,7 @@ describe("resolveSetupAI — cloud tier", () => {
 				repoSummary: SUMMARY,
 				fingerprint: "abcd1234abcd1234",
 				userAgent: "maina/1.2.3",
+				allowCloud: true,
 				fetchImpl: (async (url: string, init?: RequestInit) => {
 					capturedUrl = url;
 					capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
@@ -207,6 +211,7 @@ describe("resolveSetupAI — cloud tier", () => {
 				stack: STACK,
 				repoSummary: SUMMARY,
 				fingerprint: "abcd1234abcd1234",
+				allowCloud: true,
 				fetchImpl: (async () =>
 					new Response(
 						JSON.stringify({
@@ -229,11 +234,7 @@ describe("resolveSetupAI — cloud tier", () => {
 			expect(result.metadata.retryAt).toBe("2026-04-18T12:00:00Z");
 			expect(result.metadata.reason).toBe("rate_limited");
 			expect(result.text).toContain("Constitution");
-			expect(result.metadata.attemptedSources).toEqual([
-				"cloud",
-				"byok",
-				"degraded",
-			]);
+			expect(result.metadata.attemptedSources).toEqual(["cloud", "degraded"]);
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });
 		}
@@ -248,6 +249,7 @@ describe("resolveSetupAI — cloud tier", () => {
 				stack: STACK,
 				repoSummary: SUMMARY,
 				fingerprint: "abcd1234abcd1234",
+				allowCloud: true,
 				fetchImpl: (async () =>
 					new Response(
 						JSON.stringify({
@@ -278,6 +280,7 @@ describe("resolveSetupAI — cloud tier", () => {
 				repoSummary: SUMMARY,
 				fingerprint: "abcd1234abcd1234",
 				cloudTimeoutMs: 100,
+				allowCloud: true,
 				fetchImpl: ((_: unknown, init?: RequestInit) =>
 					new Promise<Response>((_resolve, reject) => {
 						const signal = init?.signal as AbortSignal | undefined;
@@ -303,6 +306,7 @@ describe("resolveSetupAI — cloud tier", () => {
 				stack: STACK,
 				repoSummary: SUMMARY,
 				fingerprint: "abcd1234abcd1234",
+				allowCloud: true,
 				fetchImpl: (async () =>
 					new Response("not-json-at-all{", {
 						status: 200,
@@ -324,6 +328,7 @@ describe("resolveSetupAI — cloud tier", () => {
 				stack: STACK,
 				repoSummary: SUMMARY,
 				fingerprint: "abcd1234abcd1234",
+				allowCloud: true,
 				fetchImpl: (async () => {
 					throw new Error("ECONNREFUSED");
 				}) as unknown as typeof fetch,
@@ -338,9 +343,10 @@ describe("resolveSetupAI — cloud tier", () => {
 // ── BYOK tier ────────────────────────────────────────────────────────────────
 
 describe("resolveSetupAI — byok tier", () => {
-	test("no host, no cloud, with API key → byok success", async () => {
+	test("byok runs before cloud when API key is configured", async () => {
 		process.env.MAINA_API_KEY = "sk-test-key";
 		const cwd = makeTmpDir();
+		let cloudCalled = false;
 		try {
 			const result = await resolveSetupAI({
 				env: liveEnv,
@@ -348,15 +354,18 @@ describe("resolveSetupAI — byok tier", () => {
 				stack: STACK,
 				repoSummary: SUMMARY,
 				fingerprint: "abcd1234abcd1234",
-				fetchImpl: (async () =>
-					new Response("{}", { status: 500 })) as unknown as typeof fetch,
-				// hostGenerate not provided — host tier skipped (not in host mode)
+				allowCloud: true,
+				fetchImpl: (async () => {
+					cloudCalled = true;
+					return new Response("{}", { status: 200 });
+				}) as unknown as typeof fetch,
 				byokGenerate: async () => "## Constitution\n\nFrom BYOK.",
 			});
 			expect(result.source).toBe("byok");
+			expect(cloudCalled).toBe(false);
 			if (result.source !== "byok") return;
 			expect(result.text).toContain("BYOK");
-			expect(result.metadata.attemptedSources).toEqual(["cloud", "byok"]);
+			expect(result.metadata.attemptedSources).toEqual(["byok"]);
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });
 		}
@@ -383,7 +392,16 @@ describe("resolveSetupAI — byok tier", () => {
 			expect(result.source).toBe("degraded");
 			expect(result.text ?? "").not.toContain("Budget stop");
 		} finally {
-			rmSync(cwd, { recursive: true, force: true });
+			try {
+				rmSync(cwd, {
+					recursive: true,
+					force: true,
+					maxRetries: 5,
+					retryDelay: 50,
+				});
+			} catch {
+				// Windows SQLite WAL handle cleanup is best-effort in temp dirs.
+			}
 		}
 	});
 
@@ -471,6 +489,150 @@ describe("resolveSetupAI — degraded tier", () => {
 			expect(byokCalled).toBe(false);
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("resolveSetupAI — cloud consent and opt-outs", () => {
+	test("sends nothing when user has not said yes (neither allowCloud nor confirmCloud true)", async () => {
+		const cwd = makeTmpDir();
+		let fetched = false;
+		try {
+			const withoutOpt = await resolveSetupAI({
+				env: liveEnv,
+				cwd,
+				stack: STACK,
+				repoSummary: SUMMARY,
+				fingerprint: "abcd1234abcd1234",
+				fetchImpl: (async () => {
+					fetched = true;
+					return new Response("{}", { status: 200 });
+				}) as unknown as typeof fetch,
+			});
+			expect(withoutOpt.source).toBe("degraded");
+			expect(fetched).toBe(false);
+
+			const declined = await resolveSetupAI({
+				env: liveEnv,
+				cwd,
+				stack: STACK,
+				repoSummary: SUMMARY,
+				fingerprint: "abcd1234abcd1234",
+				confirmCloud: async () => false,
+				fetchImpl: (async () => {
+					fetched = true;
+					return new Response("{}", { status: 200 });
+				}) as unknown as typeof fetch,
+			});
+			expect(declined.source).toBe("degraded");
+			expect(fetched).toBe(false);
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
+
+	test("inside host mode when host returns null, cloud does not run without yes", async () => {
+		process.env.MAINA_HOST_MODE = "true";
+		const cwd = makeTmpDir();
+		let fetched = false;
+		try {
+			const result = await resolveSetupAI({
+				env: liveEnv,
+				cwd,
+				stack: STACK,
+				repoSummary: SUMMARY,
+				fingerprint: "abcd1234abcd1234",
+				hostGenerate: async () => ({
+					text: null,
+					fromAI: false,
+					hostDelegation: false,
+				}),
+				fetchImpl: (async () => {
+					fetched = true;
+					return new Response("{}", { status: 200 });
+				}) as unknown as typeof fetch,
+			});
+			expect(result.source).toBe("degraded");
+			expect(result.metadata.reason).toBe("host_unavailable");
+			expect(fetched).toBe(false);
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
+
+	test("each opt-out skips cloud without prompting or sending", async () => {
+		for (const scenario of [
+			{
+				name: "DO_NOT_TRACK=1",
+				env: { DO_NOT_TRACK: "1" },
+				telemetry: undefined,
+			},
+			{
+				name: "MAINA_TELEMETRY=0",
+				env: { MAINA_TELEMETRY: "0" },
+				telemetry: undefined,
+			},
+			{ name: "--no-telemetry", env: {}, telemetry: false },
+			{
+				name: "telemetry.json optOut",
+				env: {},
+				telemetry: undefined,
+				writeHomeOptOut: true,
+			},
+			{
+				name: ".maina/config.json telemetry:false",
+				env: {},
+				telemetry: undefined,
+				writeRepoOptOut: true,
+			},
+		]) {
+			const cwd = makeTmpDir();
+			const home = makeTmpDir();
+			let prompted = false;
+			let fetched = false;
+			try {
+				if (scenario.writeHomeOptOut) {
+					mkdirSync(join(home, ".maina"), { recursive: true });
+					writeFileSync(
+						join(home, ".maina", "telemetry.json"),
+						JSON.stringify({ optOut: true }),
+					);
+				}
+				if (scenario.writeRepoOptOut) {
+					mkdirSync(join(cwd, ".maina"), { recursive: true });
+					writeFileSync(
+						join(cwd, ".maina", "config.json"),
+						JSON.stringify({ telemetry: false }),
+					);
+				}
+				const env: EnvPort = {
+					get: (k) =>
+						k === "HOME" ? home : scenario.env[k as keyof typeof scenario.env],
+				};
+				const result = await resolveSetupAI({
+					env,
+					cwd,
+					stack: STACK,
+					repoSummary: SUMMARY,
+					fingerprint: "abcd1234abcd1234",
+					telemetry: scenario.telemetry,
+					allowCloud: true,
+					confirmCloud: async () => {
+						prompted = true;
+						return true;
+					},
+					fetchImpl: (async () => {
+						fetched = true;
+						return new Response("{}", { status: 200 });
+					}) as unknown as typeof fetch,
+				});
+				expect(prompted, scenario.name).toBe(false);
+				expect(fetched, scenario.name).toBe(false);
+				expect(result.source, scenario.name).toBe("degraded");
+			} finally {
+				rmSync(cwd, { recursive: true, force: true });
+				rmSync(home, { recursive: true, force: true });
+			}
 		}
 	});
 });

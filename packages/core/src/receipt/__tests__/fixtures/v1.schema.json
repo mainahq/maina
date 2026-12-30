@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.mainahq.com/v1.json",
+  "title": "Maina Receipt",
+  "description": "Per-PR proof-of-correctness receipt emitted by the Maina verification pipeline. Integrity-checked via RFC 8785 canonicalization + sha256. v1 is immutable.",
+  "type": "object",
+  "required": [
+    "prTitle",
+    "repo",
+    "timestamp",
+    "status",
+    "hash",
+    "diff",
+    "agent",
+    "promptVersion",
+    "checks",
+    "walkthrough",
+    "feedback",
+    "retries"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "prTitle": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The pull-request title from git context."
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "description": "Repository in owner/name form."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 verification completion time."
+    },
+    "status": {
+      "enum": ["passed", "failed", "partial"],
+      "description": "Overall receipt status. Surface copy follows 'passed N of M checks' framing (constitution C2)."
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "sha256 (lowercase hex) of the receipt canonicalized via RFC 8785, with the hash field excluded from the canonicalization input."
+    },
+    "diff": {
+      "type": "object",
+      "required": ["additions", "deletions", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "additions": { "type": "integer", "minimum": 0 },
+        "deletions": { "type": "integer", "minimum": 0 },
+        "files": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "required": ["id", "modelVersion"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Agent identity. Format locked before Wave 2 — current proposal: host-prefixed slug (e.g. 'claude-code:opus')."
+        },
+        "modelVersion": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Upstream model version string (e.g. 'claude-opus-4-7')."
+        }
+      }
+    },
+    "promptVersion": {
+      "type": "object",
+      "required": ["constitutionHash", "promptsHash"],
+      "additionalProperties": false,
+      "properties": {
+        "constitutionHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 (lowercase hex) of the constitution source at verify time."
+        },
+        "promptsHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 (lowercase hex) of the prompt bundle at verify time."
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Check" }
+    },
+    "walkthrough": {
+      "type": "string",
+      "description": "3-sentence summary of what changed and what was verified. Mechanical-tier model output."
+    },
+    "feedback": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["checkId", "reason", "constitutionHash"],
+        "additionalProperties": false,
+        "properties": {
+          "checkId": { "type": "string", "minLength": 1 },
+          "reason": { "type": "string", "minLength": 1 },
+          "constitutionHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Binds the feedback to the constitution version it was filed against, so feedback follows the policy rather than the repo."
+          }
+        }
+      }
+    },
+    "retries": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of retries the agent took to reach this receipt. Default cap of 3 per constitution C3; at cap, status forces 'partial'."
+    }
+  },
+  "$defs": {
+    "CheckStatus": {
+      "enum": ["passed", "failed", "skipped"]
+    },
+    "CheckTool": {
+      "enum": [
+        "biome",
+        "semgrep",
+        "sonar",
+        "trivy",
+        "secretlint",
+        "diff-cover",
+        "stryker",
+        "slop",
+        "review-spec",
+        "review-quality",
+        "tests",
+        "visual",
+        "doc-claims"
+      ]
+    },
+    "Finding": {
+      "type": "object",
+      "required": ["severity", "file", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "severity": { "enum": ["info", "warning", "error"] },
+        "file": {
+          "type": "string",
+          "description": "Path relative to repo root, POSIX forward slashes, no leading './'."
+        },
+        "line": { "type": "integer", "minimum": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "rule": { "type": "string" }
+      }
+    },
+    "Patch": {
+      "type": "object",
+      "required": ["diff", "rationale"],
+      "additionalProperties": false,
+      "properties": {
+        "diff": {
+          "type": "string",
+          "description": "Unified diff (git-style, with a/ b/ prefixes)."
+        },
+        "rationale": { "type": "string", "minLength": 1 }
+      }
+    },
+    "Check": {
+      "type": "object",
+      "required": ["id", "name", "status", "tool", "findings"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "description": "Stable slug. Synthesis rule for v1: `${tool}-check` (e.g. 'biome-check')."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human label, tool-specific (e.g. 'Biome lint + format')."
+        },
+        "status": { "$ref": "#/$defs/CheckStatus" },
+        "tool": { "$ref": "#/$defs/CheckTool" },
+        "findings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Finding" }
+        },
+        "patch": { "$ref": "#/$defs/Patch" }
+      }
+    }
+  }
+}

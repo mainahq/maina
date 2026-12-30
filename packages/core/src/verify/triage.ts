@@ -24,10 +24,27 @@ import { hashInput } from "../decide/log/hash";
 import type { DecideError, Decision, DecisionState } from "../decide/types";
 import { type Preferences, ruleOutcomes } from "../feedback/preferences";
 import { confidenceThreshold } from "../policy/defaults";
-import type { Triage } from "../receipt/types";
 import type { Finding } from "./diff-filter";
 
-export type { Triage } from "../receipt/types";
+/**
+ * The review triage behind the run (#329): `decide` (`diff.needs_review`)
+ * judged whether the diff needed a deep review.
+ */
+export interface Triage {
+	/**
+	 * The decision's id (its question id, as the decision log keys it): the
+	 * `diff.needs_review` decision, or the `diff.sensitive` one when only it
+	 * asked for the deep review (#585).
+	 */
+	decisionId: string;
+	/**
+	 * True when the deep review was warranted: a yes, or an unsure no, from
+	 * `diff.needs_review` or from `diff.sensitive` (#585).
+	 */
+	needsReview: boolean;
+	/** Probability (0..1) of the decision's answer. */
+	confidence: number;
+}
 
 const SEVERITIES = ["error", "warning", "info"] as const;
 
