@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	checkAnyType,
+	checkClarificationMarkers,
 	checkConsoleLogs,
 	checkEmptyCatch,
 	checkFileSize,
@@ -764,5 +765,54 @@ describe("runBuiltinChecks on non-code data files", () => {
 				rules: ["hardcoded-secret"],
 			});
 		}
+	});
+});
+
+// ─── checkClarificationMarkers ───────────────────────────────────────────
+
+describe("checkClarificationMarkers (#731)", () => {
+	const SPEC = ".maina/features/001-login/spec.md";
+
+	it("warns on a marker that carries no question", () => {
+		const findings = checkClarificationMarkers(
+			SPEC,
+			"# Spec\n\n- [NEEDS CLARIFICATION]\n- [NEEDS CLARIFICATION: ]\n[NEEDS CLARIFICATION] Describe the context.\n",
+		);
+		expect(findings.map((f) => f.line)).toEqual([3, 4, 5]);
+		expect(findings[0]).toMatchObject({
+			tool: "builtin",
+			file: SPEC,
+			severity: "warning",
+			ruleId: "clarification-without-question",
+		});
+	});
+
+	it("accepts a marker with a question, also one that wraps", () => {
+		expect(
+			checkClarificationMarkers(
+				SPEC,
+				"[NEEDS CLARIFICATION: SSO or password?]\n- [NEEDS CLARIFICATION:\n  which region?]\n",
+			),
+		).toEqual([]);
+	});
+
+	it("ignores markers quoted as code", () => {
+		expect(
+			checkClarificationMarkers(
+				SPEC,
+				"Write `[NEEDS CLARIFICATION]` when unsure.\n\n```md\n[NEEDS CLARIFICATION]\n```\n",
+			),
+		).toEqual([]);
+	});
+
+	it("covers feature docs and ADRs only", () => {
+		const flagged = (path: string) =>
+			runBuiltinChecks(path, "[NEEDS CLARIFICATION]\n").length > 0;
+		expect(flagged(SPEC)).toBe(true);
+		expect(flagged(".maina\\features\\001-login\\plan.md")).toBe(true);
+		expect(flagged("./adr/0001-choice.md")).toBe(true);
+		expect(flagged("README.md")).toBe(false);
+		expect(flagged("packages/docs/adr/0001-choice.md")).toBe(false);
+		expect(flagged(".maina/features/001-login/data.json")).toBe(false);
 	});
 });
