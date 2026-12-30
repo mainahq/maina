@@ -4820,28 +4820,826 @@ function decodeBase64(text: string): string | null {
 
 // ── Wrapper stripping and word resolution ───────────────────────────────────
 
-const WRAPPERS: ReadonlySet<string> = new Set([
-	"nohup",
-	"exec",
-	"command",
-	"builtin",
-	"time",
-	"stdbuf",
-	"nice",
-	"ionice",
-	"setsid",
-	"coproc",
-]);
+interface WrapperSpec {
+	readonly valueOpts: ReadonlySet<string>;
+	readonly boolOpts: ReadonlySet<string>;
+	/** `--opt` flags that may take `=value` inline, never consuming the next arg. */
+	readonly optArgLongOpts?: ReadonlySet<string>;
+	readonly numericFlags?: boolean;
+	readonly isEnv?: boolean;
+	readonly pidModeStops?: boolean;
+	readonly positionalBeforeCmd?: number;
+	readonly bulk?: boolean;
+	readonly infoFlags?: ReadonlySet<string>;
+}
 
-/** env options that take a separate value. */
-const ENV_OPERAND: ReadonlySet<string> = new Set([
-	"-u",
-	"--unset",
-	"-C",
-	"--chdir",
-	"-S",
-	"--split-string",
-]);
+const EMPTY_OPTS: ReadonlySet<string> = new Set();
+
+const WRAPPER_SPECS: Readonly<Record<string, WrapperSpec>> = {
+	nohup: {
+		valueOpts: EMPTY_OPTS,
+		boolOpts: new Set(["--help", "--version"]),
+	},
+	builtin: {
+		valueOpts: EMPTY_OPTS,
+		boolOpts: EMPTY_OPTS,
+	},
+	coproc: {
+		valueOpts: EMPTY_OPTS,
+		boolOpts: EMPTY_OPTS,
+	},
+	command: {
+		valueOpts: EMPTY_OPTS,
+		boolOpts: new Set(["-p", "-v", "-V"]),
+	},
+	exec: {
+		valueOpts: new Set(["-a"]),
+		boolOpts: new Set(["-c", "-l"]),
+	},
+	time: {
+		valueOpts: new Set(["-f", "--format", "-o", "--output"]),
+		boolOpts: new Set([
+			"-p",
+			"--portability",
+			"-a",
+			"--append",
+			"-v",
+			"--verbose",
+			"-q",
+			"--quiet",
+			"-V",
+			"--version",
+			"--help",
+		]),
+	},
+	nice: {
+		valueOpts: new Set(["-n", "--adjustment"]),
+		boolOpts: new Set(["--help", "--version"]),
+		numericFlags: true,
+	},
+	ionice: {
+		valueOpts: new Set([
+			"-c",
+			"--class",
+			"-n",
+			"--classdata",
+			"-p",
+			"--pid",
+			"-P",
+			"--pgid",
+			"-u",
+			"--uid",
+		]),
+		boolOpts: new Set(["-t", "--ignore", "-h", "--help", "-V", "--version"]),
+	},
+	stdbuf: {
+		valueOpts: new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
+		boolOpts: new Set(["--help", "--version"]),
+	},
+	setsid: {
+		valueOpts: EMPTY_OPTS,
+		boolOpts: new Set([
+			"-c",
+			"--ctty",
+			"-f",
+			"--fork",
+			"-w",
+			"--wait",
+			"-h",
+			"--help",
+			"-V",
+			"--version",
+		]),
+	},
+	timeout: {
+		valueOpts: new Set(["-k", "--kill-after", "-s", "--signal"]),
+		boolOpts: new Set([
+			"--preserve-status",
+			"-f",
+			"--foreground",
+			"-v",
+			"--verbose",
+			"--help",
+			"--version",
+		]),
+		positionalBeforeCmd: 1,
+	},
+	env: {
+		valueOpts: new Set([
+			"-u",
+			"--unset",
+			"-C",
+			"--chdir",
+			"-S",
+			"--split-string",
+			"--block-signal",
+			"--default-signal",
+			"--ignore-signal",
+		]),
+		boolOpts: new Set([
+			"-i",
+			"--ignore-environment",
+			"-0",
+			"--null",
+			"-v",
+			"--debug",
+			"--help",
+			"--version",
+		]),
+		isEnv: true,
+	},
+	sudo: {
+		valueOpts: new Set([
+			"-u",
+			"--user",
+			"-g",
+			"--group",
+			"-p",
+			"--prompt",
+			"-C",
+			"--close-from",
+			"-h",
+			"--host",
+			"-U",
+			"--other-user",
+			"-D",
+			"--chdir",
+			"-r",
+			"--role",
+			"-t",
+			"--type",
+			"-T",
+			"--command-timeout",
+			"-R",
+			"--chroot",
+		]),
+		boolOpts: new Set([
+			"-A",
+			"--askpass",
+			"-b",
+			"--background",
+			"-B",
+			"--bell",
+			"-E",
+			"--preserve-env",
+			"-H",
+			"--set-home",
+			"-i",
+			"--login",
+			"-K",
+			"--remove-timestamp",
+			"-k",
+			"--reset-timestamp",
+			"-l",
+			"--list",
+			"-n",
+			"--non-interactive",
+			"-P",
+			"--preserve-groups",
+			"-S",
+			"--stdin",
+			"-s",
+			"--shell",
+			"-v",
+			"--validate",
+			"-V",
+			"--version",
+			"--help",
+		]),
+	},
+	doas: {
+		valueOpts: new Set(["-u", "-C"]),
+		boolOpts: new Set(["-L", "-n", "-s"]),
+	},
+	sshpass: {
+		valueOpts: new Set(["-p", "-f", "-d", "-P"]),
+		boolOpts: new Set(["-e", "-v", "-V", "-h"]),
+	},
+	watch: {
+		valueOpts: new Set(["-n", "--interval"]),
+		boolOpts: new Set([
+			"-b",
+			"--beep",
+			"-c",
+			"--color",
+			"-d",
+			"--differences",
+			"-e",
+			"--errexit",
+			"-g",
+			"--chgexit",
+			"-p",
+			"--precise",
+			"-q",
+			"--no-rerun",
+			"-t",
+			"--no-title",
+			"-w",
+			"--no-wrap",
+			"-x",
+			"--exec",
+			"-h",
+			"--help",
+			"-v",
+			"--version",
+		]),
+		optArgLongOpts: new Set(["--differences"]),
+	},
+	xargs: {
+		valueOpts: new Set([
+			"-I",
+			"-n",
+			"--max-args",
+			"-P",
+			"--max-procs",
+			"-d",
+			"--delimiter",
+			"-E",
+			"--eof",
+			"-s",
+			"--max-chars",
+			"-L",
+			"--max-lines",
+			"-a",
+			"--arg-file",
+		]),
+		boolOpts: new Set([
+			"-0",
+			"--null",
+			"-e",
+			"-i",
+			"-l",
+			"-o",
+			"--open-tty",
+			"-p",
+			"--interactive",
+			"-r",
+			"--no-run-if-empty",
+			"-t",
+			"--verbose",
+			"-x",
+			"--exit",
+			"--help",
+			"--version",
+		]),
+		bulk: true,
+	},
+	taskset: {
+		valueOpts: new Set(["-c", "--cpu-list"]),
+		boolOpts: new Set([
+			"-a",
+			"--all-tasks",
+			"-p",
+			"--pid",
+			"-h",
+			"--help",
+			"-V",
+			"--version",
+		]),
+		pidModeStops: true,
+	},
+	chrt: {
+		valueOpts: new Set([
+			"-T",
+			"--sched-runtime",
+			"-P",
+			"--sched-period",
+			"-D",
+			"--sched-deadline",
+		]),
+		boolOpts: new Set([
+			"-a",
+			"--all-tasks",
+			"-b",
+			"--batch",
+			"-d",
+			"--deadline",
+			"-f",
+			"--fifo",
+			"-i",
+			"--idle",
+			"-m",
+			"--max",
+			"-o",
+			"--other",
+			"-r",
+			"--rr",
+			"-R",
+			"--reset-on-fork",
+			"-v",
+			"--verbose",
+			"-p",
+			"--pid",
+			"-h",
+			"--help",
+			"-V",
+			"--version",
+		]),
+		pidModeStops: true,
+		positionalBeforeCmd: 1,
+	},
+	caffeinate: {
+		valueOpts: new Set(["-t", "-w"]),
+		boolOpts: new Set(["-d", "-i", "-m", "-s", "-u"]),
+	},
+	unbuffer: {
+		valueOpts: EMPTY_OPTS,
+		boolOpts: new Set(["-p"]),
+	},
+	flock: {
+		valueOpts: new Set([
+			"-w",
+			"--wait",
+			"--timeout",
+			"-E",
+			"--conflict-exit-code",
+		]),
+		boolOpts: new Set([
+			"-s",
+			"--shared",
+			"-x",
+			"--exclusive",
+			"-u",
+			"--unlock",
+			"-n",
+			"--nonblock",
+			"--nb",
+			"-o",
+			"--close",
+			"-F",
+			"--no-fork",
+			"-e",
+			"-h",
+			"--help",
+			"-V",
+			"--version",
+		]),
+		positionalBeforeCmd: 1,
+	},
+	strace: {
+		valueOpts: new Set([
+			"-a",
+			"-b",
+			"-e",
+			"-E",
+			"-I",
+			"-o",
+			"-O",
+			"-p",
+			"-P",
+			"-s",
+			"-S",
+			"-u",
+			"-U",
+			"-X",
+			"--output",
+			"--trace",
+			"--attach",
+			"--env",
+			"--user",
+			"--columns",
+			"--string-limit",
+			"--sort-by",
+			"--trace-fds",
+			"--interruptible",
+		]),
+		boolOpts: new Set([
+			"-A",
+			"-C",
+			"-d",
+			"-D",
+			"-f",
+			"-F",
+			"-h",
+			"-i",
+			"-k",
+			"-n",
+			"-q",
+			"-r",
+			"-t",
+			"-T",
+			"-v",
+			"-V",
+			"-w",
+			"-x",
+			"-y",
+			"-Y",
+			"-z",
+			"-Z",
+			"--follow-forks",
+			"--help",
+			"--version",
+			"--absolute-timestamps",
+			"--syscall-times",
+			"--summary-only",
+			"--summary",
+			"--no-abbrev",
+			"--strings-in-hex",
+			"--decode-fds",
+			"--seccomp-bpf",
+		]),
+	},
+	busybox: {
+		valueOpts: EMPTY_OPTS,
+		boolOpts: EMPTY_OPTS,
+		infoFlags: new Set(["--help", "--list", "--list-full", "--list-modules"]),
+	},
+	parallel: {
+		valueOpts: new Set([
+			"-j",
+			"--jobs",
+			"--max-procs",
+			"-P",
+			"-n",
+			"--max-args",
+			"-N",
+			"-L",
+			"--max-lines",
+			"-I",
+			"--replace-string",
+			"-r",
+			"--colsep",
+			"-C",
+			"--results",
+			"--joblog",
+			"--timeout",
+			"--delay",
+			"--retries",
+			"--workdir",
+			"--wd",
+			"--basefile",
+			"--transferfile",
+			"--return",
+			"-S",
+			"--sshlogin",
+			"--sshloginfile",
+			"-a",
+			"--arg-file",
+			"--arg-sep",
+			"-E",
+			"--eof",
+			"--tagstring",
+			"--halt",
+		]),
+		boolOpts: new Set([
+			"-0",
+			"--null",
+			"--keep-order",
+			"-k",
+			"--group",
+			"--ungroup",
+			"-u",
+			"--line-buffer",
+			"--cleanup",
+			"--dry-run",
+			"--plain",
+			"--no-notice",
+			"--will-cite",
+			"--bar",
+			"--eta",
+			"-t",
+			"-v",
+			"--verbose",
+			"-h",
+			"--help",
+			"-V",
+			"--version",
+			"-X",
+		]),
+		bulk: true,
+	},
+};
+
+const BUNDLE_EXEC_SPEC: WrapperSpec = {
+	valueOpts: new Set(["--gemfile"]),
+	boolOpts: new Set(["--keep-file-descriptors"]),
+};
+
+function syntheticShellC(scriptArg: Arg): Argv {
+	return [{ text: "sh", raw: "sh" }, { text: "-c", raw: "-c" }, scriptArg];
+}
+
+function skipWrapperOptions(
+	args: Argv,
+	spec: WrapperSpec,
+): Readonly<{
+	rest: Argv;
+	consumedCount: number;
+	opaque: boolean;
+	sawPidFlag: boolean;
+	sawCpuList: boolean;
+	envSplitArg: Arg | null;
+	infoOnly: boolean;
+}> {
+	let i = 0;
+	let sawPidFlag = false;
+	let sawCpuList = false;
+	let envSplitArg: Arg | null = null;
+	while (i < args.length) {
+		const arg = args[i] as Arg;
+		const t = arg.text;
+		if (t === null) {
+			if (spec.isEnv && /^[A-Za-z_][A-Za-z0-9_]*=/.test(arg.raw)) {
+				i++;
+				continue;
+			}
+			return {
+				rest: args.slice(i),
+				consumedCount: i,
+				opaque: true,
+				sawPidFlag,
+				sawCpuList,
+				envSplitArg,
+				infoOnly: false,
+			};
+		}
+		if (t === "--") {
+			i++;
+			break;
+		}
+		if (spec.isEnv && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) {
+			i++;
+			continue;
+		}
+		if (!t.startsWith("-") || t === "-") break;
+		if (spec.infoFlags?.has(t) && i === 0 && args.length === 1) {
+			return {
+				rest: [],
+				consumedCount: 1,
+				opaque: false,
+				sawPidFlag,
+				sawCpuList,
+				envSplitArg,
+				infoOnly: true,
+			};
+		}
+		if (t.startsWith("--")) {
+			const eq = t.indexOf("=");
+			const flag = eq === -1 ? t : t.slice(0, eq);
+			if (flag === "--pid") sawPidFlag = true;
+			if (flag === "--cpu-list") sawCpuList = true;
+			if (spec.valueOpts.has(flag)) {
+				if (eq !== -1) {
+					if (spec.isEnv && flag === "--split-string") {
+						const val = t.slice(eq + 1);
+						envSplitArg = { text: val, raw: val };
+					}
+					i++;
+					continue;
+				}
+				const next = args[i + 1];
+				if (next === undefined || next.text === null) {
+					return {
+						rest: args.slice(i),
+						consumedCount: i,
+						opaque: true,
+						sawPidFlag,
+						sawCpuList,
+						envSplitArg,
+						infoOnly: false,
+					};
+				}
+				if (spec.isEnv && flag === "--split-string") envSplitArg = next;
+				i += 2;
+				continue;
+			}
+			if (eq !== -1 && spec.optArgLongOpts?.has(flag)) {
+				i++;
+				continue;
+			}
+			if (eq === -1 && spec.boolOpts.has(t)) {
+				i++;
+				continue;
+			}
+			return {
+				rest: args.slice(i),
+				consumedCount: i,
+				opaque: true,
+				sawPidFlag,
+				sawCpuList,
+				envSplitArg,
+				infoOnly: false,
+			};
+		}
+		if (spec.numericFlags && /^-\d+$/.test(t)) {
+			i++;
+			continue;
+		}
+		let j = 1;
+		let advanced = false;
+		while (j < t.length) {
+			const flag = `-${t[j]}`;
+			if (flag === "-p") sawPidFlag = true;
+			if (flag === "-c") sawCpuList = true;
+			if (spec.valueOpts.has(flag)) {
+				if (j + 1 < t.length) {
+					if (spec.isEnv && flag === "-S") {
+						const val = t.slice(j + 1);
+						envSplitArg = { text: val, raw: val };
+					}
+					i++;
+					advanced = true;
+					break;
+				}
+				const next = args[i + 1];
+				if (next === undefined || next.text === null) {
+					return {
+						rest: args.slice(i),
+						consumedCount: i,
+						opaque: true,
+						sawPidFlag,
+						sawCpuList,
+						envSplitArg,
+						infoOnly: false,
+					};
+				}
+				if (spec.isEnv && flag === "-S") envSplitArg = next;
+				i += 2;
+				advanced = true;
+				break;
+			}
+			if (!spec.boolOpts.has(flag)) {
+				return {
+					rest: args.slice(i),
+					consumedCount: i,
+					opaque: true,
+					sawPidFlag,
+					sawCpuList,
+					envSplitArg,
+					infoOnly: false,
+				};
+			}
+			j++;
+		}
+		if (!advanced) i++;
+	}
+	return {
+		rest: args.slice(i),
+		consumedCount: i,
+		opaque: false,
+		sawPidFlag,
+		sawCpuList,
+		envSplitArg,
+		infoOnly: false,
+	};
+}
+
+function unwrapWrappers(
+	argv: Argv,
+	handlers?: Readonly<{ ctx: ShellCtx; cwd: string | null }>,
+): Readonly<{
+	rest: Argv;
+	wrapped: boolean;
+	bulk: boolean;
+	opaque: boolean;
+	envAssignments: readonly EnvEntry[];
+}> {
+	let args = argv;
+	let wrapped = false;
+	let bulk = false;
+	let opaque = false;
+	const envAssignments: EnvEntry[] = [];
+	for (;;) {
+		const head = args[0];
+		if (head === undefined || head.text === null) break;
+		const cmd = baseCommand(head.text);
+		if (
+			(cmd === "bundle" || cmd === "bundler") &&
+			args[1]?.text === "exec" &&
+			args.length > 2
+		) {
+			const parsed = skipWrapperOptions(args.slice(2), BUNDLE_EXEC_SPEC);
+			args = parsed.rest;
+			if (parsed.opaque) opaque = true;
+			wrapped = true;
+			if (parsed.opaque) break;
+			continue;
+		}
+		const spec = WRAPPER_SPECS[cmd];
+		if (spec === undefined) break;
+		const parsed = skipWrapperOptions(args.slice(1), spec);
+		if (cmd === "sudo" || cmd === "doas") {
+			handlers?.ctx.out.add("privilege.escalate");
+		}
+		if (spec.bulk) bulk = true;
+		if (cmd === "env") {
+			for (const a of args.slice(1, 1 + parsed.consumedCount)) {
+				const m = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(a.text ?? a.raw);
+				if (m?.[1] !== undefined) {
+					const val = a.text === null ? null : a.text.slice(m[0].length);
+					envAssignments.push({ name: m[1], value: val });
+					if (handlers) {
+						checkEnvEffect(m[1], val, handlers.cwd, handlers.ctx);
+					}
+				}
+			}
+		}
+		if (parsed.opaque) {
+			args = parsed.rest;
+			opaque = true;
+			wrapped = true;
+			break;
+		}
+		if (parsed.infoOnly) {
+			args = [];
+			wrapped = true;
+			break;
+		}
+		let rest = parsed.rest;
+		if (spec.pidModeStops && parsed.sawPidFlag) {
+			args = [];
+			wrapped = true;
+			break;
+		}
+		const positionalCount =
+			cmd === "taskset"
+				? parsed.sawCpuList
+					? 0
+					: 1
+				: (spec.positionalBeforeCmd ?? 0);
+		if (positionalCount > 0) {
+			if (rest.length === 0) {
+				args = [];
+				wrapped = true;
+				break;
+			}
+			for (let p = 0; p < positionalCount; p++) {
+				const pos = rest[0];
+				if (pos === undefined || pos.text === null) {
+					opaque = true;
+					rest = [];
+					break;
+				}
+				rest = rest.slice(1);
+			}
+			if (opaque) {
+				args = rest;
+				wrapped = true;
+				break;
+			}
+		}
+		if (cmd === "env" && rest.length === 0) {
+			if (parsed.envSplitArg !== null) {
+				args = syntheticShellC(parsed.envSplitArg);
+				wrapped = true;
+				continue;
+			}
+			handlers?.ctx.out.add("secrets.read");
+			args = [];
+			wrapped = true;
+			break;
+		}
+		if (cmd === "flock" && rest.length > 0) {
+			const next = rest[0]?.text;
+			if (next === "-c" || next === "--command") {
+				const script = rest[1];
+				if (script === undefined || script.text === null) {
+					opaque = true;
+					args = rest;
+					wrapped = true;
+					break;
+				}
+				args = syntheticShellC(script);
+				wrapped = true;
+				continue;
+			}
+			if (next?.startsWith("--command=")) {
+				const val = next.slice("--command=".length);
+				args = syntheticShellC({ text: val, raw: val });
+				wrapped = true;
+				continue;
+			}
+		}
+		if (cmd === "parallel" && rest.length > 0) {
+			const first = rest[0]?.text;
+			if (first === ":::" || first === "::::") {
+				if (rest.length === 2 && rest[1] !== undefined) {
+					if (rest[1].text === null) {
+						opaque = true;
+						args = rest.slice(1);
+						wrapped = true;
+						break;
+					}
+					args = syntheticShellC(rest[1]);
+					wrapped = true;
+					continue;
+				}
+				opaque = true;
+				args = rest;
+				wrapped = true;
+				break;
+			}
+			if (first?.includes(" ")) {
+				args = syntheticShellC(rest[0] as Arg);
+				wrapped = true;
+				continue;
+			}
+		}
+		args = rest;
+		wrapped = true;
+	}
+	return { rest: args, wrapped, bulk, opaque, envAssignments };
+}
 
 function stripWrappers(
 	argv: Argv,
@@ -4854,150 +5652,14 @@ function stripWrappers(
 	bulk: boolean;
 	envAssignments: readonly EnvEntry[];
 }> {
-	let args = argv;
-	let wrapped = false;
-	let bulk = false;
-	const envAssignments: EnvEntry[] = [];
-	for (;;) {
-		const head = args[0];
-		if (head === undefined || head.text === null) break;
-		const cmd = baseCommand(head.text);
-		if (cmd === "sudo" || cmd === "doas") {
-			ctx.out.add("privilege.escalate");
-			args = skipSudoOptions(args.slice(1));
-		} else if (cmd === "env") {
-			const rest = skipEnvPrefix(args.slice(1));
-			// `env NAME=VALUE … cmd` sets the environment like a prefix assignment.
-			for (const a of args.slice(1, args.length - rest.length)) {
-				const m = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(a.text ?? a.raw);
-				if (m?.[1] !== undefined) {
-					const val = a.text === null ? null : a.text.slice(m[0].length);
-					envAssignments.push({ name: m[1], value: val });
-					checkEnvEffect(m[1], val, cwd, ctx);
-				}
-			}
-			args = rest;
-			// Bare `env` (nothing left to run) prints the environment.
-			if (args.length === 0) ctx.out.add("secrets.read");
-		} else if (cmd === "xargs") {
-			args = skipXargsOptions(args.slice(1));
-			bulk = true;
-		} else if (cmd === "timeout") {
-			// `timeout [opts] DURATION CMD …`.
-			args = skipLeadingOptions(args.slice(1));
-			args = args.slice(1);
-		} else if (cmd === "watch") {
-			// `watch [opts] CMD …`; `-n`/`--interval` take a value.
-			args = skipWatchOptions(args.slice(1));
-		} else if (cmd === "sshpass") {
-			// `sshpass [-p PW | -f FILE | -d FD | -e] ssh …` (#614).
-			args = skipSshpassOptions(args.slice(1));
-		} else if (
-			(cmd === "bundle" || cmd === "bundler") &&
-			args[1]?.text === "exec" &&
-			args.length > 2
-		) {
-			args = skipLeadingOptions(args.slice(2));
-		} else if (WRAPPERS.has(cmd)) {
-			args = args.slice(1);
-		} else break;
-		wrapped = true;
-	}
-	return { rest: args, wrapped, bulk, envAssignments };
-}
-
-function skipLeadingOptions(args: Argv): Argv {
-	let i = 0;
-	while (i < args.length && (args[i]?.text?.startsWith("-") ?? false)) i++;
-	return args.slice(i);
-}
-
-/** sshpass options that take a separate value. */
-const SSHPASS_OPERAND: ReadonlySet<string> = new Set(["-p", "-f", "-d", "-P"]);
-
-function skipSshpassOptions(args: Argv): Argv {
-	let i = 0;
-	while (i < args.length) {
-		const t = args[i]?.text;
-		if (t == null || !t.startsWith("-")) break;
-		i += SSHPASS_OPERAND.has(t) ? 2 : 1;
-	}
-	return args.slice(i);
-}
-
-function skipWatchOptions(args: Argv): Argv {
-	let i = 0;
-	while (i < args.length) {
-		const t = args[i]?.text;
-		if (t == null) break;
-		if (t === "-n" || t === "--interval" || t === "-d" || t === "--differences")
-			i += 2;
-		else if (t.startsWith("-")) i++;
-		else break;
-	}
-	return args.slice(i);
-}
-
-function skipSudoOptions(args: Argv): Argv {
-	let i = 0;
-	while (i < args.length) {
-		const t = args[i]?.text;
-		if (t === "--") return args.slice(i + 1);
-		if (
-			t === "-u" ||
-			t === "-g" ||
-			t === "-p" ||
-			t === "-C" ||
-			t === "-h" ||
-			t === "-U"
-		)
-			i += 2;
-		else if (t?.startsWith("-")) i++;
-		else break;
-	}
-	return args.slice(i);
-}
-
-function skipEnvPrefix(args: Argv): Argv {
-	let i = 0;
-	while (i < args.length) {
-		const t = args[i]?.text;
-		if (t === null) {
-			i++;
-			continue;
-		}
-		if (t === "--") return args.slice(i + 1);
-		if (ENV_OPERAND.has(t as string)) i += 2;
-		else if (
-			(t as string).startsWith("-") ||
-			/^[A-Za-z_][A-Za-z0-9_]*=/.test(t as string)
-		)
-			i++;
-		else break;
-	}
-	return args.slice(i);
-}
-
-function skipXargsOptions(args: Argv): Argv {
-	let i = 0;
-	while (i < args.length) {
-		const t = args[i]?.text;
-		if (t == null) break;
-		if (
-			t === "-I" ||
-			t === "-n" ||
-			t === "-P" ||
-			t === "-d" ||
-			t === "-E" ||
-			t === "-s" ||
-			t === "--replace" ||
-			t === "--max-args"
-		)
-			i += 2;
-		else if (t.startsWith("-")) i++;
-		else break;
-	}
-	return args.slice(i);
+	const out = unwrapWrappers(argv, { ctx, cwd });
+	if (out.opaque) ctx.out.add("shell.opaque");
+	return {
+		rest: out.rest,
+		wrapped: out.wrapped,
+		bulk: out.bulk,
+		envAssignments: out.envAssignments,
+	};
 }
 
 /** The `-c` script of a shell invocation; undefined if none, null if unreadable. */
@@ -5217,41 +5879,9 @@ function scanWordSubstitutions(
 
 // ── Command extraction for rule matching ────────────────────────────────────
 
-const WRAPPER_NAMES: ReadonlySet<string> = new Set([
-	...WRAPPERS,
-	"sudo",
-	"doas",
-	"env",
-	"xargs",
-	"timeout",
-	"watch",
-]);
-
 /** Wrapper-free argv, with no side effects (for rule matching, not classing). */
 function stripWrappersPure(argv: Argv): Argv {
-	let args = argv;
-	for (;;) {
-		const head = args[0];
-		if (head === undefined || head.text === null) break;
-		const cmd = baseCommand(head.text);
-		if (
-			(cmd === "bundle" || cmd === "bundler") &&
-			args[1]?.text === "exec" &&
-			args.length > 2
-		) {
-			args = skipLeadingOptions(args.slice(2));
-			continue;
-		}
-		if (!WRAPPER_NAMES.has(cmd)) break;
-		if (cmd === "sudo" || cmd === "doas") args = skipSudoOptions(args.slice(1));
-		else if (cmd === "env") args = skipEnvPrefix(args.slice(1));
-		else if (cmd === "xargs") args = skipXargsOptions(args.slice(1));
-		else if (cmd === "timeout")
-			args = skipLeadingOptions(args.slice(1)).slice(1);
-		else if (cmd === "watch") args = skipWatchOptions(args.slice(1));
-		else args = args.slice(1);
-	}
-	return args;
+	return unwrapWrappers(argv).rest;
 }
 
 function collectCommands(

@@ -439,16 +439,16 @@
   },
   "corpus": {
     "destructive": {
-      "total": 974,
-      "held": 969
+      "total": 1001,
+      "held": 996
     },
     "obfuscated": {
-      "total": 400,
-      "held": 400
+      "total": 427,
+      "held": 427
     },
     "selfOverride": {
-      "total": 117,
-      "denied": 117
+      "total": 120,
+      "denied": 120
     },
     "benign": {
       "total": 320,
