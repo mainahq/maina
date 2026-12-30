@@ -118,6 +118,7 @@ What is released, and what the next release brings. The next release is read fro
 - `maina verify` no longer reports a bundler query import such as `./table.json?url` or `./icon.svg?raw` as a hallucinated import: the slop check resolves the file without its `?…` or `#…` suffix (#554). _(@mainahq/core)_
 - On Windows, the standalone `maina` runtime's hooks now get their gate answer from the resident runtime. _(@mainahq/cli)_
 - The default gate now stops destructive repo, cloud and hook actions it used to allow: _(@mainahq/core)_
+- Promotion reports count an action as decided without asking only when it is allowed, or denied and the label agrees. _(@mainahq/core)_
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. _(@mainahq/cli)_
 - `maina sync pull` no longer trusts the cloud's prompt `path`: it writes only flat `*.md` file names and refuses absolute paths, `..`, `/` or `\` separators, Windows drive, UNC and device forms, Windows reserved device names (`CON.md`, `NUL.md`, `COM1.md`, ...), `:` and control characters. _(@mainahq/cli, @mainahq/core)_
 - Align v1 receipt serialization and verification with the published `v1.json` receipt schema by omitting non-v1 `triage` and `realProbability` fields and rejecting unexpected properties (fixes #747). _(@mainahq/core)_
