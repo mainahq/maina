@@ -131,10 +131,27 @@ function linkNodeModulesPackage(
 ): void {
 	const workspaceRel = resolveWorkspaceLinkRel(sourcePkg, repoRootReal);
 	if (workspaceRel !== null) {
-		// Point workspace package links to the staged copy in `tempRoot`, never back
-		// to the unstaged working tree folder.
+		// Point workspace package links to the staged copy in `tempRoot` even when
+		// `stagedTarget` will be linked right afterward (gitignored or submodule
+		// workspace packages), and never fall back to the working tree.
 		const stagedTarget = join(tempRoot, workspaceRel);
-		linkWorkspaceEntry(stagedTarget, targetPkg, linked);
+		mkdirSync(dirname(targetPkg), { recursive: true });
+		try {
+			lstatSync(targetPkg);
+			return;
+		} catch {
+			// targetPkg does not exist yet
+		}
+		try {
+			symlinkSync(
+				stagedTarget,
+				targetPkg,
+				process.platform === "win32" ? "junction" : "dir",
+			);
+			linked.push(targetPkg);
+		} catch {
+			// best effort
+		}
 		return;
 	}
 	try {
