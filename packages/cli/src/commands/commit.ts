@@ -9,6 +9,7 @@ import {
 	checkAIAvailability,
 	computeProofHash,
 	emitAcceptSignal,
+	getCheckableStagedFiles,
 	getCurrentBranch,
 	getDiff,
 	getStagedFiles,
@@ -235,6 +236,7 @@ export async function commitAction(
 
 	// ── Step 3: Verification pipeline (unless --skip or --no-verify) ──────
 	if (!options.skip && !options.noVerify) {
+<<<<<<< HEAD
 		const prepare = deps.prepareStagedWorkspace ?? prepareStagedWorkspace;
 		const stagedWorkspace = await prepare(cwd, stagedFiles);
 		if (!stagedWorkspace.ok) {
@@ -261,6 +263,17 @@ export async function commitAction(
 		} finally {
 			await stagedWorkspace.cleanup();
 		}
+=======
+		pipelineResult = await runPipeline({
+			// Deleted files stay in the commit, but no tool can check them (#724).
+			files: await getCheckableStagedFiles(cwd),
+			baseBranch: process.env.MAINA_BASE,
+			cwd,
+			mainaDir,
+			env: process.env,
+			process: systemProcess,
+		});
+>>>>>>> origin/claude/jolly-heisenberg-2iepvl
 
 		// Syntax failure → abort immediately
 		if (!pipelineResult.syntaxPassed) {
