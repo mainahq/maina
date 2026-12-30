@@ -6,24 +6,27 @@
  * No I/O, no side effects, no subprocess spawns.
  */
 
+import { detectLang, isTestPath } from "../graph/parse/languages";
 import { isCodeFile } from "../language/profile";
 import type { Finding } from "./diff-filter";
 import { lexLines } from "./lex";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
 
+/** Test names in languages the parser has no grammar for, plus `*Spec.java`. */
+const OTHER_TEST_NAME =
+	/(?:_(?:test|spec)\.rb|Tests?\.(?:cs|php|kt)|Spec\.(?:java|kt))$/;
+
+/**
+ * True when the path follows its language's test-file convention. Anything
+ * under `__tests__/` counts, fixtures included.
+ */
 function isTestFile(filePath: string): boolean {
-	return (
-		filePath.endsWith(".test.ts") ||
-		filePath.endsWith(".test.tsx") ||
-		filePath.endsWith(".test.js") ||
-		filePath.endsWith(".test.jsx") ||
-		filePath.endsWith(".spec.ts") ||
-		filePath.endsWith(".spec.tsx") ||
-		filePath.endsWith(".spec.js") ||
-		filePath.endsWith(".spec.jsx") ||
-		filePath.includes("__tests__/")
-	);
+	if (filePath.includes("__tests__/") || OTHER_TEST_NAME.test(filePath)) {
+		return true;
+	}
+	const lang = detectLang(filePath);
+	return lang !== null && isTestPath(filePath, lang);
 }
 
 /**
@@ -277,6 +280,9 @@ const NON_SECRET_VALUES = new Set([
  */
 const ENV_VAR_NAME_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
+/** Home Assistant translation reference: the whole value names another string. */
+const TRANSLATION_REFERENCE_PATTERN = /^\[%key:[\w:.-]+%\]$/;
+
 /**
  * Identifiable route/endpoint context in a file path or line so arbitrary
  * slash-prefixed credentials (e.g. base64 tokens starting with `/`) are not
@@ -346,8 +352,9 @@ const normalizeKey = (s: string): string =>
 	s.toLowerCase().replace(/[-_]/g, "");
 
 /**
- * Rejects fixtures, schema type names, env var names, route paths,
- * credential-free http(s) URLs, and labels echoing the key ("Password").
+ * Rejects fixtures, schema type names, env var names, translation references,
+ * route paths, credential-free http(s) URLs, and labels echoing the key
+ * ("Password").
  */
 function isRealSecretValue(
 	filePath: string,
@@ -359,6 +366,7 @@ function isRealSecretValue(
 		!TEST_VALUE_PATTERN.test(value) &&
 		!NON_SECRET_VALUES.has(value.toLowerCase()) &&
 		!ENV_VAR_NAME_PATTERN.test(value) &&
+		!TRANSLATION_REFERENCE_PATTERN.test(value) &&
 		!isSafeEndpointPath(filePath, line, value) &&
 		!isCredentialFreeHttpUrl(value) &&
 		normalizeKey(value) !== normalizeKey(key)
