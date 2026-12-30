@@ -136,6 +136,7 @@ What is released, and what the next release brings. The next release is read fro
 - Protect `.maina/decisions.db` (and its `-wal`/`-shm` sidecars) under `gate.self_override`, and classify `truncate` file targets so deleting, moving, truncating, or overwriting the decision log is denied. _(@mainahq/core)_
 - Tighten file-read checks in the gate. _(@mainahq/core)_
 - When Biome cannot start, fall back to Bun's native parser for JS/TS files and report non-TS/unparsed runs as `skipped` (never `passed`, omitting `Verified-by`) when no parser or typechecker ran; report the actual spawn failure reason and only list checks that ran in the notice; treat Biome `format`, `lint/style/*`, and `assist/*` diagnostics as warnings rather than syntax errors (fixes #715). _(@mainahq/core)_
+- `maina review --base` now accepts `a..b` and `a...b` ranges by verifying both endpoints and requiring a shared merge-base for three-dot ranges. _(@mainahq/cli, @mainahq/core)_
 - Drop unconditional default praise in `maina review`, scan added lines for hardcoded secrets and SQL string interpolation, and report `INCOMPLETE` instead of `READY` when neither an AI model nor security scanner ran (fixes #713). _(@mainahq/cli, @mainahq/core)_
 - `maina review` now stops with an error and exit code 3 when its base doesn't exist. _(@mainahq/cli, @mainahq/core)_
 - Ask for confirmation before calling the hosted setup tier, prefer local API keys ahead of the hosted tier, honor telemetry opt-out switches, and document the setup payload on the privacy page. _(@mainahq/cli, @mainahq/docs)_
