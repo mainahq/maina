@@ -514,4 +514,125 @@ describe("prepareStagedWorkspace", () => {
 
 		expect(existsSync(join(dir, "vendor", "sub", "index.ts"))).toBe(true);
 	});
+
+	test("re-points workspace package symlinks in node_modules to staged copy instead of unstaged working tree", async () => {
+		const dir = initRepo();
+		mkdirSync(join(dir, "node_modules", "@w"), { recursive: true });
+		mkdirSync(join(dir, "node_modules", "third-party-dep"), {
+			recursive: true,
+		});
+		mkdirSync(join(dir, "packages", "core", "src"), { recursive: true });
+		mkdirSync(join(dir, "packages", "app", "src"), { recursive: true });
+
+		writeFileSync(
+			join(dir, "package.json"),
+			JSON.stringify({
+				name: "ws-root",
+				private: true,
+				workspaces: ["packages/*"],
+			}),
+		);
+		writeFileSync(
+			join(dir, "node_modules", "third-party-dep", "package.json"),
+			JSON.stringify({ name: "third-party-dep", version: "1.0.0" }),
+		);
+		writeFileSync(
+			join(dir, "packages", "core", "package.json"),
+			JSON.stringify({
+				name: "@w/core",
+				version: "1.0.0",
+				main: "./src/i.ts",
+			}),
+		);
+		writeFileSync(
+			join(dir, "packages", "app", "package.json"),
+			JSON.stringify({ name: "@w/app", version: "1.0.0" }),
+		);
+		const coreFile = join(dir, "packages", "core", "src", "i.ts");
+		const appFile = join(dir, "packages", "app", "src", "i.ts");
+		writeFileSync(coreFile, "export const initial = 1;\n");
+		writeFileSync(
+			appFile,
+			'import { initial } from "@w/core";\nexport const out = initial;\n',
+		);
+
+		symlinkSync(
+			join(dir, "packages", "core"),
+			join(dir, "node_modules", "@w", "core"),
+			process.platform === "win32" ? "junction" : "dir",
+		);
+		symlinkSync(
+			join(dir, "packages", "core"),
+			join(dir, "node_modules", "w-core-unscoped"),
+			process.platform === "win32" ? "junction" : "dir",
+		);
+
+		git(
+			dir,
+			"add",
+			"package.json",
+			"packages/core/package.json",
+			"packages/app/package.json",
+			"packages/core/src/i.ts",
+			"packages/app/src/i.ts",
+		);
+		git(dir, "commit", "-qm", "init monorepo");
+
+		// Add an UNSTAGED export in packages/core, then import it in staged packages/app.
+		writeFileSync(
+			coreFile,
+			"export const initial = 1;\nexport const unstagedOnly = 2;\n",
+		);
+		writeFileSync(
+			appFile,
+			'import { unstagedOnly } from "@w/core";\nexport const out = unstagedOnly;\n',
+		);
+		git(dir, "add", "packages/app/src/i.ts");
+
+		const ws = await prepareStagedWorkspace(dir, ["packages/app/src/i.ts"]);
+		expect(ws.ok).toBe(true);
+		if (!ws.ok) return;
+		expect(ws.cwd).not.toBe(dir);
+
+		try {
+			const resolvedCore = join(
+				ws.cwd,
+				"node_modules",
+				"@w",
+				"core",
+				"src",
+				"i.ts",
+			);
+			const resolvedUnscoped = join(
+				ws.cwd,
+				"node_modules",
+				"w-core-unscoped",
+				"src",
+				"i.ts",
+			);
+			expect(readFileSync(resolvedCore, "utf-8").replace(/\r\n/g, "\n")).toBe(
+				"export const initial = 1;\n",
+			);
+			expect(
+				readFileSync(resolvedUnscoped, "utf-8").replace(/\r\n/g, "\n"),
+			).toBe("export const initial = 1;\n");
+			expect(
+				existsSync(
+					join(ws.cwd, "node_modules", "third-party-dep", "package.json"),
+				),
+			).toBe(true);
+		} finally {
+			const stagedPath = ws.cwd;
+			await ws.cleanup();
+			expect(existsSync(stagedPath)).toBe(false);
+		}
+
+		// Working tree files and original symlinks stay intact.
+		expect(readFileSync(coreFile, "utf-8").replace(/\r\n/g, "\n")).toContain(
+			"unstagedOnly",
+		);
+		expect(
+			existsSync(join(dir, "node_modules", "@w", "core", "src", "i.ts")),
+		).toBe(true);
+	});
 });

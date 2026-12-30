@@ -14,7 +14,7 @@ import {
 	unlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { type ProcessPort, systemProcess } from "@mainahq/core";
 
 type StagedWorkspaceResult =
@@ -67,21 +67,141 @@ const SKIP_SCAN_DIRS: ReadonlySet<string> = new Set([
 	"coverage",
 ]);
 
+function resolveWorkspaceLinkRel(
+	entryPath: string,
+	repoRootReal: string,
+): string | null {
+	try {
+		if (!lstatSync(entryPath).isSymbolicLink()) return null;
+		const targetReal = realpathSync.native(entryPath);
+		const rel = relative(repoRootReal, targetReal);
+		if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+		if (rel.split(/[\\/]/).includes("node_modules")) return null;
+		return rel;
+	} catch {
+		return null;
+	}
+}
+
+function hasWorkspaceLinks(
+	sourceModules: string,
+	repoRootReal: string,
+): boolean {
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(sourceModules, { withFileTypes: true });
+	} catch {
+		return false;
+	}
+	for (const entry of entries) {
+		const entryPath = join(sourceModules, entry.name);
+		if (entry.isSymbolicLink()) {
+			if (resolveWorkspaceLinkRel(entryPath, repoRootReal) !== null) {
+				return true;
+			}
+			continue;
+		}
+		if (entry.name.startsWith("@") && entry.isDirectory()) {
+			let scoped: Dirent[];
+			try {
+				scoped = readdirSync(entryPath, { withFileTypes: true });
+			} catch {
+				continue;
+			}
+			for (const pkg of scoped) {
+				if (
+					pkg.isSymbolicLink() &&
+					resolveWorkspaceLinkRel(join(entryPath, pkg.name), repoRootReal) !==
+						null
+				) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+function linkNodeModulesPackage(
+	sourcePkg: string,
+	targetPkg: string,
+	repoRootReal: string,
+	tempRoot: string,
+	linked: string[],
+): void {
+	const workspaceRel = resolveWorkspaceLinkRel(sourcePkg, repoRootReal);
+	if (workspaceRel !== null) {
+		// Point workspace package links to the staged copy in `tempRoot`, never back
+		// to the unstaged working tree folder.
+		const stagedTarget = join(tempRoot, workspaceRel);
+		linkWorkspaceEntry(stagedTarget, targetPkg, linked);
+		return;
+	}
+	try {
+		const sourceTarget = lstatSync(sourcePkg).isSymbolicLink()
+			? realpathSync(sourcePkg)
+			: sourcePkg;
+		linkWorkspaceEntry(sourceTarget, targetPkg, linked);
+	} catch {
+		// skip broken symlinks
+	}
+}
+
 function linkSingleNodeModules(
 	sourceModules: string,
 	targetModules: string,
-): string | null {
-	if (!existsSync(sourceModules) || existsSync(targetModules)) return null;
-	if (!existsSync(dirname(targetModules))) return null;
+	repoRootReal: string,
+	tempRoot: string,
+	linked: string[],
+): void {
+	if (!existsSync(sourceModules) || existsSync(targetModules)) return;
+	if (!existsSync(dirname(targetModules))) return;
+
+	if (!hasWorkspaceLinks(sourceModules, repoRootReal)) {
+		linkWorkspaceEntry(sourceModules, targetModules, linked);
+		return;
+	}
+
+	let entries: Dirent[];
 	try {
-		symlinkSync(
-			sourceModules,
-			targetModules,
-			process.platform === "win32" ? "junction" : "dir",
-		);
-		return targetModules;
+		entries = readdirSync(sourceModules, { withFileTypes: true });
 	} catch {
-		return null;
+		return;
+	}
+	mkdirSync(targetModules, { recursive: true });
+	for (const entry of entries) {
+		const sourceEntry = join(sourceModules, entry.name);
+		const targetEntry = join(targetModules, entry.name);
+		if (
+			entry.name.startsWith("@") &&
+			entry.isDirectory() &&
+			!entry.isSymbolicLink()
+		) {
+			let scoped: Dirent[];
+			try {
+				scoped = readdirSync(sourceEntry, { withFileTypes: true });
+			} catch {
+				continue;
+			}
+			mkdirSync(targetEntry, { recursive: true });
+			for (const pkg of scoped) {
+				linkNodeModulesPackage(
+					join(sourceEntry, pkg.name),
+					join(targetEntry, pkg.name),
+					repoRootReal,
+					tempRoot,
+					linked,
+				);
+			}
+			continue;
+		}
+		linkNodeModulesPackage(
+			sourceEntry,
+			targetEntry,
+			repoRootReal,
+			tempRoot,
+			linked,
+		);
 	}
 }
 
@@ -89,6 +209,7 @@ function linkAllNodeModules(
 	repoRoot: string,
 	tempRoot: string,
 ): readonly string[] {
+	const repoRootReal = realpathSync.native(repoRoot);
 	const linked: string[] = [];
 	const visit = (dir: string, rel: string): void => {
 		let entries: Dirent[];
@@ -104,8 +225,13 @@ function linkAllNodeModules(
 				const targetModules = rel
 					? join(tempRoot, rel, "node_modules")
 					: join(tempRoot, "node_modules");
-				const link = linkSingleNodeModules(sourceModules, targetModules);
-				if (link !== null) linked.push(link);
+				linkSingleNodeModules(
+					sourceModules,
+					targetModules,
+					repoRootReal,
+					tempRoot,
+					linked,
+				);
 				continue;
 			}
 			// Never follow symlinked directories (such as links pointing to `..`).
