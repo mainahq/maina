@@ -222,6 +222,58 @@ describe("checkSecrets", () => {
 		expect(checkSecrets("src/auth.test.js", content)).toHaveLength(0);
 	});
 
+	it("skips test files in every supported language (#744)", () => {
+		const content = `client(api_key="bla")\n`;
+		for (const file of [
+			"tests/test_a.py",
+			"pkg/a_test.py",
+			"pkg/a_test.go",
+			"src/test/java/com/acme/ATest.java",
+			"app/ATest.java",
+			"app/ASpec.java",
+			"app/ATest.kt",
+			"crates/a/tests/it.rs",
+			"src/ATests.cs",
+			"unit/ATest.php",
+			"spec/a_spec.rb",
+			"test/a_test.rb",
+		]) {
+			expect({ file, found: checkSecrets(file, content).length }).toEqual({
+				file,
+				found: 0,
+			});
+		}
+	});
+
+	it("still scans non-test files whose name only looks like a test (#744)", () => {
+		const content = `client(api_key="bla")\n`;
+		for (const file of [
+			"src/latest.py",
+			"src/contest.go",
+			"src/Latest.java",
+			"src/Contest.cs",
+			"src/attest.rb",
+			"src/testing.py",
+		]) {
+			expect({ file, found: checkSecrets(file, content).length }).toEqual({
+				file,
+				found: 1,
+			});
+		}
+	});
+
+	it("skips a value that only refers to a translation key (#744)", () => {
+		const label = '"password": "[%key:common::config_flow::data::password%]"';
+		expect(checkSecrets("strings.json", label)).toHaveLength(0);
+		// Brackets alone, or a reference with more text, may still be a secret.
+		for (const line of [
+			'"password": "[hunter2]"',
+			'"password": "[%key:a::b%]hunter2"',
+		]) {
+			expect(checkSecrets("strings.json", line)).toHaveLength(1);
+		}
+	});
+
 	it("ignores obvious test fixture values (#85)", () => {
 		const content = `apiKey: "test-key-not-real";\n`;
 		expect(checkSecrets("src/config.ts", content)).toHaveLength(0);
