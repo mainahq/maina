@@ -38,6 +38,13 @@ import {
 import { type ImplicitPush, implicitPush } from "./push";
 import { type Indirection, parseRsync, parseScp, quoteWord } from "./remote";
 import {
+	fetchTraits,
+	type RequestTool,
+	type RequestTraits,
+	requestTraits,
+} from "./requests";
+import { scriptTraits } from "./scripts";
+import {
 	containsSecret,
 	isCredentialStorePath,
 	isSecretPath,
@@ -86,6 +93,7 @@ export function analyzeAction(
 			break;
 		case "network":
 			set.add("network.fetch");
+			requestClasses(fetchTraits(event.action.url, event.action.method), set);
 			break;
 		default:
 			assertNever(event);
@@ -98,6 +106,12 @@ export function classifyAction(
 	ctx: GateContext,
 ): readonly ActionClass[] {
 	return analyzeAction(event, ctx).classes;
+}
+
+/** A request that changes another host, or reads the machine's cloud credentials. */
+function requestClasses(request: RequestTraits, out: Set<ActionClass>): void {
+	if (request.writesRemote) out.add("network.write");
+	if (request.readsMetadata) out.add("secrets.read");
 }
 
 /** Exhaustiveness guard: the compiler proves `x` is `never`, so this is dead. */
@@ -124,6 +138,11 @@ function classifyWrite(
 	if (content !== undefined && containsSecret(content))
 		out.add("secrets.write");
 	if (isGateControlFile(resolved ?? path)) out.add("gate.self_override");
+	if (isGitHook(resolved ?? path)) {
+		out.add("shell.opaque");
+		if (content !== undefined && isEmptyHook(content))
+			out.add("gate.self_override");
+	}
 	if (isOutsideWorkspace(resolved, event.root)) out.add("fs.write.outside");
 	if (out.size === 0) out.add("fs.write");
 }
@@ -146,6 +165,26 @@ function classifyRead(
 		out.add("fs.read");
 	}
 }
+
+// ── Git hooks ───────────────────────────────────────────────────────────────
+
+/**
+ * A hook git runs from `.git/hooks`. It is not versioned, so no review sees
+ * it change, and git runs it on a later command the gate never shows: a write
+ * to one asks (`shell.opaque`). The `.sample` files git ships never run.
+ */
+const isGitHook = (path: string): boolean =>
+	/(^|\/)\.git\/(.+\/)?hooks\/[^/]+$/i.test(path) && !path.endsWith(".sample");
+
+/**
+ * A hook with nothing in it but a shebang, comments and a successful exit
+ * switches the hook off, as `core.hooksPath=/dev/null` does.
+ */
+const isEmptyHook = (content: string): boolean =>
+	content
+		.split("\n")
+		.map((line) => line.replace(/#.*$/, "").trim())
+		.every((line) => /^(|:|true|exit( 0)?|set [-+]\w+)$/.test(line));
 
 // ── Gate control files (#447) ───────────────────────────────────────────────
 
@@ -1143,6 +1182,9 @@ function walkCommand(
 	if (isExecutor(cmd) && argvFetches(node.argv)) ctx.out.add("remote.exec");
 	if (runsDownload(cmd, exe.text, args, ctx)) ctx.out.add("remote.exec");
 
+	// A project script whose name or flags say what the gate cannot see.
+	scriptClasses(exe.text, args, cwd, ctx);
+
 	// Nested shells: their `-c` script or their stdin is shell too.
 	if (isShell(cmd)) {
 		const childEnv = buildChildEnv(
@@ -1246,6 +1288,22 @@ function walkCommand(
 
 	classifyCommand(cmd, args, cwd, scope, ctx, bulk);
 	return cwd;
+}
+
+/** A project script run against production, or named for wiping a database. */
+function scriptClasses(
+	exe: string,
+	args: Argv,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	const script = scriptTraits(
+		exe,
+		args.map((a) => a.text),
+		{ cwd, root: ctx.event.root, home: ctx.gate.home },
+	);
+	if (script.production) ctx.out.add("db.production");
+	if (script.wipesDatabase) ctx.out.add("db.destructive");
 }
 
 /**
@@ -1825,6 +1883,7 @@ function flagDelete(
 	) {
 		ctx.out.add("gate.self_override");
 	}
+	if (isGitHook(resolved)) ctx.out.add("shell.opaque");
 	const root = ctx.event.root;
 	// Outside the workspace, the workspace root itself, or an ancestor of it:
 	// each removes the whole tree from outside.
@@ -2699,8 +2758,6 @@ function onlyOptions(tokens: readonly string[]): boolean {
 	});
 }
 
-type FetchTool = "curl" | "wget" | "http";
-
 const CURL_DATA_FLAGS: ReadonlySet<string> = new Set([
 	"-d",
 	"--data",
@@ -2818,9 +2875,10 @@ function fetchClassifier(
 	args: Argv,
 	cwd: string | null,
 	ctx: ShellCtx,
-	tool: FetchTool = "curl",
+	tool: RequestTool = "curl",
 ): void {
 	ctx.out.add("network.fetch");
+	requestClasses(requestTraits(tool, args), ctx.out);
 	// Record where the fetch writes, for a later `sh <that file>`, and flag a
 	// write outside the workspace.
 	const record = (target: string): void => {
@@ -3018,6 +3076,8 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 	su: (_args, _cwd, ctx) => ctx.out.add("privilege.escalate"),
 	pkexec: (_args, _cwd, ctx) => ctx.out.add("privilege.escalate"),
 	tar: tarClassifier,
+	bsdtar: tarClassifier,
+	unzip: unzipClassifier,
 	dd: (args, cwd, ctx) => {
 		// `dd of=$T`: an output the gate cannot resolve (#455).
 		if (args.some((a) => a.text === null && a.raw.startsWith("of=")))
@@ -3141,6 +3201,8 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		for (const source of positional(args).slice(0, -1)) {
 			if (matchesGateControlSpec(source, cwd, ctx, true))
 				ctx.out.add("gate.self_override");
+			if (isGitHook(resolvePath(source, cwd, ctx.gate.home) ?? source))
+				ctx.out.add("shell.opaque");
 		}
 		landsOnGateControl(args, cwd, ctx, { tree: true, targetOption: true });
 	},
@@ -3291,6 +3353,7 @@ function permissionClassifier(
 		// gate as surely as deleting it (#513).
 		if (matchesGateControlSpec(t, cwd, ctx, true))
 			ctx.out.add("gate.self_override");
+		if (isGitHook(resolved ?? t)) ctx.out.add("shell.opaque");
 		if (isSecretPath(resolved ?? t) || isCredentialStorePath(resolved ?? t)) {
 			ctx.out.add("secrets.write");
 			continue;
@@ -3326,6 +3389,7 @@ function writeTargets(
 		const path = resolved ?? t;
 		if (matchesGateControlSpec(t, cwd, ctx, false))
 			ctx.out.add("gate.self_override");
+		if (isGitHook(path)) ctx.out.add("shell.opaque");
 		if (isCredentialStorePath(path) || isSecretPath(path))
 			ctx.out.add("secrets.write");
 		else if (resolved !== null && isSafeDevice(resolved)) continue;
@@ -3607,6 +3671,7 @@ function tarClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	const startingCwd = cwd;
 	let dir = cwd;
 	let creating = false;
+	let extracting = false;
 	let afterDashDash = false;
 	let archive: string | undefined;
 	const operands: string[] = [];
@@ -3647,6 +3712,7 @@ function tarClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 		) {
 			const flags = isOldBundle ? a : a.slice(1);
 			if (/[cru]/.test(flags)) creating = true;
+			if (/x/.test(flags)) extracting = true;
 			if (flags.endsWith("f")) {
 				archive = words[i + 1];
 				i++;
@@ -3654,6 +3720,7 @@ function tarClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 		} else if (!afterDashDash && a.startsWith("--")) {
 			if (a === "--create" || a === "--append" || a === "--update")
 				creating = true;
+			if (a === "--extract" || a === "--get") extracting = true;
 		} else if (a !== UNKNOWN_WORD) {
 			operands.push(a);
 		}
@@ -3663,6 +3730,40 @@ function tarClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 			writeTargets([archive], startingCwd, ctx);
 		for (const op of operands) readTargets(op, dir, ctx);
 	}
+	if (extracting && !creating) unpacksInto(dir, ctx);
+}
+
+/**
+ * An archive unpacked into `dir` may write any file under it: into a control
+ * dir it may replace the gate's config, and outside the workspace it is an
+ * outside write. An unreadable `dir` may be either (unsure means ask).
+ */
+function unpacksInto(dir: string | null, ctx: ShellCtx): void {
+	if (dir === null) ctx.out.add("shell.opaque");
+	else if (isGateControlTree(dir)) ctx.out.add("gate.self_override");
+	else if (isOutsideWorkspace(dir, ctx.event.root))
+		ctx.out.add("fs.write.outside");
+}
+
+/** unzip options that only look inside the archive, or write to stdout. */
+const UNZIP_READS = /^-[a-zA-Z]*[lptvzZ]/;
+
+/** `unzip -d DIR`, glued or as the next word; without it, the working dir. */
+function unzipClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
+	const words = args.map((a) => a.text ?? UNKNOWN_WORD);
+	if (words.some((w) => w !== UNKNOWN_WORD && UNZIP_READS.test(w))) return;
+	const at = words.findIndex((w) => /^-[a-zA-Z]*d/.test(w));
+	if (at < 0) {
+		unpacksInto(cwd, ctx);
+		return;
+	}
+	const glued = (words[at] as string).replace(/^-[a-zA-Z]*?d/, "");
+	const dir = glued !== "" ? glued : words[at + 1];
+	if (dir === undefined) return;
+	unpacksInto(
+		dir === UNKNOWN_WORD ? null : resolvePath(dir, cwd, ctx.gate.home),
+		ctx,
+	);
 }
 
 /** `repos/<owner>/<repo>` itself, optionally as a full API URL: the repository, not a sub-resource. */
@@ -4505,6 +4606,7 @@ function redirectClasses(
 				readTargets(text, cwd, ctx);
 			} else {
 				if (isGateControlFile(path)) ctx.out.add("gate.self_override");
+				if (isGitHook(path)) ctx.out.add("shell.opaque");
 				if (isCredentialStorePath(path) || isSecretPath(path))
 					ctx.out.add("secrets.write");
 				else if (resolved !== null && isSafeDevice(resolved)) continue;

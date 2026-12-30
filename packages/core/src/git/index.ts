@@ -210,6 +210,24 @@ export async function getMergeBase(
 	return (await exec(["merge-base", base, "HEAD"], cwd, git)) || base;
 }
 
+/** Whether `left` and `right` share at least one common ancestor commit. */
+export async function hasMergeBase(
+	left: string,
+	right: string,
+	cwd: string,
+	git: GitPort = systemGit,
+): Promise<boolean> {
+	if (
+		!left.trim() ||
+		!right.trim() ||
+		left.trimStart().startsWith("-") ||
+		right.trimStart().startsWith("-")
+	) {
+		return false;
+	}
+	return (await exec(["merge-base", left, right], cwd, git)) !== "";
+}
+
 export interface DiffStats {
 	additions: number;
 	deletions: number;

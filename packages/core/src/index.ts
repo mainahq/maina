@@ -682,6 +682,7 @@ export {
 	getStagedDiff,
 	getStagedFiles,
 	getTrackedFiles,
+	hasMergeBase,
 	parseShortstat,
 	refExists,
 	resolveBaseBranch,

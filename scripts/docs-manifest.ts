@@ -289,17 +289,36 @@ function escapeText(text: string): string {
 			.replace(/[{}]/g, (c) => `\\${c}`)
 			.replace(/</g, "&lt;")
 			.replace(/(^[ \t]*>)|>/gm, (m, quote) => (quote ? m : "&gt;"));
-	let out = "";
-	let last = 0;
-	for (const m of text.matchAll(CODE_SPAN)) {
-		out += plain(text.slice(last, m.index)) + m[0];
-		last = m.index + m[0].length;
+	const span = (block: string): string => {
+		let out = "";
+		let last = 0;
+		for (const m of block.matchAll(CODE_SPAN)) {
+			out += plain(block.slice(last, m.index)) + m[0];
+			last = m.index + m[0].length;
+		}
+		return out + plain(block.slice(last));
+	};
+	// A code span never crosses a paragraph, list item or heading, so pair
+	// backticks within each block: a stray backtick in one changelog entry
+	// must not shift the pairing (and the escaping) of the entries after it.
+	return splitBlocks(text).map(span).join("\n");
+}
+
+const BLOCK_START = /^\s*(?:$|[-*+]\s|\d+[.)]\s|#{1,6}\s)/;
+
+/** Lines grouped into blocks: a blank line, list item or heading starts one. */
+function splitBlocks(text: string): string[] {
+	const blocks: string[][] = [];
+	for (const line of text.split("\n")) {
+		const current = blocks.at(-1);
+		if (current === undefined || BLOCK_START.test(line)) blocks.push([line]);
+		else current.push(line);
 	}
-	return out + plain(text.slice(last));
+	return blocks.map((lines) => lines.join("\n"));
 }
 
 /** Markdown made safe for MDX: fenced code untouched, the rest escaped. */
-function escapeMarkdown(md: string): string {
+export function escapeMarkdown(md: string): string {
 	const out: string[] = [];
 	let prose: string[] = [];
 	let fence: string | null = null;

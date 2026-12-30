@@ -29,6 +29,7 @@ import { nativeEvents } from "../../packages/runtime/src/adapters/hook-map";
 import {
 	checkHandWrittenDocs,
 	collectFacts,
+	escapeMarkdown,
 	type Facts,
 	GENERATED_DOCS,
 	generateDocs,
@@ -258,6 +259,14 @@ describe("changesets", () => {
 		// MDX would read raw `<` and `{` as JSX.
 		expect(roadmap).toContain("&lt;feature&gt;");
 		expect(roadmap).toContain("\\{braces\\}");
+	});
+
+	test("a stray backtick in one entry does not shift escaping in the next", () => {
+		const md = escapeMarkdown(
+			"- An odd ` backtick.\n- Returns `{ kind: 1 }` for {prose}.",
+		);
+		expect(md).toContain("`{ kind: 1 }`");
+		expect(md).toContain("\\{prose\\}");
 	});
 });
 
