@@ -1,10 +1,14 @@
 import {
+	copyFileSync,
 	type Dirent,
 	existsSync,
+	linkSync,
 	lstatSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	realpathSync,
+	rmdirSync,
 	rmSync,
 	symlinkSync,
 	unlinkSync,
@@ -120,6 +124,128 @@ function linkAllNodeModules(
 		}
 	};
 	visit(repoRoot, "");
+	return linked;
+}
+
+function removeEmptyDir(path: string): boolean {
+	try {
+		const stat = lstatSync(path);
+		if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+		if (readdirSync(path).length > 0) return false;
+		rmdirSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function linkWorkspaceEntry(
+	sourcePath: string,
+	targetPath: string,
+	linked: string[],
+	replaceEmptyDir = false,
+): void {
+	if (!existsSync(sourcePath)) return;
+	if (existsSync(targetPath)) {
+		if (!replaceEmptyDir || !removeEmptyDir(targetPath)) return;
+	}
+	mkdirSync(dirname(targetPath), { recursive: true });
+	try {
+		const stat = lstatSync(sourcePath);
+		if (stat.isDirectory()) {
+			symlinkSync(
+				sourcePath,
+				targetPath,
+				process.platform === "win32" ? "junction" : "dir",
+			);
+			linked.push(targetPath);
+			return;
+		}
+		if (stat.isFile()) {
+			try {
+				symlinkSync(sourcePath, targetPath, "file");
+				linked.push(targetPath);
+				return;
+			} catch {
+				// Windows without Developer Mode restricts file symlinks; fall back
+				// to a hardlink or copy inside the ephemeral temp workspace.
+				try {
+					linkSync(sourcePath, targetPath);
+				} catch {
+					copyFileSync(sourcePath, targetPath);
+				}
+			}
+		}
+	} catch {
+		// best effort
+	}
+}
+
+async function listSubmodulePaths(
+	repoRoot: string,
+	processPort: ProcessPort,
+): Promise<readonly string[]> {
+	const stageRes = await runGit(processPort, repoRoot, [
+		"ls-files",
+		"--stage",
+		"-z",
+	]);
+	if (!stageRes.ok) return [];
+	const paths: string[] = [];
+	for (const entry of stageRes.stdout.split("\0")) {
+		if (!entry.startsWith("160000 ")) continue;
+		const tab = entry.indexOf("\t");
+		if (tab === -1) continue;
+		const rel = entry.slice(tab + 1).replace(/\/+$/, "");
+		if (rel.length > 0) paths.push(rel);
+	}
+	return paths;
+}
+
+async function listIgnoredPaths(
+	repoRoot: string,
+	processPort: ProcessPort,
+): Promise<readonly string[]> {
+	const ignoredRes = await runGit(processPort, repoRoot, [
+		"ls-files",
+		"--others",
+		"--ignored",
+		"--exclude-standard",
+		"--directory",
+		"-z",
+	]);
+	if (!ignoredRes.ok) return [];
+	const paths: string[] = [];
+	for (const raw of ignoredRes.stdout.split("\0")) {
+		const rel = raw.replace(/\/+$/, "");
+		if (
+			!rel ||
+			rel === ".maina" ||
+			rel.startsWith(".maina/") ||
+			rel === ".git" ||
+			rel.startsWith(".git/")
+		) {
+			continue;
+		}
+		paths.push(rel);
+	}
+	return paths;
+}
+
+async function linkSubmodulesAndIgnored(
+	repoRoot: string,
+	tempRoot: string,
+	processPort: ProcessPort,
+): Promise<readonly string[]> {
+	const linked: string[] = [];
+	for (const rel of await listSubmodulePaths(repoRoot, processPort)) {
+		// `git checkout-index` leaves an empty directory placeholder for gitlinks;
+		// replace it with a link to the real populated submodule folder.
+		linkWorkspaceEntry(join(repoRoot, rel), join(tempRoot, rel), linked, true);
+	}
+	for (const rel of await listIgnoredPaths(repoRoot, processPort)) {
+		linkWorkspaceEntry(join(repoRoot, rel), join(tempRoot, rel), linked);
+	}
 	return linked;
 }
 
@@ -294,7 +420,10 @@ export async function prepareStagedWorkspace(
 			}
 		}
 
-		linkedModules = linkAllNodeModules(repoRoot, tempRoot);
+		linkedModules = [
+			...linkAllNodeModules(repoRoot, tempRoot),
+			...(await linkSubmodulesAndIgnored(repoRoot, tempRoot, processPort)),
+		];
 		const sub = relative(realpathSync(repoRoot), realpathSync(cwd));
 		const verifyCwd =
 			sub && !sub.startsWith("..") ? join(tempRoot, sub) : tempRoot;

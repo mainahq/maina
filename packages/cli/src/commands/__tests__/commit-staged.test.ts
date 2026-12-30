@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -404,5 +405,113 @@ describe("prepareStagedWorkspace", () => {
 		};
 		const ws = await prepareStagedWorkspace(dir, ["src/a.ts"], failingPort);
 		expect(ws.ok).toBe(false);
+	});
+
+	test("links gitignored files and folders into temporary staged copy while omitting non-ignored untracked files", async () => {
+		const dir = initRepo();
+		mkdirSync(join(dir, "src", "generated"), { recursive: true });
+		mkdirSync(join(dir, ".maina"), { recursive: true });
+		writeFileSync(
+			join(dir, ".gitignore"),
+			"src/generated/\nsrc/*.secret.ts\n.maina/\n",
+		);
+		writeFileSync(
+			join(dir, "src", "generated", "client.ts"),
+			"export const clientId = 'gen';\n",
+		);
+		writeFileSync(
+			join(dir, "src", "local.secret.ts"),
+			"export const localOnly = true;\n",
+		);
+		writeFileSync(join(dir, ".maina", "state.json"), "{}\n");
+		const fileA = join(dir, "src", "a.ts");
+		writeFileSync(
+			fileA,
+			'import { clientId } from "./generated/client";\nimport { localOnly } from "./local.secret";\nexport const out = [clientId, localOnly].join(":");\n',
+		);
+		git(dir, "add", ".gitignore", "src/a.ts");
+		git(dir, "commit", "-qm", "init");
+
+		// Edit and stage src/a.ts, and leave an untracked non-ignored file so the temp workspace is used.
+		writeFileSync(
+			fileA,
+			'import { clientId } from "./generated/client";\nimport { localOnly } from "./local.secret";\nexport const out = [clientId, localOnly, "v2"].join(":");\n',
+		);
+		git(dir, "add", "src/a.ts");
+		writeFileSync(join(dir, "notes.txt"), "untracked note\n");
+
+		const ws = await prepareStagedWorkspace(dir, ["src/a.ts"]);
+		expect(ws.ok).toBe(true);
+		if (!ws.ok) return;
+		expect(ws.cwd).not.toBe(dir);
+
+		try {
+			expect(existsSync(join(ws.cwd, "src", "generated", "client.ts"))).toBe(
+				true,
+			);
+			expect(existsSync(join(ws.cwd, "src", "local.secret.ts"))).toBe(true);
+			expect(existsSync(join(ws.cwd, "notes.txt"))).toBe(false);
+			expect(existsSync(join(ws.cwd, ".maina", "state.json"))).toBe(false);
+		} finally {
+			await ws.cleanup();
+		}
+
+		// Ignored files on disk must still exist after temporary workspace cleanup.
+		expect(existsSync(join(dir, "src", "generated", "client.ts"))).toBe(true);
+		expect(existsSync(join(dir, "src", "local.secret.ts"))).toBe(true);
+		expect(lstatSync(join(dir, "src", "generated")).isDirectory()).toBe(true);
+	});
+
+	test("links submodule folders into temporary staged copy when untracked files trigger copy", async () => {
+		const sub = initRepo();
+		writeFileSync(join(sub, "index.ts"), "export const subValue = 99;\n");
+		git(sub, "add", "index.ts");
+		git(sub, "commit", "-qm", "init sub");
+
+		const dir = initRepo();
+		mkdirSync(join(dir, "src"), { recursive: true });
+		git(
+			dir,
+			"-c",
+			"protocol.file.allow=always",
+			"submodule",
+			"add",
+			sub,
+			"vendor/sub",
+		);
+		const fileA = join(dir, "src", "a.ts");
+		writeFileSync(
+			fileA,
+			'import { subValue } from "../vendor/sub/index";\nexport const v = subValue;\n',
+		);
+		git(dir, "add", ".gitmodules", "vendor/sub", "src/a.ts");
+		git(dir, "commit", "-qm", "init with submodule");
+
+		writeFileSync(
+			fileA,
+			'import { subValue } from "../vendor/sub/index";\nexport const v = subValue + 1;\n',
+		);
+		git(dir, "add", "src/a.ts");
+		writeFileSync(join(dir, "notes.txt"), "untracked note\n");
+
+		const ws = await prepareStagedWorkspace(dir, ["src/a.ts"]);
+		expect(ws.ok).toBe(true);
+		if (!ws.ok) return;
+		expect(ws.cwd).not.toBe(dir);
+
+		try {
+			expect(existsSync(join(ws.cwd, "vendor", "sub", "index.ts"))).toBe(true);
+			expect(
+				readFileSync(
+					join(ws.cwd, "vendor", "sub", "index.ts"),
+					"utf-8",
+				).replace(/\r\n/g, "\n"),
+			).toBe("export const subValue = 99;\n");
+			expect(existsSync(join(ws.cwd, "notes.txt"))).toBe(false);
+		} finally {
+			await ws.cleanup();
+		}
+
+		expect(existsSync(join(dir, "vendor", "sub", "index.ts"))).toBe(true);
 	});
 });
