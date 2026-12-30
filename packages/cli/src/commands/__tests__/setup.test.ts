@@ -1002,6 +1002,15 @@ describe("setupAction — cloud tier consent and opt-outs", () => {
 		const savedHome = process.env.HOME;
 		const savedDnt = process.env.DO_NOT_TRACK;
 		const savedMt = process.env.MAINA_TELEMETRY;
+		// Run inside Claude Code or Cursor, setup would pick the host tier first.
+		const hostEnv = [
+			"MAINA_HOST_MODE",
+			"CLAUDECODE",
+			"CLAUDE_CODE_ENTRYPOINT",
+			"CURSOR",
+			"ANTHROPIC_API_KEY",
+		].map((key) => [key, process.env[key]] as const);
+		for (const [key] of hostEnv) delete process.env[key];
 		try {
 			// Opt-out via ~/.maina/telemetry.json skips without asking
 			const optOutHome = join(tmpdir(), `maina-home-${Date.now()}`);
@@ -1113,6 +1122,9 @@ describe("setupAction — cloud tier consent and opt-outs", () => {
 			else process.env.DO_NOT_TRACK = savedDnt;
 			if (savedMt === undefined) delete process.env.MAINA_TELEMETRY;
 			else process.env.MAINA_TELEMETRY = savedMt;
+			for (const [key, value] of hostEnv) {
+				if (value !== undefined) process.env[key] = value;
+			}
 		}
 	});
 });
