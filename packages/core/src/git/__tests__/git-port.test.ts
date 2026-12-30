@@ -24,6 +24,7 @@ import {
 	getHeadCommitMessage,
 	getRepoSlug,
 	parseNumstat,
+	refExists,
 } from "../index";
 
 describe("git functions over an injected GitPort", () => {
@@ -66,6 +67,27 @@ describe("git functions over an injected GitPort", () => {
 			additions: 3,
 			deletions: 5,
 		});
+	});
+
+	test("refExists verifies commit refs and rejects empty or flag-like names", async () => {
+		const git = createFakeGit({
+			"rev-parse --verify --quiet main^{commit}": "abc123\n",
+		});
+		expect(await refExists("main", "/repo", git)).toBe(true);
+		expect(await refExists("nosuchbranch", "/repo", git)).toBe(false);
+		expect(await refExists("", "/repo", git)).toBe(false);
+		expect(await refExists("   ", "/repo", git)).toBe(false);
+		expect(await refExists("--help", "/repo", git)).toBe(false);
+		expect(git.calls()).toEqual([
+			{
+				root: "/repo",
+				args: ["rev-parse", "--verify", "--quiet", "main^{commit}"],
+			},
+			{
+				root: "/repo",
+				args: ["rev-parse", "--verify", "--quiet", "nosuchbranch^{commit}"],
+			},
+		]);
 	});
 });
 
