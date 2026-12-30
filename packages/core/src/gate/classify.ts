@@ -2034,6 +2034,7 @@ const GIT_EXTERNAL_PROGRAM_KEYS: ReadonlySet<string> = new Set([
 	"diff.external",
 	"credential.helper",
 	"gpg.program",
+	"gpg.ssh.defaultkeycommand",
 	"interactive.difffilter",
 ]);
 
@@ -2044,6 +2045,7 @@ function isShellExecutingConfigKey(key: string): boolean {
 		lower.startsWith("alias.") ||
 		lower.startsWith("pager.") ||
 		(lower.startsWith("credential.") && lower.endsWith(".helper")) ||
+		/^gpg\..+\.program$/.test(lower) ||
 		/^diff\..+\.(?:command|textconv)$/.test(lower) ||
 		/^filter\..+\.(?:clean|smudge|process)$/.test(lower) ||
 		/^merge\..+\.driver$/.test(lower) ||
@@ -2283,7 +2285,7 @@ function gitConfigEnvAssignment(
 		if (value === null) ctx.out.add("shell.opaque");
 		else if (/core\.hookspath/i.test(value)) ctx.out.add("gate.self_override");
 		else if (
-			/(?:^|['"\s])(?:alias\.|pager\.|diff\.external\b|diff\.[^\s'"]+\.(?:command|textconv)\b|filter\.[^\s'"]+\.(?:clean|smudge|process)\b|merge\.[^\s'"]+\.driver\b|(?:merge|diff)tool\.[^\s'"]+\.cmd\b|credential\.(?:[^\s'"]+\.)?helper\b|core\.(?:sshcommand|pager|editor|askpass|fsmonitor|gitproxy)\b|gpg\.program\b|interactive\.difffilter\b|sequence\.editor\b)/i.test(
+			/(?:^|['"\s])(?:alias\.|pager\.|diff\.external\b|diff\.[^\s'"]+\.(?:command|textconv)\b|filter\.[^\s'"]+\.(?:clean|smudge|process)\b|merge\.[^\s'"]+\.driver\b|(?:merge|diff)tool\.[^\s'"]+\.cmd\b|credential\.(?:[^\s'"]+\.)?helper\b|core\.(?:sshcommand|pager|editor|askpass|fsmonitor|gitproxy)\b|gpg\.(?:[^\s'"]+\.)?program\b|gpg\.ssh\.defaultkeycommand\b|interactive\.difffilter\b|sequence\.editor\b)/i.test(
 				value,
 			)
 		) {
