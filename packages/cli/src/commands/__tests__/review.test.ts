@@ -248,6 +248,39 @@ describe("reviewAction missing base handling", () => {
 		expect(validEmpty.reason).toBe("No changes to review");
 	});
 
+	test("supports two-dot and three-dot ranges when both ends exist and rejects missing ends", async () => {
+		const repo = initRepo();
+		writeFileSync(join(repo, "app.ts"), "export const x = 1;\n");
+		git(repo, "add", "app.ts");
+		git(repo, "commit", "-qm", "base");
+		git(repo, "tag", "v1.0.0");
+		git(repo, "checkout", "-qb", "feature");
+		writeFileSync(join(repo, "app.ts"), "export const x = 2;\n");
+		git(repo, "add", "app.ts");
+		git(repo, "commit", "-qm", "feature change");
+		git(repo, "tag", "v2.0.0");
+
+		const core = await import("@mainahq/core");
+		const realGitDeps: ReviewDeps = {
+			...makeDeps("passed"),
+			refExists: (ref, dir) => core.refExists(ref, dir),
+			getDiff: (r1, r2, dir) => core.getDiff(r1, r2, dir),
+			getChangedFiles: (since, dir) => core.getChangedFiles(since, dir),
+		};
+
+		for (const base of ["main..feature", "main...feature", "v1.0.0..v2.0.0"]) {
+			const res = await reviewAction({ base, cwd: repo }, realGitDeps);
+			expect(res.reviewed, base).toBe(true);
+			expect(res.error, base).toBeUndefined();
+		}
+
+		for (const base of ["nosuch..feature", "main..nosuch", "a..b..c", ".."]) {
+			const res = await reviewAction({ base, cwd: repo }, realGitDeps);
+			expect(res.reviewed, base).toBe(false);
+			expect(res.error, base).toContain(base);
+		}
+	});
+
 	test("reviewCommand --json outputs passed:false and non-zero exit when base does not exist", async () => {
 		const repo = initRepo();
 		writeFileSync(join(repo, "app.ts"), "export const ok = true;\n");

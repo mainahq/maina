@@ -148,6 +148,26 @@ function displayReview(result: ComprehensiveReviewResult): void {
 	log.info(`Verdict: ${verdictIcon} — ${result.verdictReason}`);
 }
 
+function parseDiffRange(ref: string): readonly [string, string] | null {
+	const sep = ref.includes("...") ? "..." : ref.includes("..") ? ".." : null;
+	if (!sep) return null;
+	const idx = ref.indexOf(sep);
+	const leftRaw = ref.slice(0, idx);
+	const rightRaw = ref.slice(idx + sep.length);
+	if (rightRaw.includes("..") || (!leftRaw && !rightRaw)) return null;
+	return [leftRaw || "HEAD", rightRaw || "HEAD"];
+}
+
+async function baseRefExists(
+	checkRef: (ref: string, cwd: string) => Promise<boolean>,
+	base: string,
+	cwd: string,
+): Promise<boolean> {
+	const range = parseDiffRange(base);
+	if (!range) return checkRef(base, cwd);
+	return (await checkRef(range[0], cwd)) && (await checkRef(range[1], cwd));
+}
+
 // ── Core Action ─────────────────────────────────────────────────────────────
 
 export async function reviewAction(
@@ -160,7 +180,7 @@ export async function reviewAction(
 	// Check that the base ref exists first; otherwise git diff fails cleanly
 	// to "" and an unverified/missing base would be misread as "no changes".
 	const checkRefExists = deps.refExists ?? refExists;
-	if (!(await checkRefExists(base, cwd))) {
+	if (!(await baseRefExists(checkRefExists, base, cwd))) {
 		const message = `Base ref "${base}" does not exist.`;
 		return { reviewed: false, error: message, reason: message };
 	}
