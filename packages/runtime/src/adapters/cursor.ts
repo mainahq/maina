@@ -58,9 +58,7 @@ export const CURSOR_PRE_TOOL_ASK_WARNING =
 	"maina: Cursor does not enforce ask for preToolUse, so maina blocks a Write, Delete, Read or Grep it would ask about; the block message names the `maina allow <decision-id> --always` command that allows it. Shell and MCP asks still prompt.";
 
 type GateHookEvent =
-	| "preToolUse"
-	| "beforeShellExecution"
-	| "beforeMCPExecution";
+	"preToolUse" | "beforeShellExecution" | "beforeMCPExecution";
 
 /** What one Cursor hook payload normalises to. */
 export type CursorEvent =
@@ -140,6 +138,40 @@ const isRecord = (value: unknown): value is Payload =>
 
 const text = (value: unknown): string | undefined =>
 	typeof value === "string" && value !== "" ? value : undefined;
+
+/** `/c:/Users/x` as `C:/Users/x`; anything else unchanged. */
+const drivePath = (value: unknown): unknown =>
+	typeof value === "string"
+		? value.replace(
+				/^\/([a-z]):(?=[\\/]|$)/i,
+				(_, drive: string) => `${drive.toUpperCase()}:`,
+			)
+		: value;
+
+/** `record` with the paths under `keys`, where present, as Windows paths. */
+const withDrivePaths = (record: Payload, keys: readonly string[]): Payload =>
+	Object.fromEntries(
+		Object.entries(record).map(([key, value]) => [
+			key,
+			keys.includes(key) ? drivePath(value) : value,
+		]),
+	);
+
+/**
+ * Cursor on Windows sends paths in the form of a URI's (`/c:/Users/x`), which
+ * Windows reads as a folder named `c:`: no repository, so every action asked
+ * and none was logged. Only the fields that hold a path are touched.
+ */
+function windowsPayload(payload: Payload): Payload {
+	const { workspace_roots: roots, tool_input: input } = payload;
+	return {
+		...withDrivePaths(payload, ["cwd", "file_path"]),
+		...(Array.isArray(roots) ? { workspace_roots: roots.map(drivePath) } : {}),
+		...(isRecord(input)
+			? { tool_input: withDrivePaths(input, ["file_path", "path"]) }
+			: {}),
+	};
+}
 
 // ── fromCursor ──────────────────────────────────────────────────────────────
 
@@ -334,12 +366,17 @@ function session(
 /**
  * Normalises one hook payload. `hookEvent` is the event the hook was
  * registered for (the launcher's `hook <event>` argument): a payload for
- * another event is malformed.
+ * another event is malformed. `platform` is the one Cursor runs on.
  */
-export function fromCursor(hookEvent: string, hookInput: unknown): CursorEvent {
-	if (!isRecord(hookInput)) {
+export function fromCursor(
+	hookEvent: string,
+	rawInput: unknown,
+	platform: NodeJS.Platform = process.platform,
+): CursorEvent {
+	if (!isRecord(rawInput)) {
 		return malformed(hookEvent, "the hook input is not a JSON object");
 	}
+	const hookInput = platform === "win32" ? windowsPayload(rawInput) : rawInput;
 	const named = text(hookInput.hook_event_name);
 	if (named === undefined) return malformed(hookEvent, "no hook_event_name");
 	if (named !== hookEvent) {
