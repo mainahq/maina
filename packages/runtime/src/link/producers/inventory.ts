@@ -8,6 +8,11 @@
  * enabled, and the runtime's version. Counts and booleans only: no MCP
  * server name, command or config path is sent.
  *
+ * A Maina plugin carries Maina's hooks (#630). Claude Code and Codex name
+ * the plugins they have enabled in their config. Cursor's docs name no such
+ * file, so there a Maina plugin on disk counts, by its own manifest and
+ * hooks file.
+ *
  * The pinned v1 schema has no field yet for the OS, the policy version and
  * hash, per-server hashes or sandbox availability, so they are not sent;
  * the schema forbids extra fields, and the cloud defines it.
@@ -46,6 +51,8 @@ export type InventoryPorts = Readonly<{
 	agents: () => Promise<readonly InstalledAgent[]>;
 	/** A file's text, or null when it cannot be read. */
 	readText: (path: string) => string | null;
+	/** The names in a dir; none when it cannot be read. */
+	listDir: (path: string) => readonly string[];
 	home: string;
 	/** `$CODEX_HOME`; defaults to `<home>/.codex`. */
 	codexHome?: string;
@@ -65,7 +72,16 @@ type ConfigFile = Readonly<{
 	hooks?: true;
 }>;
 
-type AgentConfig = Readonly<{ label: string; files: readonly ConfigFile[] }>;
+type AgentConfig = Readonly<{
+	label: string;
+	files: readonly ConfigFile[];
+	/** Where the agent keeps its installed plugins, when only the disk tells. */
+	pluginDirs?: Readonly<{
+		root: string;
+		/** The plugin's manifest, in its dir. */
+		manifest: string;
+	}>;
+}>;
 
 function agentConfigs(
 	home: string,
@@ -109,6 +125,10 @@ function agentConfigs(
 					mcpKey: "mcpServers",
 				},
 			],
+			pluginDirs: {
+				root: join(home, ".cursor", "plugins"),
+				manifest: join(".cursor-plugin", "plugin.json"),
+			},
 		},
 		gemini: {
 			label: "gemini",
@@ -139,6 +159,8 @@ function agentConfigs(
 
 /** Maina's hook command: its launcher or CLI running `hook <event>`. */
 const MAINA_HOOK = /\bmaina\b.*\shook\b/;
+/** A Maina plugin's hook command: the launcher in it running `hook`. */
+const MAINA_PLUGIN_HOOK = /(^|[\s/])launcher\/launch\.sh"?\s+hook\b/;
 /** A Maina plugin id (`maina@mainahq`). */
 const MAINA_PLUGIN = /^maina(@|$)/;
 
@@ -157,24 +179,31 @@ function parseJson(text: string): Readonly<Record<string, unknown>> | null {
 }
 
 // Link modules load under Node too (no Bun API, no TOML dependency), so a
-// Codex `config.toml` is read line by line for the two things it tells.
+// Codex `config.toml` is read line by line for the few things it tells.
 
 /** A TOML table header, `[a.b]` or `[[a.b]]`, with an optional comment. */
 const TOML_TABLE = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/;
 /** A TOML MCP server table: `[mcp_servers.<name>]`. */
 const TOML_MCP_SERVER = /^mcp_servers\.("[^"]*"|[^.\s]+)$/;
+/** A TOML plugin table, `[plugins."<name>@<marketplace>"]`. */
+const TOML_PLUGIN = /^plugins\.(?:"([^"]*)"|'([^']*)')$/;
+const TOML_ENABLED = /^\s*enabled\s*=\s*true\s*(#.*)?$/;
 /** A `command = ...` key: a basic or literal string, or a one-line array. */
 const TOML_COMMAND = /^\s*command\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*'|\[[^\]]*\])/;
 const TOML_STRING = /"((?:[^"\\]|\\.)*)"|'([^']*)'/g;
 
 /**
- * The hook commands in the `hooks` tables of a TOML config and the MCP
- * servers it names. Comments and keys outside those tables are not read.
+ * The hook commands in the `hooks` tables of a TOML config, the MCP servers
+ * it names and the plugins it enables. Comments and keys outside those
+ * tables are not read.
  */
-function readToml(
-	text: string,
-): Readonly<{ hookCommands: readonly string[]; mcpServers: number }> {
+function readToml(text: string): Readonly<{
+	hookCommands: readonly string[];
+	mcpServers: number;
+	plugins: readonly string[];
+}> {
 	const servers = new Set<string>();
+	const plugins = new Set<string>();
 	const commands: string[] = [];
 	let table = "";
 	for (const line of text.split(/\r?\n/)) {
@@ -185,13 +214,23 @@ function readToml(
 			if (server?.[1] !== undefined) servers.add(server[1]);
 			continue;
 		}
+		const plugin = TOML_PLUGIN.exec(table);
+		if (plugin !== null) {
+			const id = plugin[1] ?? plugin[2] ?? "";
+			if (TOML_ENABLED.test(line)) plugins.add(id);
+			continue;
+		}
 		if (table !== "hooks" && !table.startsWith("hooks.")) continue;
 		const value = TOML_COMMAND.exec(line)?.[1];
 		if (value === undefined) continue;
 		const parts = [...value.matchAll(TOML_STRING)].map((m) => m[1] ?? m[2]);
 		commands.push(parts.join(" "));
 	}
-	return { hookCommands: commands, mcpServers: servers.size };
+	return {
+		hookCommands: commands,
+		mcpServers: servers.size,
+		plugins: [...plugins],
+	};
 }
 
 /**
@@ -226,10 +265,13 @@ const runsMaina = (commands: readonly string[]): boolean =>
 function readConfig(file: ConfigFile, text: string): FileFacts {
 	if (file.format === "toml") {
 		const toml = readToml(text);
+		const plugins = toml.plugins.filter((id) => MAINA_PLUGIN.test(id)).length;
 		return {
-			hooks: file.hooks === true && runsMaina(toml.hookCommands),
+			// A Maina plugin carries Maina's hooks.
+			hooks:
+				plugins > 0 || (file.hooks === true && runsMaina(toml.hookCommands)),
 			mcpServers: toml.mcpServers,
-			plugins: 0,
+			plugins,
 		};
 	}
 	const config = parseJson(text);
@@ -249,6 +291,36 @@ function readConfig(file: ConfigFile, text: string): FileFacts {
 		mcpServers: isRecord(servers) ? Object.keys(servers).length : 0,
 		plugins,
 	};
+}
+
+/**
+ * The Maina plugins among an agent's installed ones: `local/<dir>` and
+ * `cache/<marketplace>/<plugin>/<version>`. A cache keeps old versions, so
+ * each marketplace's copy counts once. One whose hooks do not run Maina's
+ * launcher is no Maina plugin.
+ */
+function installedPlugins(
+	dirs: NonNullable<AgentConfig["pluginDirs"]>,
+	ports: Pick<InventoryPorts, "readText" | "listDir">,
+): number {
+	const { root, manifest } = dirs;
+	const read = (path: string) => {
+		const text = ports.readText(path);
+		return text === null ? null : parseJson(text);
+	};
+	const isMaina = (dir: string): boolean => {
+		if (read(join(dir, manifest))?.name !== "maina") return false;
+		const hooks = read(join(dir, "hooks", "hooks.json"));
+		return hookCommands(hooks?.hooks).some((command) =>
+			MAINA_PLUGIN_HOOK.test(command),
+		);
+	};
+	const inside = (dir: string): readonly string[] =>
+		ports.listDir(dir).map((name) => join(dir, name));
+	const cached = inside(join(root, "cache"))
+		.flatMap(inside)
+		.filter((plugin) => inside(plugin).some(isMaina));
+	return inside(join(root, "local")).filter(isMaina).length + cached.length;
 }
 
 /** What this machine runs, through `ports`. Never rejects. */
@@ -273,13 +345,18 @@ export async function collectInventory(
 			const text = ports.readText(file.path);
 			return text === null ? NOTHING : readConfig(file, text);
 		});
+		const plugins =
+			config.pluginDirs === undefined
+				? 0
+				: installedPlugins(config.pluginDirs, ports);
+		const hooks = plugins > 0 || facts.some((f) => f.hooks);
 		return [
 			{
 				agent: config.label,
 				...(found.version === undefined ? {} : { version: found.version }),
-				hooks: facts.some((f) => f.hooks) ? "installed" : "missing",
+				hooks: hooks ? "installed" : "missing",
 				mcpServers: facts.reduce((n, f) => n + f.mcpServers, 0),
-				plugins: facts.reduce((n, f) => n + f.plugins, 0),
+				plugins: facts.reduce((n, f) => n + f.plugins, plugins),
 			},
 		];
 	});

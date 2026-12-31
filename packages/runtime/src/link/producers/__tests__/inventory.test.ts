@@ -6,7 +6,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import {
 	collectInventory,
 	createInventoryReporter,
@@ -25,6 +26,15 @@ function ports(
 	return {
 		agents: async () => agents,
 		readText: (path) => files[path] ?? null,
+		listDir: (path) => [
+			...new Set(
+				Object.keys(files).flatMap((file) =>
+					file.startsWith(`${path}${sep}`)
+						? [file.slice(path.length + 1).split(sep)[0] ?? ""]
+						: [],
+				),
+			),
+		],
 		home: HOME,
 		runtimeVersion: "2.0.0",
 	};
@@ -184,6 +194,71 @@ describe("collectInventory", () => {
 			hooks: "installed",
 			mcpServers: 2,
 		});
+	});
+
+	test("finds the Codex plugin by the plugins its config enables (#630)", async () => {
+		const codex = async (toml: readonly string[]) => {
+			const facts = await collectInventory(
+				ports([{ name: "codex", version: "0.44.0" }], {
+					[join(HOME, ".codex", "config.toml")]: toml.join("\n"),
+				}),
+			);
+			const [agent] = facts.agents;
+			return [agent?.hooks, agent?.plugins];
+		};
+		expect(
+			await codex(['[plugins."maina@maina"]', "enabled = true # the gate"]),
+		).toEqual(["installed", 1]);
+		// Installed but switched off, another plugin, or no word either way.
+		for (const off of [
+			['[plugins."maina@maina"]', "enabled = false"],
+			['[plugins."maina@maina"]'],
+			['[plugins."mainahelper@x"]', "enabled = true"],
+			['[plugins."maina@maina"]', "[features]", "enabled = true"],
+			['# [plugins."maina@maina"]', "enabled = true"],
+		]) {
+			expect(await codex(off)).toEqual(["missing", 0]);
+		}
+	});
+
+	test("finds the Cursor plugin by the files it installs (#630)", async () => {
+		const shipped = (path: string): string =>
+			readFileSync(
+				join(import.meta.dir, "../../../../../plugins/dist/cursor", path),
+				"utf-8",
+			);
+		const plugin = (dir: string, name = "maina") => ({
+			[join(HOME, ".cursor", "plugins", dir, ".cursor-plugin/plugin.json")]:
+				JSON.stringify({
+					...JSON.parse(shipped(".cursor-plugin/plugin.json")),
+					name,
+				}),
+			[join(HOME, ".cursor", "plugins", dir, "hooks/hooks.json")]:
+				shipped("hooks/hooks.json"),
+		});
+		const cursor = async (files: Readonly<Record<string, string>>) => {
+			const facts = await collectInventory(ports([{ name: "cursor" }], files));
+			const [agent] = facts.agents;
+			return [agent?.hooks, agent?.plugins];
+		};
+		expect(await cursor(plugin("local/maina"))).toEqual(["installed", 1]);
+		// The cache keeps the version before an update.
+		expect(
+			await cursor({
+				...plugin("cache/maina/maina/1a2b3c"),
+				...plugin("cache/maina/maina/4d5e6f"),
+			}),
+		).toEqual(["installed", 1]);
+		expect(await cursor(plugin("local/other", "other"))).toEqual([
+			"missing",
+			0,
+		]);
+		const hookless = plugin("local/maina");
+		delete hookless[
+			join(HOME, ".cursor", "plugins", "local/maina", "hooks/hooks.json")
+		];
+		expect(await cursor(hookless)).toEqual(["missing", 0]);
+		expect(await cursor({})).toEqual(["missing", 0]);
 	});
 
 	test("an unreadable or malformed config counts as nothing configured", async () => {

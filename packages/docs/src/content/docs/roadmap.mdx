@@ -121,6 +121,7 @@ What is released, and what the next release brings. The next release is read fro
 - On Windows, the standalone `maina` runtime's hooks now get their gate answer from the resident runtime. _(@mainahq/cli)_
 - The default gate now stops destructive repo, cloud and hook actions it used to allow: _(@mainahq/core)_
 - Promotion reports count an action as decided without asking only when it is allowed, or denied and the label agrees. _(@mainahq/core)_
+- On an enrolled machine, the inventory now counts Maina's hooks as installed for Codex and Cursor when they came with the Maina plugin, not only when they are in the user's own config. _(@mainahq/cli)_
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. _(@mainahq/cli)_
 - `maina sync pull` no longer trusts the cloud's prompt `path`: it writes only flat `*.md` file names and refuses absolute paths, `..`, `/` or `\` separators, Windows drive, UNC and device forms, Windows reserved device names (`CON.md`, `NUL.md`, `COM1.md`, ...), `:` and control characters. _(@mainahq/cli, @mainahq/core)_
 - Record Claude Code's auto mode as `auto` in the decision log instead of `unknown` (fixes #717). _(@mainahq/cli, @mainahq/core)_
