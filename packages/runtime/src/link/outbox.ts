@@ -24,7 +24,10 @@
  * bound; only when none are left do the oldest other events go. Every drop
  * writes a gap marker naming its seqs, its reason and its event types, so
  * nothing audit-relevant disappears silently: the marker stays in the
- * outbox status and the cloud sees the same seqs as a gap.
+ * outbox status and the cloud sees the same seqs as a gap. A line that no
+ * longer opens (corrupted on disk) is dropped on the next open with such a
+ * marker too (#629); only a last line torn by a crash is not, as its event
+ * was never confirmed and its seq is used again.
  */
 
 import { randomBytes } from "node:crypto";
@@ -180,11 +183,28 @@ function unreadable(
 	return { ok: false, error: { kind: "outbox_unreadable", reason, message } };
 }
 
+/** The seqs in `(from, to]` that `known` does not hold. */
+function absent(
+	from: number,
+	to: number,
+	known: ReadonlySet<number>,
+): readonly number[] {
+	const out: number[] = [];
+	for (let seq = from + 1; seq <= to; seq++) {
+		if (!known.has(seq)) out.push(seq);
+	}
+	return out;
+}
+
+const within = (seq: number, ranges: readonly SeqRange[]): boolean =>
+	ranges.some(([a, b]) => seq >= a && seq <= b);
+
 function load(
 	text: string,
 	header: string,
 	deviceId: string,
 	key: Buffer,
+	now: Date,
 ): Result<Loaded, OutboxError> {
 	const lines = text.split("\n");
 	const first = lines[0] ?? "";
@@ -213,12 +233,21 @@ function load(
 	};
 	let sealed = 0;
 	let opened = 0;
-	for (const line of lines.slice(1)) {
+	// What a dropped line held. Events are queued with consecutive seqs, so
+	// past a floor one that no record names was on a line now lost.
+	let corrupt = 0;
+	let floor: number | null = null;
+	const events = new Set<number>();
+	const settled: SeqRange[] = [];
+	const unnamed: number[] = [];
+	for (const [i, line] of lines.slice(1).entries()) {
 		if (line === "") continue;
 		sealed++;
 		const record = openRecord(key, aad, line) as JournalRecord | undefined;
 		if (!isRecord(record)) {
 			state.damaged = true;
+			// Without its newline the last line is a torn append.
+			if (i < lines.length - 2) corrupt++;
 			continue;
 		}
 		opened++;
@@ -231,16 +260,23 @@ function load(
 					bytes: line.length + 1,
 				});
 				state.lastSeq = Math.max(state.lastSeq, record.event.seq);
+				events.add(record.event.seq);
 				break;
 			case "delivered":
 				state.entries = removeRanges(state.entries, record.ranges);
+				settled.push(...record.ranges);
 				break;
 			case "gap":
 				state.entries = removeRanges(state.entries, record.gap.ranges);
+				settled.push(...record.gap.ranges);
 				state.gaps.push(record.gap);
 				break;
 			case "floor":
+				if (floor !== null) {
+					unnamed.push(...absent(floor, state.lastSeq, events));
+				}
 				state.lastSeq = Math.max(state.lastSeq, record.seq);
+				floor = state.lastSeq;
 				break;
 			default: {
 				// A record kind this version does not know: rewritten away.
@@ -251,6 +287,19 @@ function load(
 	}
 	if (sealed > 0 && opened === 0) {
 		return unreadable("wrong_key", "no record opens under this device key");
+	}
+	if (corrupt > 0) {
+		if (floor !== null) unnamed.push(...absent(floor, state.lastSeq, events));
+		const lost = unnamed.filter((seq) => !within(seq, settled));
+		state.gaps.push({
+			// A line holds one event at most: more seqs than lines means a floor
+			// was lost, and then none of them is certain.
+			ranges: lost.length > corrupt ? [] : toRanges(lost),
+			reason: "corrupt",
+			count: corrupt,
+			types: {},
+			at: now.toISOString(),
+		});
 	}
 	state.entries.sort((a, b) => a.event.seq - b.event.seq);
 	state.gaps = keepMarkers(state.gaps);
@@ -280,7 +329,7 @@ export function openOutbox(
 		damaged: true,
 	};
 	if (read.value !== null) {
-		const loaded = load(read.value, header, deviceId, key.value);
+		const loaded = load(read.value, header, deviceId, key.value, clock());
 		if (!loaded.ok) return loaded;
 		state = loaded.value;
 	}
