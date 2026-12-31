@@ -216,6 +216,17 @@ describe("collectInventory", () => {
 			['[plugins."mainahelper@x"]', "enabled = true"],
 			['[plugins."maina@maina"]', "[features]", "enabled = true"],
 			['# [plugins."maina@maina"]', "enabled = true"],
+			// Instructions that quote a config are not one.
+			...['"""', "'''"].map((quotes) => [
+				`developer_instructions = ${quotes}`,
+				'[plugins."maina@maina"]',
+				"enabled = true",
+				"[[hooks.PreToolUse]]",
+				'command = "maina hook pre-tool-use"',
+				quotes,
+				'[plugins."maina@maina"]',
+				"enabled = false",
+			]),
 		]) {
 			expect(await codex(off)).toEqual(["missing", 0]);
 		}

@@ -190,6 +190,9 @@ const TOML_PLUGIN = /^plugins\.(?:"([^"]*)"|'([^']*)')$/;
 const TOML_ENABLED = /^\s*enabled\s*=\s*true\s*(#.*)?$/;
 /** A `command = ...` key: a basic or literal string, or a one-line array. */
 const TOML_COMMAND = /^\s*command\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*'|\[[^\]]*\])/;
+/** A multiline string: its lines are text, whatever they look like. */
+const TOML_MULTILINE =
+	/"""(?:\\[\s\S]|(?!""")[\s\S])*"""|'''(?:(?!''')[\s\S])*'''/g;
 const TOML_STRING = /"((?:[^"\\]|\\.)*)"|'([^']*)'/g;
 
 /**
@@ -206,7 +209,7 @@ function readToml(text: string): Readonly<{
 	const plugins = new Set<string>();
 	const commands: string[] = [];
 	let table = "";
-	for (const line of text.split(/\r?\n/)) {
+	for (const line of text.replace(TOML_MULTILINE, '""').split(/\r?\n/)) {
 		const header = TOML_TABLE.exec(line);
 		if (header !== null) {
 			table = header[1] ?? "";
