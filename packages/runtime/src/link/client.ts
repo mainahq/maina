@@ -119,6 +119,15 @@ const STALE_TOKEN: ReadonlySet<string> = new Set([
 	LINK_CODES.missing_token,
 ]);
 
+/** `value` as its JSON says it, or undefined when it has none. */
+function asJson(value: unknown): unknown {
+	try {
+		return JSON.parse(JSON.stringify(value));
+	} catch {
+		return undefined;
+	}
+}
+
 export function createLinkClient(ports: LinkPorts): LinkClient {
 	let token: AccessToken | null = null;
 	let stopped: LinkFailure | null = null;
@@ -147,6 +156,7 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 	async function call(
 		url: string,
 		request: LinkRequest,
+		body: unknown,
 		renew: boolean,
 	): Promise<Result<LinkAnswer, LinkFailure>> {
 		const t = await currentToken(renew);
@@ -155,7 +165,7 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 			ports.http,
 			request.method,
 			url,
-			request.method === "POST" ? request.body : undefined,
+			body,
 			{
 				...Object.fromEntries(
 					Object.entries(
@@ -192,19 +202,21 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 			if (!LINK_PATH.test(path) || query === null) {
 				return { ok: false, error: { kind: "invalid_path", path } };
 			}
-			if (post) {
-				const body = parseWire(request.message, request.body);
-				if (!body.ok) return body;
-			}
+			// What is checked is what is sent: a copy the caller cannot change
+			// while a token is bought, in the shape its JSON will have.
+			const body = post
+				? parseWire(request.message, asJson(request.body))
+				: ({ ok: true, value: undefined } as const);
+			if (!body.ok) return body;
 			const url = `${base.value}${path}${query}`;
 
-			let answer = await call(url, request, false);
+			let answer = await call(url, request, body.value, false);
 			if (
 				answer.ok &&
 				answer.value.status === 401 &&
 				STALE_TOKEN.has(answer.value.envelope.error ?? "")
 			) {
-				answer = await call(url, request, true);
+				answer = await call(url, request, body.value, true);
 			}
 			if (!answer.ok) return stop(answer);
 			if (answer.value.envelope.error === LINK_CODES.device_revoked) {

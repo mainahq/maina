@@ -272,6 +272,33 @@ describe("createLinkClient", () => {
 		expect(cloud.requests).toEqual([]);
 	});
 
+	test("what is sent is what was checked, whatever happens to the body meanwhile", async () => {
+		const cloud = fakeCloud();
+		const client = createLinkClient(await enrolled(cloud));
+		// No token yet, so the send waits for one first.
+		const body: { sig?: string } = { ...event.body };
+		const sending = client.send({ ...event, body: body as never });
+		delete body.sig;
+		await sending;
+		const post = cloud.requests.at(-1);
+		expect(new URL(post?.url ?? "").pathname).toBe("/link/v1/events");
+		expect(JSON.parse(String(post?.body))).toEqual(event.body);
+
+		// A signature its JSON would leave out is no signature.
+		const before = cloud.requests.length;
+		const { sig, ...unsigned } = event.body;
+		const hidden = Object.defineProperty({ ...unsigned }, "sig", {
+			value: sig,
+			enumerable: false,
+		});
+		const sent = await client.send({ ...event, body: hidden as never });
+		expect(sent).toMatchObject({
+			ok: false,
+			error: { kind: "invalid_message" },
+		});
+		expect(cloud.requests.length).toBe(before);
+	});
+
 	test("a message goes to its own endpoint of the enrolment", async () => {
 		const cloud = fakeCloud();
 		const client = createLinkClient(await enrolled(cloud));
