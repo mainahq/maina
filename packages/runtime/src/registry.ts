@@ -196,12 +196,15 @@ const readHolder = (path: string): Holder | null => {
 	}
 };
 
-/** Whether something other than a dir, such as a link to one, is at `path`. */
-const isNoDir = (path: string): boolean => {
+/**
+ * Whether something other than a dir, such as a link to one, may be at
+ * `path`. False once nothing is there; one that cannot be read may be one.
+ */
+const maybeNoDir = (path: string): boolean => {
 	try {
 		return !lstatSync(path).isDirectory();
-	} catch {
-		return false;
+	} catch (err) {
+		return errorCode(err) !== "ENOENT";
 	}
 };
 
@@ -341,7 +344,7 @@ function underTakeover<T>(path: string, now: number, body: () => T): T | null {
 		writeFileSync(join(staged, token), "", { mode: 0o600 });
 		if (!moveIntoPlace(staged, marker)) {
 			// Never through a link: only a marker's own tokens are removed.
-			if (isNoDir(marker)) return null;
+			if (maybeNoDir(marker)) return null;
 			for (const other of readNames(marker)) {
 				if (!tokenStale(join(marker, other), other, now)) continue;
 				rmSync(join(marker, other), { force: true });

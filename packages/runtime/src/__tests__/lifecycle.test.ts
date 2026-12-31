@@ -665,6 +665,22 @@ function leftSocketDir(
 	return dir;
 }
 
+/** Runs `body` while looking at `path` fails with a passing error. */
+function unreadable<T>(path: string, body: () => T): T {
+	const real = fs.lstatSync;
+	const spy = spyOn(fs, "lstatSync").mockImplementation(((
+		...args: Parameters<typeof fs.lstatSync>
+	) => {
+		if (args[0] !== path) return real(...args);
+		throw Object.assign(new Error("too many files"), { code: "EMFILE" });
+	}) as typeof fs.lstatSync);
+	try {
+		return body();
+	} finally {
+		spy.mockRestore();
+	}
+}
+
 describe("socket fallback dir (#641)", () => {
 	posixOnly(
 		"a runtime that stops removes its short tmp socket dir",
@@ -989,6 +1005,8 @@ describe("socket fallback dir (#641)", () => {
 			}
 			symlinkSync(elsewhere, marker);
 			expect(acquire()).toBe(false);
+			// Nor when it cannot be told to be one right now.
+			expect(unreadable(marker, acquire)).toBe(false);
 			expect(readdirSync(elsewhere)).toHaveLength(2);
 			rmSync(marker);
 
@@ -996,18 +1014,7 @@ describe("socket fallback dir (#641)", () => {
 			mkdirSync(marker);
 			const token = join(marker, `${process.pid}-0a1b`);
 			writeFileSync(token, "");
-			const real = fs.lstatSync;
-			const spy = spyOn(fs, "lstatSync").mockImplementation(((
-				...args: Parameters<typeof fs.lstatSync>
-			) => {
-				if (args[0] !== token) return real(...args);
-				throw Object.assign(new Error("too many files"), { code: "EMFILE" });
-			}) as typeof fs.lstatSync);
-			try {
-				expect(acquire()).toBe(false);
-			} finally {
-				spy.mockRestore();
-			}
+			expect(unreadable(token, acquire)).toBe(false);
 			expect(existsSync(token)).toBe(true);
 		},
 	);
