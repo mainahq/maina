@@ -179,6 +179,29 @@ Every change to the published packages, from the changesets: the pending ones un
 - `maina` starts on Windows. The v1 preview's command began with `#!/bin/sh`, so the launchers that npm and Bun create on Windows looked for a shell that Windows doesn't have. The command now starts with Node and hands over to Bun when Bun is on PATH, as before. On macOS and Linux, a global install now needs Node on PATH as well as Bun; `bunx @mainahq/cli` still works with Bun alone.
 
 
+### 2.0.0-next.1
+
+#### Patch Changes
+
+- d5ad89b: On Windows, the Cursor hooks find the repository again. Cursor sends the workspace as `/c:/Users/...`, which maina took for a folder outside any repository, so it asked about every action and logged none.
+- 3a519d9: Record Claude Code's auto mode as `auto` in the decision log instead of `unknown` (fixes #717). No verdict changes: the rules ignore the permission mode.
+- 1af0592: `maina commit` and `maina verify --staged` no longer hand deleted files to the checks, so a deletion is not listed as "No such file or directory" ahead of the real problem. A commit that only deletes files still goes through, reported as skipped and without a `Verified-by` trailer.
+- bde93dd: Re-point workspace package symlinks inside temporary staged `node_modules` to the staged workspace copy instead of the working tree.
+- 09d1dff: On Windows, `maina mcp add` and `maina setup` write MCP entries that Cursor can start when a folder in the path has a space, such as `C:\Users\Jane Doe`. Such folders are written by their short Windows name (`JANEDO~1`), which every host can open.
+- 665e68e: `maina` starts on Windows. The v1 preview's command began with `#!/bin/sh`, so the launchers that npm and Bun create on Windows looked for a shell that Windows doesn't have. The command now starts with Node and hands over to Bun when Bun is on PATH, as before. On macOS and Linux, a global install now needs Node on PATH as well as Bun; `bunx @mainahq/cli` still works with Bun alone.
+- Updated dependencies [539a4a2]
+- Updated dependencies [6ac1b0a]
+- Updated dependencies [3a519d9]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+  - @mainahq/core@2.0.0-next.1
+  - @mainahq/mcp@2.0.0-next.1
+  - @mainahq/skills@2.0.0-next.1
+
 ### 2.0.0-next.0
 
 #### Major Changes
@@ -1318,6 +1341,23 @@ articles`. When no entity/architecture article matched, the compiler now
   A program that rsync, scp or sftp runs locally in place of ssh is now classified with its own command: `rsync -e`/`--rsh`, `scp -S`, `sftp -D`, and `-o ProxyCommand`. So `rsync -e 'sh -c "rm -rf ~"'` is a recursive delete. The value of `-e` is no longer read as a source path, so `rsync -e 'ssh -i ~/.ssh/key'` no longer asks as a secret read. Every `find -exec`, `-execdir`, `-ok` and `-okdir` command is now classified in full, not only checked for `rm`. Text piped into a subshell, group or loop (`… | (ssh host)`, `curl … | (cd /tmp && bash)`) reaches the commands inside it. `docker rm -v`, `docker container rm --volumes` and `docker compose rm -v` delete a container's anonymous volumes, so they are now `system.destructive`. `nerdctl` gets the same docker rules.
 
 
+### 2.0.0-next.1
+
+#### Minor Changes
+
+- 539a4a2: `maina verify` and `maina commit` warn when a changed line holds the home folder of the person running Maina, which shows their user name and breaks on other machines. The warning never blocks and doesn't repeat the folder (#730).
+
+#### Patch Changes
+
+- 6ac1b0a: Promotion reports count an action as decided without asking only when it is allowed, or denied and the label agrees. A wrong or unlabelled deny now counts as an ask, so a candidate can't look more useful by denying what it should ask about (#580).
+- 3a519d9: Record Claude Code's auto mode as `auto` in the decision log instead of `unknown` (fixes #717). No verdict changes: the rules ignore the permission mode.
+- 1af0592: A lint error from Biome or Ruff on a line you didn't change no longer blocks `maina verify` or `maina commit`; it is counted as hidden, like other old problems. Code that doesn't parse still blocks wherever it is, and that now includes Python, where Ruff's syntax errors used to pass as warnings (fixes #722).
+- 1af0592: verify: mypy now checks the changed Python files and reports each error at its own file and line. Before, Maina started it without any files, so in a project with no `files` setting it never ran, and its usage text blocked a commit that changed line 1 of a file. If mypy stops before checking anything, the type check is reported as skipped, with the reason.
+- 1af0592: `maina commit` and `maina verify --staged` no longer hand deleted files to the checks, so a deletion is not listed as "No such file or directory" ahead of the real problem. A commit that only deletes files still goes through, reported as skipped and without a `Verified-by` trailer.
+- 1af0592: A receipt lists only the problems `maina verify` shows for the change. Before, a failed receipt could also list old errors in files the change didn't touch, with the full path on the author's machine, and an old error could mark its check failed on a passing receipt. Paths inside the repo are now always relative to it (#729).
+- 1af0592: `maina verify` warns when a feature doc or ADR has a `[NEEDS CLARIFICATION]` marker with no question. Markers quoted as code are skipped.
+- 1af0592: The built-in secret check now skips test files in Python, Go, Rust, Java, Kotlin, C#, PHP and Ruby, as it already did for JavaScript and TypeScript, and skips values that only refer to a Home Assistant translation key (#744).
+
 ### 2.0.0-next.0
 
 #### Major Changes
@@ -2115,6 +2155,21 @@ articles`. When no entity/architecture article matched, the compiler now
 - MCP server hardening (#542): an allow-list that names no known tool now serves an empty `tools/list` (with a stderr notice) instead of answering method-not-found; `maina --mcp` and `maina mcp` log a stray async throw or unhandled rejection on stderr and keep serving instead of exiting (a failure to start stays fatal); a prompt whose render throws answers a `failed` error naming the prompt, like a tool.
 
 
+### 2.0.0-next.1
+
+#### Patch Changes
+
+- Updated dependencies [539a4a2]
+- Updated dependencies [6ac1b0a]
+- Updated dependencies [3a519d9]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+  - @mainahq/core@2.0.0-next.1
+
 ### 2.0.0-next.0
 
 #### Major Changes
@@ -2681,6 +2736,8 @@ articles`. When no entity/architecture article matched, the compiler now
 - Host config merging with correct targets (FR-INS-4, FR-INS-6; fixes P1, P8). Every host config location now comes from one table, `targetsFor(host, scope)`: Claude Code is `<repo>/.mcp.json` (project) and `~/.claude.json` (global), never `settings.json`; Codex honours `$CODEX_HOME`. `maina mcp add` merges maina's entry with a pure `mergeEntry` that keeps every other key (hooks, permissions, other servers) in the file's own layout, edits Codex's TOML as text so comments survive, fails closed on files it cannot parse, and backs the original up once under `.maina/backups/`. `maina mcp remove` plans `uninstall(host, scope)`: it restores the pre-maina bytes exactly when nothing else changed, deletes a file maina created, and otherwise removes only maina's entry. Symlinked configs are written through, not replaced. `maina setup` no longer writes `.claude/settings.json`, and registers maina in the global config of installed hosts that have no project file (Codex, Windsurf, Zed, …). `maina doctor` checks the same targets. `install.sh` is now a thin wrapper: it installs the package and runs `maina setup` (or `maina mcp add` outside a repo), and writes no config itself.
 - Agent files, skills and docs now name the v1 MCP tools (#465). `maina setup` renders the tool list in CLAUDE.md, `.cursor/rules/maina.mdc`, `.github/copilot-instructions.md` and `.windsurf/rules/maina.md` from the MCP catalog instead of hand-typing it, so they no longer tell agents to call the retired 1.x tools (`getContext`, `reviewCode`, `checkSlop`, `getConventions`, `explainModule`, `suggestTests`, `analyzeFeature`, `wikiQuery`, `wikiStatus`). The skills point at `context`, `review_triage`, `spec_check`, `verify` and the allow-listed DeepWiki tools. `@mainahq/mcp` adds a dependency-free `@mainahq/mcp/catalog` entry that exports the tool names, one line of guidance per tool (`TOOL_USAGE`), `RETIRED_TOOLS`, `renderToolList` and `findRetiredTools`. In this repo, markdown tool lists sit between `maina:mcp-tools` markers: `bun run docs:tools` renders them, and `bun run docs:check` fails on a stale list or a retired tool name.
 
+
+### 2.0.0-next.1
 
 ### 2.0.0-next.0
 

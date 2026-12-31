@@ -1,5 +1,20 @@
 # @mainahq/mcp
 
+## 2.0.0-next.1
+
+### Patch Changes
+
+- Updated dependencies [539a4a2]
+- Updated dependencies [6ac1b0a]
+- Updated dependencies [3a519d9]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+  - @mainahq/core@2.0.0-next.1
+
 ## 2.0.0-next.0
 
 ### Major Changes

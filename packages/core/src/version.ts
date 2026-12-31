@@ -2,4 +2,4 @@
 // Do not edit: `bun run version` regenerates it after `changeset version`.
 
 /** The maina version. The only place the runtime reads it from. */
-export const VERSION = "2.0.0-next.0";
+export const VERSION = "2.0.0-next.1";

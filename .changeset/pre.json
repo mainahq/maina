@@ -13,6 +13,7 @@
     "@mainahq/skills": "1.8.1"
   },
   "changesets": [
+    "cursor-windows-roots",
     "docs-359-concept-pages",
     "feat-319-acp-proxy",
     "feat-320-run-contexts",
@@ -31,6 +32,7 @@
     "feat-592-managed-policy",
     "feat-593-remote-approvals",
     "feat-594-run-events-remote-control",
+    "feat-730-own-home-folder",
     "fix-368-inline-type-unused-import",
     "fix-372-skip-data-files",
     "fix-374-typecheck-per-project",
@@ -50,8 +52,16 @@
     "fix-554-slop-query-imports",
     "fix-564-windows-hook-runtime",
     "fix-579-destructive-gate",
+    "fix-580-decided-without-asking",
     "fix-644-link-data-class",
     "fix-662-sync-pull-prompt-path",
+    "fix-717-claude-auto-mode",
+    "fix-722-lint-on-changed-lines",
+    "fix-723-mypy-changed-files",
+    "fix-724-skip-staged-deletions",
+    "fix-729-receipt-scope",
+    "fix-731-bare-clarification",
+    "fix-744-secret-test-files",
     "fix-747-v1-receipt-schema",
     "fix-acp-proxy-ask-gate",
     "fix-biome-syntax-guard",
@@ -78,6 +88,7 @@
     "fix-setup-prompt-wording",
     "fix-skills-gate-review-steps",
     "fix-staged-workspace-isolation",
+    "fix-staged-workspace-packages",
     "golden-decision-fixtures",
     "v1-287-onboarding-to-cli",
     "v1-288-single-onboarding",
@@ -157,6 +168,8 @@
     "v1-588-export-outcome-error",
     "v1-614-gate-docker-ssh",
     "v1-619-shell-redirect-argv",
-    "v1-622-remote-exec-paths"
+    "v1-622-remote-exec-paths",
+    "windows-spaced-paths",
+    "windows-start"
   ]
 }

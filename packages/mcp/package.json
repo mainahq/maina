@@ -1,6 +1,6 @@
 {
   "name": "@mainahq/mcp",
-  "version": "2.0.0-next.0",
+  "version": "2.0.0-next.1",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Maina MCP server — Model Context Protocol bridge for AI host agents",
@@ -44,7 +44,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@mainahq/core": "2.0.0-next.0",
+    "@mainahq/core": "2.0.0-next.1",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "zod": "^4.3.6"
   },
