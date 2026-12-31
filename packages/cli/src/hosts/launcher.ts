@@ -36,6 +36,8 @@
  *     and one of them errors with "failed copying files from cache to
  *     destination for package X". Direct launches dodge this entirely;
  *     pinned-version `bunx` reduces the window.
+ *
+ * On Windows no path in the entry holds a space (./short-path.ts).
  */
 
 import { accessSync, constants, existsSync, realpathSync } from "node:fs";
@@ -43,6 +45,7 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { VERSION } from "@mainahq/core";
+import { type ShortPath, windowsShortPath, withoutSpaces } from "./short-path";
 
 export interface Launcher {
 	command: string;
@@ -69,6 +72,8 @@ interface DetectLauncherOptions {
 	 * install. Defaults to inspecting the current process.
 	 */
 	self?: RunningCli | null;
+	/** Short names for paths with a space. Defaults to asking Windows. */
+	shortPath?: ShortPath;
 	/** Skip the cache. Tests use this to assert detection runs each call. */
 	noCache?: boolean;
 }
@@ -108,6 +113,14 @@ export function detectLauncher(opts: DetectLauncherOptions = {}): Launcher {
 			}
 		}
 	}
+
+	const shortPath =
+		opts.shortPath ??
+		(process.platform === "win32" ? windowsShortPath : () => null);
+	result = {
+		command: withoutSpaces(result.command, shortPath),
+		args: result.args.map((arg) => withoutSpaces(arg, shortPath)),
+	};
 
 	if (opts.noCache !== true) cached = result;
 	return result;

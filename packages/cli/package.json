@@ -21,7 +21,7 @@
   ],
   "main": "./dist/index.js",
   "bin": {
-    "maina": "./dist/index.js"
+    "maina": "./dist/maina.js"
   },
   "scripts": {
     "build": "bunup",

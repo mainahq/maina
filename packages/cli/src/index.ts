@@ -1,11 +1,7 @@
-#!/bin/sh
-//bin/sh -c :; command -v bun >/dev/null 2>&1 && exec bun "$0" "$@"; exec node "$0" "$@"
+#!/usr/bin/env bun
 
-// The two lines above are both shell and JavaScript (#294). As a shell
-// script (`//bin/sh` is `/bin/sh`, a no-op) they run this file with Bun when
-// it is on PATH, else Node >= 20; to JavaScript line 2 is a comment. MCP host
-// entries skip them: they spawn the runtime by absolute path (hosts/launcher.ts).
-// The bundler drops comments, so bunup.config.ts re-adds line 2 as a banner.
+// The CLI. Users start it through the `maina` bin (maina.ts), which picks the
+// runtime; the line above is for running it from a checkout.
 
 import { homedir } from "node:os";
 import { sendCliErrorReport, VERSION } from "@mainahq/core";
