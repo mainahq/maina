@@ -608,12 +608,13 @@ export async function runPipeline(
 	toolPromises.push(
 		runToolWithTiming("builtin", async () => {
 			const findings: Finding[] = [];
+			const home = options.env?.HOME || options.env?.USERPROFILE;
 			let checked = 0;
 			for (const file of files) {
 				try {
 					const text = await Bun.file(absolute(cwd, file)).text();
 					checked++;
-					findings.push(...runBuiltinChecks(file, text));
+					findings.push(...runBuiltinChecks(file, text, { home }));
 				} catch {
 					// File read failure should not block pipeline
 				}
