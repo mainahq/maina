@@ -162,14 +162,15 @@ const withDrivePaths = (record: Payload, keys: readonly string[]): Payload =>
 /**
  * Cursor on Windows sends paths in the form of a URI's (`/c:/Users/x`), which
  * Windows reads as a folder named `c:`: no repository, so every action asked
- * and none was logged. Only the fields that hold a path are touched.
+ * and none was logged. Only the fields that hold a path on this machine are
+ * touched: an MCP tool's arguments may name one on another.
  */
-function windowsPayload(payload: Payload): Payload {
+function windowsPayload(hookEvent: string, payload: Payload): Payload {
 	const { workspace_roots: roots, tool_input: input } = payload;
 	return {
 		...withDrivePaths(payload, ["cwd", "file_path"]),
 		...(Array.isArray(roots) ? { workspace_roots: roots.map(drivePath) } : {}),
-		...(isRecord(input)
+		...(hookEvent === "preToolUse" && isRecord(input)
 			? { tool_input: withDrivePaths(input, ["file_path", "path"]) }
 			: {}),
 	};
@@ -378,7 +379,8 @@ export function fromCursor(
 	if (!isRecord(rawInput)) {
 		return malformed(hookEvent, "the hook input is not a JSON object");
 	}
-	const hookInput = platform === "win32" ? windowsPayload(rawInput) : rawInput;
+	const hookInput =
+		platform === "win32" ? windowsPayload(hookEvent, rawInput) : rawInput;
 	const named = text(hookInput.hook_event_name);
 	if (named === undefined) return malformed(hookEvent, "no hook_event_name");
 	if (named !== hookEvent) {

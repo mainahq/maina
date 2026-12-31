@@ -144,6 +144,20 @@ describe("fromCursor on Windows", () => {
 		).toMatchObject({ event: { cwd, input: { command: `ls ${ROOT}` } } });
 	});
 
+	test("an MCP tool's arguments stay as they are, in either form", () => {
+		const args = { path: "/c:/remote/report.txt" };
+		const inputOf = (tool_input: unknown): unknown => {
+			const event = from(
+				"before-mcp-execution.stdio.input.json",
+				"beforeMCPExecution",
+				{ tool_input },
+			);
+			return event.type === "gate" ? event.event : event;
+		};
+		expect(inputOf(args)).toEqual(inputOf(JSON.stringify(args)));
+		expect(JSON.stringify(inputOf(args))).toContain(args.path);
+	});
+
 	test("on macOS and Linux `/c:/` is a real folder and is kept", () => {
 		expect(
 			from(
