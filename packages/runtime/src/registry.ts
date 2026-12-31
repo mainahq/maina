@@ -215,6 +215,13 @@ const ageMs = (path: string, now: number): number => {
 
 type HoldCheck = (holder: Holder, now: number) => boolean;
 
+/** Wall-clock time of the last boot, in ms. */
+const bootTime = (now: number): number => now - uptime() * 1000;
+
+/** A pid file is live while its process runs and it post-dates the last boot. */
+const pidFileHeld: HoldCheck = (holder, now) =>
+	processAlive(holder.pid) && holder.at >= bootTime(now) - 1000;
+
 type HeldError = Readonly<{ kind: "held"; pid: number }>;
 type Claim = Result<null, HeldError | RegistryError>;
 
@@ -261,10 +268,16 @@ function inspectClaim(
 		: { state: "stale" };
 }
 
-/** A takeover marker older than this was left by a claimant that crashed. */
-const TAKEOVER_STALE_MS = 5000;
-
 const TAKEOVER_SUFFIX = ".takeover";
+
+/**
+ * Whether the claimant that made `path`, a token or a dir named after one,
+ * still runs: like a pid file, it post-dates the boot and its process lives.
+ */
+function tokenHeld(path: string, token: string, now: number): boolean {
+	const at = now - ageMs(path, now);
+	return pidFileHeld({ pid: Number.parseInt(token, 10), at }, now);
+}
 
 /** Removes `dir` when it is empty; anything else leaves it. */
 function removeEmptyDir(dir: string): void {
@@ -296,22 +309,22 @@ function moveIntoPlace(staged: string, marker: string): boolean {
  * Throws when the marker cannot be made.
  *
  * The marker is a dir holding its owner's token, a name used only once. A
- * stale marker is broken, and a marker released, by removing that token by
- * name, so nobody can remove a marker that changed hands since they looked.
+ * marker whose owner crashed is broken, and a marker released, by removing
+ * that token by name, so nobody can remove a marker that changed hands since
+ * they looked. A live owner keeps it however long it takes: one paused in
+ * `body` still finds itself alone when it goes on.
  */
 function underTakeover<T>(path: string, now: number, body: () => T): T | null {
 	const marker = `${path}${TAKEOVER_SUFFIX}`;
-	const token = randomUUID();
+	const token = `${process.pid}-${randomUUID()}`;
 	const staged = `${marker}.${token}`;
 	mkdirSync(staged, { mode: 0o700 });
 	try {
 		writeFileSync(join(staged, token), "", { mode: 0o600 });
 		if (!moveIntoPlace(staged, marker)) {
 			for (const other of readNames(marker)) {
-				const theirs = join(marker, other);
-				if (ageMs(theirs, now) >= TAKEOVER_STALE_MS) {
-					rmSync(theirs, { force: true });
-				}
+				if (tokenHeld(join(marker, other), other, now)) continue;
+				rmSync(join(marker, other), { force: true });
 			}
 			// Windows renames onto no dir at all, not even an empty one.
 			removeEmptyDir(marker);
@@ -374,13 +387,6 @@ function releaseExclusive(path: string, pid: number): void {
 export type ClaimError =
 	| Readonly<{ kind: "already_running"; pid: number }>
 	| RegistryError;
-
-/** Wall-clock time of the last boot, in ms. */
-const bootTime = (now: number): number => now - uptime() * 1000;
-
-/** A pid file is live while its process runs and it post-dates the last boot. */
-const pidFileHeld: HoldCheck = (holder, now) =>
-	processAlive(holder.pid) && holder.at >= bootTime(now) - 1000;
 
 /** Claims the endpoint for the runtime process `pid`. */
 export function claimPidFile(
@@ -458,7 +464,7 @@ const EMPTY_SOCKET_DIR_GRACE_MS = 10_000;
 const OWNER_SUFFIX = ".owner";
 
 /** A takeover marker of an owner file that was not in place yet. */
-const STAGED_TAKEOVER = /\.owner\.takeover\.[0-9a-f-]+$/;
+const STAGED_TAKEOVER = /\.owner\.takeover\.(\d+-[0-9a-f-]+)$/;
 
 const ownerFile = (endpoint: Endpoint): string =>
 	`${endpoint.address}${OWNER_SUFFIX}`;
@@ -477,9 +483,12 @@ const MARK_ATTEMPTS = 3;
 /** How often a mark looks again while a sweep holds its owner file. */
 const MARK_POLL_MS = 5;
 
+/** How long a mark waits for such a sweep before the start fails. */
+const MARK_WAIT_MS = 5000;
+
 /**
  * Writes the owner file, waiting for a sweep that is looking at it. Such a
- * sweep is done at once; one that crashed is over once its marker is stale.
+ * sweep is done at once; one that is paused fails the mark in the end.
  */
 function writeOwner(path: string, pid: number, now: number): void {
 	for (let waited = 0; ; waited += MARK_POLL_MS) {
@@ -488,7 +497,7 @@ function writeOwner(path: string, pid: number, now: number): void {
 			return true;
 		});
 		if (written) return;
-		if (waited > 2 * TAKEOVER_STALE_MS) throw new Error(`${path} is locked`);
+		if (waited >= MARK_WAIT_MS) throw new Error(`${path} is locked`);
 		Bun.sleepSync(MARK_POLL_MS);
 	}
 }
@@ -547,10 +556,9 @@ function sweepSocketDir(dir: string, now: number): void {
 	// A takeover marker counts too: one whose claimant crashed goes with it.
 	const names = readdirSync(dir);
 	for (const name of names) {
-		if (!STAGED_TAKEOVER.test(name)) continue;
-		const staged = join(dir, name);
-		if (ageMs(staged, now) < TAKEOVER_STALE_MS) continue;
-		rmSync(staged, { recursive: true, force: true });
+		const token = STAGED_TAKEOVER.exec(name)?.[1];
+		if (token === undefined || tokenHeld(join(dir, name), token, now)) continue;
+		rmSync(join(dir, name), { recursive: true, force: true });
 	}
 	const owners = new Set(
 		names

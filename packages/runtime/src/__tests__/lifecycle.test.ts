@@ -280,7 +280,10 @@ describe("runtime exclusivity", () => {
 			JSON.stringify({ pid: await deadPid(), at: Date.now() }),
 		);
 		mkdirSync(`${t.endpoint.pidFile}.takeover`);
-		writeFileSync(join(`${t.endpoint.pidFile}.takeover`, "theirs"), "");
+		const theirs = `${process.pid}-theirs`;
+		writeFileSync(join(`${t.endpoint.pidFile}.takeover`, theirs), "");
+		// A live claimant keeps it, however long it has been paused.
+		age(join(`${t.endpoint.pidFile}.takeover`, theirs));
 		const started = startRuntime(
 			{ gate: fixedGate("allow") },
 			{ endpoint: t.endpoint, version: "1.0.0", idleTtlMs: 60_000 },
@@ -298,8 +301,7 @@ describe("runtime exclusivity", () => {
 		);
 		const marker = `${t.endpoint.pidFile}.takeover`;
 		mkdirSync(marker);
-		writeFileSync(join(marker, "theirs"), "");
-		age(join(marker, "theirs"));
+		writeFileSync(join(marker, `${await deadPid()}-theirs`), "");
 		const started = startRuntime(
 			{ gate: fixedGate("allow") },
 			{ endpoint: t.endpoint, version: "1.0.0", idleTtlMs: 60_000 },
@@ -921,13 +923,14 @@ describe("socket fallback dir (#641)", () => {
 				JSON.stringify({ pid: await deadPid(), at: Date.now() }),
 			);
 			const marker = `${endpoint.spawnLock}.takeover`;
+			const theirs = `${process.pid}-theirs`;
 			let taken = false;
 			// Another claimant gets the marker once this one has looked.
 			const take = (): void => {
 				if (taken) return;
 				taken = true;
 				mkdirSync(marker);
-				writeFileSync(join(marker, "theirs"), "");
+				writeFileSync(join(marker, theirs), "");
 			};
 			const stat = fs.statSync;
 			const rename = fs.renameSync;
@@ -954,9 +957,12 @@ describe("socket fallback dir (#641)", () => {
 			}
 			expect(taken).toBe(true);
 			expect(acquired).toBe(false);
-			expect(existsSync(join(marker, "theirs"))).toBe(true);
-			// Once the other one's claim is old, it is broken.
-			age(join(marker, "theirs"));
+			expect(existsSync(join(marker, theirs))).toBe(true);
+			// Once the other claimant is gone, its marker is broken.
+			fs.renameSync(
+				join(marker, theirs),
+				join(marker, `${await deadPid()}-theirs`),
+			);
 			expect(acquireSpawnLock(endpoint, process.pid, Date.now())).toBe(true);
 			expect(existsSync(marker)).toBe(false);
 		},
@@ -967,21 +973,20 @@ describe("socket fallback dir (#641)", () => {
 		const endpoint = deepEndpoint(t);
 		const owner = { pid: await deadPid(), at: Date.now() };
 		const takeover = "rt-9.9.9.sock.owner.takeover";
-		const mark = (dir: string, name = takeover): string => {
+		const mark = (dir: string, pid: number, name = takeover): void => {
 			mkdirSync(join(dir, name), { recursive: true });
-			writeFileSync(join(dir, name, "token"), "");
-			return join(dir, name);
+			writeFileSync(join(dir, name, `${pid}-0a1b`), "");
 		};
 		const held = leftSocketDir(t.dir, "0123456789ab", owner);
-		mark(held);
+		mark(held, process.pid);
 		const crashed = leftSocketDir(t.dir, "aaaaaaaaaaaa", owner);
-		age(join(mark(crashed), "token"));
+		mark(crashed, owner.pid);
 		// This one had already removed the socket and its owner file.
 		const done = join(t.dir, "maina-bbbbbbbbbbbb");
-		age(join(mark(done), "token"));
+		mark(done, owner.pid);
 		// And this one had not put its marker in place yet.
 		const early = leftSocketDir(t.dir, "cccccccccccc", owner);
-		age(mark(early, `${takeover}.0a1b-2c3d`));
+		mark(early, owner.pid, `${takeover}.${owner.pid}-0a1b`);
 		sweepStaleSocketDirs(endpoint, Date.now());
 		expect(existsSync(join(held, "rt-9.9.9.sock"))).toBe(true);
 		expect(existsSync(crashed)).toBe(false);
