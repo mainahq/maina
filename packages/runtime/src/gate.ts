@@ -35,7 +35,7 @@ import {
 	gateShadowRequests,
 	gateSubject,
 	logPrivacy,
-	type PermissionMode,
+	PERMISSION_MODES,
 	type Policy,
 	type PushConfig,
 	type Result,
@@ -700,14 +700,6 @@ function shadowGate(
 }
 
 // ── Wire event → core event ─────────────────────────────────────────────────
-
-const PERMISSION_MODES: readonly PermissionMode[] = [
-	"default",
-	"plan",
-	"accept_edits",
-	"bypass",
-	"unknown",
-];
 
 const text = (value: unknown): string | undefined =>
 	typeof value === "string" && value !== "" ? value : undefined;

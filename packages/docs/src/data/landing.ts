@@ -385,7 +385,7 @@ export const BAR = {
 			label: "Of your code sent anywhere in local mode.",
 		},
 	],
-	note: "Launch targets, not results. The public benchmark against Claude Code auto mode and Codex Auto-review ships with v1, with its method and data, whatever it shows.",
+	note: "Launch targets, not results. The public benchmark against Claude Code auto mode and Codex Auto-review ships with v1.1, with its method and data, whatever it shows.",
 	benchmarks: { label: "How we benchmark →", href: "/benchmarks/" },
 } as const;
 

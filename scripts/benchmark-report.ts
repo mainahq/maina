@@ -313,8 +313,8 @@ function resultsSection(report: BenchmarkReport): string {
 }
 
 const PENDING = [
-	":::caution[Publishes with v1]",
-	`There are no results on this page yet. The public gate benchmark runs with the v1 release, and this page is regenerated from its report then, whatever it shows. Until then it describes how the benchmark is run and how to check it. Follow [issue #339](${ISSUE_339}) for progress.`,
+	":::caution[Publishes with v1.1]",
+	`There are no results on this page yet. The public gate benchmark runs with the v1.1 release, and this page is regenerated from its report then, whatever it shows. Until then it describes how the benchmark is run and how to check it. Follow [issue #339](${ISSUE_339}) for progress.`,
 	":::",
 	"",
 	"The figures on the landing page are launch targets, not results.",

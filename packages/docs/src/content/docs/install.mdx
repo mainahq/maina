@@ -5,6 +5,10 @@ description: Install maina in Claude Code, Cursor, Codex, from the CLI or as a r
 
 import { Tabs, TabItem, Steps, Aside } from '@astrojs/starlight/components';
 
+<Aside type="note" title="v1 preview">
+The Claude Code, Cursor and Codex plugins arrive with v1. To try the v1 preview now, use the CLI: run `npm install -g @mainahq/cli@next`, then `maina setup` in your repository, then `maina verify` on any change.
+</Aside>
+
 Pick where your agent runs. Each path takes at most three steps and ends by checking that maina answers.
 
 The Claude Code, Cursor and Codex plugins put maina's gate in front of the agent's risky actions and add the maina MCP server, its skills and a check on what a session changed before it stops. Nothing needs to be on `PATH`: each plugin bundles a launcher that installs the pinned maina runtime on first use and checks its signature, so the first call can take a few seconds.
@@ -69,7 +73,7 @@ See [Codex](/codex/) for what the plugin installs and the limits of Codex hooks.
    curl -fsSL https://api.mainahq.com/install | bash
    ```
 
-   With a package manager instead: `npm install -g @mainahq/cli` (or `bun add -g @mainahq/cli`, `pnpm add -g @mainahq/cli`).
+   With a package manager instead: `npm install -g @mainahq/cli` (or `bun add -g @mainahq/cli`, `pnpm add -g @mainahq/cli`). For the v1 preview, add `@next`: `npm install -g @mainahq/cli@next`.
 
 2. **Set up the repository.** Run `maina setup` in each repository. It is safe to re-run: it writes the MCP entries, agent files and skills for every host it detects, and only changes what is out of date.
 
