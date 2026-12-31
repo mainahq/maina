@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFakeProcess } from "../../ports/testing";
+import { createFakeProcess, type FakeProcess } from "../../ports/testing";
 import { runTypecheck } from "../typecheck";
 
 describe("runTypecheck over an injected ProcessPort", () => {
@@ -68,27 +68,107 @@ describe("runTypecheck over an injected ProcessPort", () => {
 		expect(result.findings).toEqual([]);
 	});
 
-	test("non-TypeScript checkers turn a non-zero exit into one finding", async () => {
+	test("Go, Rust, C# and Java turn a non-zero exit into one finding", async () => {
 		const proc = createFakeProcess({
-			"mypy --no-color-output --no-error-summary": {
-				exitCode: 1,
-				stderr: "app.py:1: error: nope\nmore",
-			},
+			"go vet ./...": { exitCode: 1, stderr: "./a.go:3:2: nope\nmore" },
 		});
-		const result = await runTypecheck(["app.py"], root, {
-			language: "python",
+		const result = await runTypecheck(["a.go"], root, {
+			language: "go",
 			process: proc,
 		});
 		expect(result.skipped).toBe(false);
 		expect(result.findings).toEqual([
 			{
-				tool: "mypy",
-				file: "app.py",
+				tool: "go-vet",
+				file: "a.go",
 				line: 1,
-				message: "app.py:1: error: nope",
+				message: "./a.go:3:2: nope",
 				severity: "error",
 			},
 		]);
 		expect(proc.calls()[0]?.options).toEqual({ cwd: root });
+	});
+
+	describe("mypy (#723)", () => {
+		const MYPY =
+			"mypy --no-color-output --no-error-summary --no-pretty --hide-error-context --show-column-numbers --show-error-codes --hide-absolute-path --";
+		const python = (files: string[], proc: FakeProcess) =>
+			runTypecheck(files, root, { language: "python", process: proc });
+
+		beforeEach(() => {
+			for (const f of ["one.py", "two.py", "stub.pyi", "notes.md"])
+				writeFileSync(join(root, f), "");
+		});
+
+		test("checks the Python files in scope, and only those still on disk", async () => {
+			const proc = createFakeProcess({ [`${MYPY} one.py stub.pyi`]: {} });
+			const result = await python(
+				["one.py", "notes.md", "stub.pyi", "deleted.py"],
+				proc,
+			);
+			expect(result.skipped).toBe(false);
+			expect(result.findings).toEqual([]);
+			expect(proc.calls()).toHaveLength(1);
+		});
+
+		test("reports each error at mypy's own file and line", async () => {
+			const proc = createFakeProcess({
+				[`${MYPY} one.py two.py`]: {
+					exitCode: 1,
+					stdout: [
+						'two.py:4:3: error: Argument 1 to "f" has incompatible type "str"; expected "int"  [arg-type]',
+						"two.py:4:3: note: a hint",
+						'one.py:2: error: Name "x" is not defined  [name-defined]',
+					].join("\n"),
+				},
+			});
+			const result = await python(["one.py", "two.py"], proc);
+			expect(result.skipped).toBe(false);
+			expect(result.findings).toEqual([
+				{
+					tool: "mypy",
+					file: "two.py",
+					line: 4,
+					column: 3,
+					message:
+						'Argument 1 to "f" has incompatible type "str"; expected "int"',
+					severity: "error",
+					ruleId: "arg-type",
+				},
+				{
+					tool: "mypy",
+					file: "one.py",
+					line: 2,
+					message: 'Name "x" is not defined',
+					severity: "error",
+					ruleId: "name-defined",
+				},
+			]);
+		});
+
+		test("a run that failed without checking anything is skipped, not a finding", async () => {
+			for (const stderr of [
+				"usage: mypy [-h] [-v] [-V] [more options; see below]\nmypy: error: Missing target module, package, files, or command.",
+				'b/m.py: error: Duplicate module named "m" (also at "a/m.py")',
+			]) {
+				const proc = createFakeProcess({
+					[`${MYPY} one.py`]: { exitCode: 2, stderr },
+				});
+				const result = await python(["one.py"], proc);
+				expect(result.skipped).toBe(true);
+				expect(result.findings).toEqual([]);
+				expect(result.notice).toContain("mypy could not check");
+				expect(result.notice).toContain(
+					stderr.startsWith("usage") ? "Missing target" : "Duplicate module",
+				);
+			}
+		});
+
+		test("does not start mypy when no Python file is in scope", async () => {
+			const proc = createFakeProcess();
+			const result = await python(["notes.md"], proc);
+			expect(result.skipped).toBe(true);
+			expect(proc.calls()).toEqual([]);
+		});
 	});
 });

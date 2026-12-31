@@ -9,12 +9,16 @@
  *   range         what the branch committed since the base (`base...HEAD`)
  *
  * Deleted paths are dropped (`--diff-filter=d`): no tool can check a file
- * that is gone. The staged scope keeps the old list exactly.
+ * that is gone.
  */
 
 import type { GitPort } from "../ports/git";
 import { systemProcess } from "../process/index";
-import { createProcessGit, getMergeBase, getStagedFiles } from "./index";
+import {
+	createProcessGit,
+	getCheckableStagedFiles,
+	getMergeBase,
+} from "./index";
 
 export type ScopeKind = "working-tree" | "staged" | "range";
 
@@ -91,7 +95,7 @@ export async function resolveScopeFiles(
 	const git = options.git ?? systemGit;
 	switch (kind) {
 		case "staged":
-			return getStagedFiles(options.cwd, git);
+			return getCheckableStagedFiles(options.cwd, git);
 		case "range":
 			return (
 				(await list(git, options.cwd, [
