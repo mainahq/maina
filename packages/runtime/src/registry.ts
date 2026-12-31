@@ -196,6 +196,15 @@ const readHolder = (path: string): Holder | null => {
 	}
 };
 
+/** Whether something other than a dir, such as a link to one, is at `path`. */
+const isNoDir = (path: string): boolean => {
+	try {
+		return !lstatSync(path).isDirectory();
+	} catch {
+		return false;
+	}
+};
+
 /** The names in `dir`; none when it cannot be read. */
 const readNames = (dir: string): readonly string[] => {
 	try {
@@ -270,13 +279,22 @@ function inspectClaim(
 
 const TAKEOVER_SUFFIX = ".takeover";
 
+/** A takeover token: `<pid>-<uuid>` of the claimant that made it. */
+const TAKEOVER_TOKEN = /^(\d+)-[0-9a-f-]+$/;
+
 /**
- * Whether the claimant that made `path`, a token or a dir named after one,
- * still runs: like a pid file, it post-dates the boot and its process lives.
+ * Whether `path`, a token or a dir named after one, is a crashed claimant's:
+ * like a stale pid file, its process is gone or it is from before the boot.
+ * Anything that is no token, or cannot be read right now, is not.
  */
-function tokenHeld(path: string, token: string, now: number): boolean {
-	const at = now - ageMs(path, now);
-	return pidFileHeld({ pid: Number.parseInt(token, 10), at }, now);
+function tokenStale(path: string, token: string, now: number): boolean {
+	const pid = Number(TAKEOVER_TOKEN.exec(token)?.[1]);
+	if (Number.isNaN(pid)) return false;
+	try {
+		return !pidFileHeld({ pid, at: lstatSync(path).mtimeMs }, now);
+	} catch {
+		return false;
+	}
 }
 
 /** Removes `dir` when it is empty; anything else leaves it. */
@@ -322,8 +340,10 @@ function underTakeover<T>(path: string, now: number, body: () => T): T | null {
 	try {
 		writeFileSync(join(staged, token), "", { mode: 0o600 });
 		if (!moveIntoPlace(staged, marker)) {
+			// Never through a link: only a marker's own tokens are removed.
+			if (isNoDir(marker)) return null;
 			for (const other of readNames(marker)) {
-				if (tokenHeld(join(marker, other), other, now)) continue;
+				if (!tokenStale(join(marker, other), other, now)) continue;
 				rmSync(join(marker, other), { force: true });
 			}
 			// Windows renames onto no dir at all, not even an empty one.
@@ -557,7 +577,9 @@ function sweepSocketDir(dir: string, now: number): void {
 	const names = readdirSync(dir);
 	for (const name of names) {
 		const token = STAGED_TAKEOVER.exec(name)?.[1];
-		if (token === undefined || tokenHeld(join(dir, name), token, now)) continue;
+		if (token === undefined || !tokenStale(join(dir, name), token, now)) {
+			continue;
+		}
 		rmSync(join(dir, name), { recursive: true, force: true });
 	}
 	const owners = new Set(

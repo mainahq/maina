@@ -280,7 +280,7 @@ describe("runtime exclusivity", () => {
 			JSON.stringify({ pid: await deadPid(), at: Date.now() }),
 		);
 		mkdirSync(`${t.endpoint.pidFile}.takeover`);
-		const theirs = `${process.pid}-theirs`;
+		const theirs = `${process.pid}-0a1b`;
 		writeFileSync(join(`${t.endpoint.pidFile}.takeover`, theirs), "");
 		// A live claimant keeps it, however long it has been paused.
 		age(join(`${t.endpoint.pidFile}.takeover`, theirs));
@@ -301,7 +301,7 @@ describe("runtime exclusivity", () => {
 		);
 		const marker = `${t.endpoint.pidFile}.takeover`;
 		mkdirSync(marker);
-		writeFileSync(join(marker, `${await deadPid()}-theirs`), "");
+		writeFileSync(join(marker, `${await deadPid()}-0a1b`), "");
 		const started = startRuntime(
 			{ gate: fixedGate("allow") },
 			{ endpoint: t.endpoint, version: "1.0.0", idleTtlMs: 60_000 },
@@ -923,7 +923,7 @@ describe("socket fallback dir (#641)", () => {
 				JSON.stringify({ pid: await deadPid(), at: Date.now() }),
 			);
 			const marker = `${endpoint.spawnLock}.takeover`;
-			const theirs = `${process.pid}-theirs`;
+			const theirs = `${process.pid}-0a1b`;
 			let taken = false;
 			// Another claimant gets the marker once this one has looked.
 			const take = (): void => {
@@ -961,10 +961,54 @@ describe("socket fallback dir (#641)", () => {
 			// Once the other claimant is gone, its marker is broken.
 			fs.renameSync(
 				join(marker, theirs),
-				join(marker, `${await deadPid()}-theirs`),
+				join(marker, `${await deadPid()}-0a1b`),
 			);
 			expect(acquireSpawnLock(endpoint, process.pid, Date.now())).toBe(true);
 			expect(existsSync(marker)).toBe(false);
+		},
+	);
+
+	posixOnly(
+		"a takeover removes nothing but tokens of claimants that are gone (#643)",
+		async () => {
+			const { endpoint, dir } = temp();
+			expect(ensureEndpointDirs(endpoint, process.platform).ok).toBe(true);
+			const gone = await deadPid();
+			writeFileSync(
+				endpoint.spawnLock,
+				JSON.stringify({ pid: gone, at: Date.now() }),
+			);
+			const marker = `${endpoint.spawnLock}.takeover`;
+			const acquire = () => acquireSpawnLock(endpoint, process.pid, Date.now());
+
+			// A link leads somewhere else: nothing there is touched.
+			const elsewhere = join(dir, "elsewhere");
+			mkdirSync(elsewhere);
+			for (const name of ["notes.txt", `${gone}-0a1b`]) {
+				writeFileSync(join(elsewhere, name), "");
+			}
+			symlinkSync(elsewhere, marker);
+			expect(acquire()).toBe(false);
+			expect(readdirSync(elsewhere)).toHaveLength(2);
+			rmSync(marker);
+
+			// A token whose age cannot be read right now may be a live one's.
+			mkdirSync(marker);
+			const token = join(marker, `${process.pid}-0a1b`);
+			writeFileSync(token, "");
+			const real = fs.lstatSync;
+			const spy = spyOn(fs, "lstatSync").mockImplementation(((
+				...args: Parameters<typeof fs.lstatSync>
+			) => {
+				if (args[0] !== token) return real(...args);
+				throw Object.assign(new Error("too many files"), { code: "EMFILE" });
+			}) as typeof fs.lstatSync);
+			try {
+				expect(acquire()).toBe(false);
+			} finally {
+				spy.mockRestore();
+			}
+			expect(existsSync(token)).toBe(true);
 		},
 	);
 
