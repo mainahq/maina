@@ -20,7 +20,7 @@
       "name": "@mainahq/cli",
       "version": "1.8.1",
       "bin": {
-        "maina": "./dist/index.js",
+        "maina": "./dist/maina.js",
       },
       "dependencies": {
         "@clack/prompts": "^1.2.0",
