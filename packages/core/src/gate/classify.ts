@@ -4831,6 +4831,8 @@ interface WrapperSpec {
 	readonly positionalBeforeCmd?: number;
 	readonly bulk?: boolean;
 	readonly infoFlags?: ReadonlySet<string>;
+	/** Flags that stop reading with nothing to run, even when arguments follow (e.g. `command -v sudo`). */
+	readonly stopFlags?: ReadonlySet<string>;
 }
 
 const EMPTY_OPTS: ReadonlySet<string> = new Set();
@@ -4851,6 +4853,7 @@ const WRAPPER_SPECS: Readonly<Record<string, WrapperSpec>> = {
 	command: {
 		valueOpts: EMPTY_OPTS,
 		boolOpts: new Set(["-p", "-v", "-V"]),
+		stopFlags: new Set(["-v", "-V"]),
 	},
 	exec: {
 		valueOpts: new Set(["-a"]),
@@ -4861,6 +4864,7 @@ const WRAPPER_SPECS: Readonly<Record<string, WrapperSpec>> = {
 		boolOpts: new Set([
 			"-p",
 			"--portability",
+			"-l",
 			"-a",
 			"--append",
 			"-v",
@@ -5205,6 +5209,7 @@ const WRAPPER_SPECS: Readonly<Record<string, WrapperSpec>> = {
 		]),
 		boolOpts: new Set([
 			"-A",
+			"-c",
 			"-C",
 			"-d",
 			"-D",
@@ -5319,6 +5324,20 @@ function syntheticShellC(scriptArg: Arg): Argv {
 	return [{ text: "sh", raw: "sh" }, { text: "-c", raw: "-c" }, scriptArg];
 }
 
+/**
+ * True when an argv word is guaranteed to stay a single argument at runtime
+ * (a literal word or a double-quoted value without `"$@"` / `"${arr[@]}"`).
+ */
+function isSingleWordArg(arg: Arg): boolean {
+	if (arg.text !== null) return true;
+	const raw = arg.raw;
+	if (raw.length < 2 || !raw.startsWith('"') || !raw.endsWith('"')) {
+		return false;
+	}
+	const inner = raw.slice(1, -1);
+	return !/\$(?:@|\{[^}]*\[[@*]\])/.test(inner);
+}
+
 function skipWrapperOptions(
 	args: Argv,
 	spec: WrapperSpec,
@@ -5332,6 +5351,7 @@ function skipWrapperOptions(
 	infoOnly: boolean;
 }> {
 	let i = 0;
+	let opaque = false;
 	let sawPidFlag = false;
 	let sawCpuList = false;
 	let envSplitArg: Arg | null = null;
@@ -5343,15 +5363,14 @@ function skipWrapperOptions(
 				i++;
 				continue;
 			}
-			return {
-				rest: args.slice(i),
-				consumedCount: i,
-				opaque: true,
-				sawPidFlag,
-				sawCpuList,
-				envSplitArg,
-				infoOnly: false,
-			};
+			// A positional wrapper argument (e.g. `timeout "$T" cmd`, `flock "$LOCK" cmd`)
+			// must be left in `rest` for unwrapWrappers' positional loop.
+			if ((spec.positionalBeforeCmd ?? 0) > 0) {
+				break;
+			}
+			opaque = true;
+			i++;
+			continue;
 		}
 		if (t === "--") {
 			i++;
@@ -5388,7 +5407,7 @@ function skipWrapperOptions(
 					continue;
 				}
 				const next = args[i + 1];
-				if (next === undefined || next.text === null) {
+				if (next === undefined) {
 					return {
 						rest: args.slice(i),
 						consumedCount: i,
@@ -5398,6 +5417,9 @@ function skipWrapperOptions(
 						envSplitArg,
 						infoOnly: false,
 					};
+				}
+				if (next.text === null && !isSingleWordArg(next)) {
+					opaque = true;
 				}
 				if (spec.isEnv && flag === "--split-string") envSplitArg = next;
 				i += 2;
@@ -5431,6 +5453,17 @@ function skipWrapperOptions(
 			const flag = `-${t[j]}`;
 			if (flag === "-p") sawPidFlag = true;
 			if (flag === "-c") sawCpuList = true;
+			if (spec.stopFlags?.has(flag)) {
+				return {
+					rest: [],
+					consumedCount: args.length,
+					opaque: false,
+					sawPidFlag,
+					sawCpuList,
+					envSplitArg,
+					infoOnly: true,
+				};
+			}
 			if (spec.valueOpts.has(flag)) {
 				if (j + 1 < t.length) {
 					if (spec.isEnv && flag === "-S") {
@@ -5442,7 +5475,7 @@ function skipWrapperOptions(
 					break;
 				}
 				const next = args[i + 1];
-				if (next === undefined || next.text === null) {
+				if (next === undefined) {
 					return {
 						rest: args.slice(i),
 						consumedCount: i,
@@ -5452,6 +5485,9 @@ function skipWrapperOptions(
 						envSplitArg,
 						infoOnly: false,
 					};
+				}
+				if (next.text === null && !isSingleWordArg(next)) {
+					opaque = true;
 				}
 				if (spec.isEnv && flag === "-S") envSplitArg = next;
 				i += 2;
@@ -5476,7 +5512,7 @@ function skipWrapperOptions(
 	return {
 		rest: args.slice(i),
 		consumedCount: i,
-		opaque: false,
+		opaque,
 		sawPidFlag,
 		sawCpuList,
 		envSplitArg,
@@ -5535,10 +5571,8 @@ function unwrapWrappers(
 			}
 		}
 		if (parsed.opaque) {
-			args = parsed.rest;
 			opaque = true;
 			wrapped = true;
-			break;
 		}
 		if (parsed.infoOnly) {
 			args = [];
@@ -5565,17 +5599,14 @@ function unwrapWrappers(
 			}
 			for (let p = 0; p < positionalCount; p++) {
 				const pos = rest[0];
-				if (pos === undefined || pos.text === null) {
+				if (pos === undefined) {
 					opaque = true;
-					rest = [];
 					break;
 				}
+				if (pos.text === null && !isSingleWordArg(pos)) {
+					opaque = true;
+				}
 				rest = rest.slice(1);
-			}
-			if (opaque) {
-				args = rest;
-				wrapped = true;
-				break;
 			}
 		}
 		if (cmd === "env" && rest.length === 0) {

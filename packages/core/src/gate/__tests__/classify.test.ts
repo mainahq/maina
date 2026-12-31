@@ -2695,6 +2695,7 @@ describe("command wrappers with options and newly supported wrappers", () => {
 		"stdbuf -oL",
 		"stdbuf -o L",
 		"time -p",
+		"time -l",
 		"command -p",
 		"exec -a x",
 		"taskset 0x1",
@@ -2707,6 +2708,7 @@ describe("command wrappers with options and newly supported wrappers", () => {
 		"flock /tmp/lock",
 		"flock -w 5 /tmp/lock",
 		"strace -f",
+		"strace -c",
 		"strace -e trace=file",
 		"busybox",
 		"parallel -j 4",
@@ -2768,6 +2770,7 @@ describe("command wrappers with options and newly supported wrappers", () => {
 			"ionice -c 3 git status",
 			"stdbuf -o L git status",
 			"time -p bun test",
+			"time -l bun test",
 			"command -p ls",
 			"exec -a mysh ls",
 			"taskset -c 0 bun test",
@@ -2776,9 +2779,51 @@ describe("command wrappers with options and newly supported wrappers", () => {
 			"unbuffer -p ls",
 			"flock /tmp/lock bun test",
 			"strace -f ls",
+			"strace -c ls",
 			"busybox ls",
 			"parallel -j 4 echo ok ::: a b",
 		]) {
+			expect(verdictOf(command), command).toBe("no_rule");
+		}
+	});
+
+	test("a variable in a wrapper value is stepped over so the command is still refused", () => {
+		for (const command of [
+			'timeout "$T" maina allow d-1',
+			"env $X maina allow d-1",
+		]) {
+			expect(classesOf(command), command).toContain("gate.self_override");
+			expect(verdictOf(command), command).toBe("deny");
+		}
+	});
+
+	test("a quoted single-word variable is stepped over without shell.opaque", () => {
+		for (const command of [
+			'timeout "$T" bun test',
+			'nice -n "$N" bun run build',
+			'flock "$LOCK" bun test',
+		]) {
+			expect(classesOf(command), command).not.toContain("shell.opaque");
+			expect(verdictOf(command), command).toBe("no_rule");
+		}
+		for (const command of [
+			"timeout $T bun test",
+			'timeout "$@" bun test',
+			'nice -n "${A[@]}" bun run build',
+		]) {
+			expect(classesOf(command), command).toContain("shell.opaque");
+			expect(verdictOf(command), command).toBe("ask");
+		}
+	});
+
+	test("command -v and command -V only look a command up", () => {
+		for (const command of [
+			"command -v sudo",
+			"command -V env",
+			"command -v env",
+		]) {
+			expect(classesOf(command), command).not.toContain("privilege.escalate");
+			expect(classesOf(command), command).not.toContain("shell.opaque");
 			expect(verdictOf(command), command).toBe("no_rule");
 		}
 	});
