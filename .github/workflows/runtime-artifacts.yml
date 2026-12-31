@@ -66,6 +66,9 @@ jobs:
       # fail-closed client, which the CI workflow runs on Linux and macOS.
       - if: runner.os == 'Windows'
         run: bun test packages/runtime/src/__tests__/ipc.test.ts packages/runtime/src/__tests__/lifecycle.test.ts packages/runtime/src/__tests__/crash.test.ts
+      # MCP entries without a space in a path: only Windows has short names.
+      - if: runner.os == 'Windows'
+        run: bun test packages/cli/src/hosts/__tests__/short-path.test.ts
 
   build:
     name: build / ${{ matrix.target }}
