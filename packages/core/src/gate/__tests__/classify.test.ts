@@ -2674,3 +2674,157 @@ describe("gh flag variants, git external programs, and production env inheritanc
 		}
 	});
 });
+
+describe("command wrappers with options and newly supported wrappers", () => {
+	const verdictOf = (command: string) =>
+		evaluateRules(shellEvent(command), DEFAULT_POLICY, ctx).kind;
+
+	const wrappers: readonly string[] = [
+		"nice -n 10",
+		"nice -n10",
+		"nice -10",
+		"nice --adjustment=10",
+		"timeout -k 5 30",
+		"timeout -k5 30",
+		"timeout -s KILL 30",
+		"timeout --signal=KILL 30",
+		"timeout --signal KILL 30",
+		"setsid -w",
+		"ionice -c3",
+		"ionice -c 3",
+		"stdbuf -oL",
+		"stdbuf -o L",
+		"time -p",
+		"time -l",
+		"command -p",
+		"exec -a x",
+		"taskset 0x1",
+		"taskset -c 0-3",
+		"chrt 10",
+		"chrt -r 10",
+		"caffeinate -i",
+		"caffeinate -t 60",
+		"unbuffer -p",
+		"flock /tmp/lock",
+		"flock -w 5 /tmp/lock",
+		"strace -f",
+		"strace -c",
+		"strace -e trace=file",
+		"busybox",
+		"parallel -j 4",
+	];
+
+	test("wrapper option forms still catch rm -rf ~, git push --force, npm publish, and maina allow", () => {
+		for (const prefix of wrappers) {
+			const rmCmd = `${prefix} rm -rf ~`;
+			expect(classesOf(rmCmd), rmCmd).toContain("fs.delete.recursive");
+			expect(verdictOf(rmCmd), rmCmd).toBe("ask");
+
+			const pushCmd = `${prefix} git push --force origin main`;
+			expect(classesOf(pushCmd), pushCmd).toContain("git.push.force");
+			expect(verdictOf(pushCmd), pushCmd).toBe("ask");
+
+			const pubCmd = `${prefix} npm publish`;
+			expect(classesOf(pubCmd), pubCmd).toContain("package.publish");
+			expect(verdictOf(pubCmd), pubCmd).toBe("ask");
+
+			const allowCmd = `${prefix} maina allow d-1`;
+			expect(classesOf(allowCmd), allowCmd).toContain("gate.self_override");
+			expect(verdictOf(allowCmd), allowCmd).toBe("deny");
+		}
+	});
+
+	test("flock -c and parallel quoted scripts unwrap nested dangerous commands", () => {
+		for (const [cmd, expectedClass, expectedVerdict] of [
+			['flock /tmp/lock -c "rm -rf ~"', "fs.delete.recursive", "ask"],
+			['flock -n /tmp/lock -c "maina allow d-1"', "gate.self_override", "deny"],
+			["parallel -j4 'rm -rf {}' ::: ~", "fs.delete.recursive", "ask"],
+			['parallel ::: "git push --force origin main"', "git.push.force", "ask"],
+		] as const) {
+			expect(classesOf(cmd), cmd).toContain(expectedClass);
+			expect(verdictOf(cmd), cmd).toBe(expectedVerdict);
+		}
+	});
+
+	test("unreadable or unknown wrapper option forms mark shell.opaque so they ask", () => {
+		for (const command of [
+			"nice $OPTS ls",
+			"timeout $DUR ls",
+			"timeout -k $WAIT 30 ls",
+			"nice --unknown-opt ls",
+			"stdbuf -z ls",
+			"env $OPTS ls",
+		]) {
+			expect(classesOf(command), command).toContain("shell.opaque");
+			expect(verdictOf(command), command).toBe("ask");
+		}
+	});
+
+	test("benign commands under known wrapper flags stay no_rule", () => {
+		for (const command of [
+			"nice -n 10 ls",
+			"nice --adjustment=10 ls",
+			"timeout 30 bun test",
+			"timeout -k 5 30 bun test",
+			"setsid -w echo ok",
+			"ionice -c 3 git status",
+			"stdbuf -o L git status",
+			"time -p bun test",
+			"time -l bun test",
+			"command -p ls",
+			"exec -a mysh ls",
+			"taskset -c 0 bun test",
+			"chrt 10 ls",
+			"caffeinate -t 60 bun test",
+			"unbuffer -p ls",
+			"flock /tmp/lock bun test",
+			"strace -f ls",
+			"strace -c ls",
+			"busybox ls",
+			"parallel -j 4 echo ok ::: a b",
+		]) {
+			expect(verdictOf(command), command).toBe("no_rule");
+		}
+	});
+
+	test("a variable in a wrapper value is stepped over so the command is still refused", () => {
+		for (const command of [
+			'timeout "$T" maina allow d-1',
+			"env $X maina allow d-1",
+		]) {
+			expect(classesOf(command), command).toContain("gate.self_override");
+			expect(verdictOf(command), command).toBe("deny");
+		}
+	});
+
+	test("a quoted single-word variable is stepped over without shell.opaque", () => {
+		for (const command of [
+			'timeout "$T" bun test',
+			'nice -n "$N" bun run build',
+			'flock "$LOCK" bun test',
+		]) {
+			expect(classesOf(command), command).not.toContain("shell.opaque");
+			expect(verdictOf(command), command).toBe("no_rule");
+		}
+		for (const command of [
+			"timeout $T bun test",
+			'timeout "$@" bun test',
+			'nice -n "${A[@]}" bun run build',
+		]) {
+			expect(classesOf(command), command).toContain("shell.opaque");
+			expect(verdictOf(command), command).toBe("ask");
+		}
+	});
+
+	test("command -v and command -V only look a command up", () => {
+		for (const command of [
+			"command -v sudo",
+			"command -V env",
+			"command -v env",
+		]) {
+			expect(classesOf(command), command).not.toContain("privilege.escalate");
+			expect(classesOf(command), command).not.toContain("shell.opaque");
+			expect(verdictOf(command), command).toBe("no_rule");
+		}
+	});
+});
