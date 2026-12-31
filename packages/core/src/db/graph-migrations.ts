@@ -89,10 +89,6 @@ const GRAPH_MIGRATIONS: readonly Migration[] = [
 export const GRAPH_SCHEMA_VERSION = GRAPH_MIGRATIONS.at(-1)?.version ?? 0;
 
 function currentVersion(db: DbPort): Result<number, DbError> {
-	const created = db.run(
-		"CREATE TABLE IF NOT EXISTS graph_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-	);
-	if (!created.ok) return created;
 	const rows = db.all(
 		"SELECT value FROM graph_meta WHERE key = 'schema_version'",
 	);
@@ -128,12 +124,24 @@ function currentVersion(db: DbPort): Result<number, DbError> {
  * a failure leaves the store at the last complete version.
  */
 export function migrateGraphStore(db: DbPort): Result<void, DbError> {
+	const created = db.run(
+		"CREATE TABLE IF NOT EXISTS graph_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+	);
+	if (!created.ok) return created;
 	const version = currentVersion(db);
 	if (!version.ok) return version;
 	for (const step of GRAPH_MIGRATIONS) {
 		if (step.version <= version.value) continue;
 		const began = db.run("BEGIN IMMEDIATE");
 		if (!began.ok) return began;
+		// Read again under the lock: another process may have applied the step
+		// since, and rebuilt the store it emptied.
+		const held = currentVersion(db);
+		if (!held.ok || step.version <= held.value) {
+			db.run("ROLLBACK");
+			if (!held.ok) return held;
+			continue;
+		}
 		for (const sql of [
 			...step.statements,
 			`INSERT OR REPLACE INTO graph_meta (key, value) VALUES ('schema_version', '${step.version}')`,

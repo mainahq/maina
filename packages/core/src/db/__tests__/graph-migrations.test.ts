@@ -59,6 +59,36 @@ describe("migrateGraphStore", () => {
 		expect(count("graph_blobs")).toEqual({ ok: true, value: [{ n: 1 }] });
 	});
 
+	test("a step another process applied meanwhile is not applied again", () => {
+		const real = createMemoryDb();
+		expect(migrateGraphStore(real).ok).toBe(true);
+		const set = (version: number) =>
+			real.run(
+				`UPDATE graph_meta SET value = '${version}' WHERE key = 'schema_version'`,
+			);
+		set(1);
+		// The other process upgrades and rebuilds just before this one's lock.
+		const raced: DbPort = {
+			all: real.all,
+			run: (sql, params) => {
+				if (sql === "BEGIN IMMEDIATE") {
+					set(GRAPH_SCHEMA_VERSION);
+					real.run(
+						"INSERT INTO graph_files (path, hash, lang, is_test) VALUES ('a.ts', 'h', 'typescript', 0)",
+					);
+				}
+				return real.run(sql, params);
+			},
+		};
+		expect(migrateGraphStore(raced)).toEqual({ ok: true, value: undefined });
+		expect(real.all("SELECT path FROM graph_files")).toEqual({
+			ok: true,
+			value: [{ path: "a.ts" }],
+		});
+		// The lock was released.
+		expect(real.run("BEGIN IMMEDIATE").ok).toBe(true);
+	});
+
 	test("refuses a store written by a newer schema instead of using it", () => {
 		const db = createMemoryDb();
 		expect(migrateGraphStore(db).ok).toBe(true);
