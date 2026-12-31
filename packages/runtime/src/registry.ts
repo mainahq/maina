@@ -11,13 +11,14 @@
  * boot (so a pid reused after a reboot never blocks a start).
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	chmodSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmdirSync,
 	rmSync,
 	statSync,
@@ -195,6 +196,15 @@ const readHolder = (path: string): Holder | null => {
 	}
 };
 
+/** The names in `dir`; none when it cannot be read. */
+const readNames = (dir: string): readonly string[] => {
+	try {
+		return readdirSync(dir);
+	} catch {
+		return [];
+	}
+};
+
 const ageMs = (path: string, now: number): number => {
 	try {
 		return now - statSync(path).mtimeMs;
@@ -256,26 +266,65 @@ const TAKEOVER_STALE_MS = 5000;
 
 const TAKEOVER_SUFFIX = ".takeover";
 
+/** Removes `dir` when it is empty; anything else leaves it. */
+function removeEmptyDir(dir: string): void {
+	try {
+		rmdirSync(dir);
+	} catch {
+		// Not empty (someone else's now) or already gone.
+	}
+}
+
+/**
+ * Moves `staged`, a dir holding one claimant's token, to `marker`; false when
+ * another claimant's is there. A rename replaces an empty dir at most, so of
+ * several claimants one gets it.
+ */
+function moveIntoPlace(staged: string, marker: string): boolean {
+	try {
+		renameSync(staged, marker);
+		return true;
+	} catch (err) {
+		if (errorCode(err) === "ENOENT") throw err;
+		return false;
+	}
+}
+
 /**
  * Runs `body` while this process alone holds `path`'s takeover marker
  * (`<path>.takeover`); null, without running it, while another one does.
  * Throws when the marker cannot be made.
+ *
+ * The marker is a dir holding its owner's token, a name used only once. A
+ * stale marker is broken, and a marker released, by removing that token by
+ * name, so nobody can remove a marker that changed hands since they looked.
  */
 function underTakeover<T>(path: string, now: number, body: () => T): T | null {
 	const marker = `${path}${TAKEOVER_SUFFIX}`;
-	if (ageMs(marker, now) >= TAKEOVER_STALE_MS) {
-		rmSync(marker, { recursive: true, force: true });
-	}
+	const token = randomUUID();
+	const staged = `${marker}.${token}`;
+	mkdirSync(staged, { mode: 0o700 });
 	try {
-		mkdirSync(marker);
-	} catch (err) {
-		if (errorCode(err) === "EEXIST") return null;
-		throw err;
-	}
-	try {
-		return body();
+		writeFileSync(join(staged, token), "", { mode: 0o600 });
+		if (!moveIntoPlace(staged, marker)) {
+			for (const other of readNames(marker)) {
+				const theirs = join(marker, other);
+				if (ageMs(theirs, now) >= TAKEOVER_STALE_MS) {
+					rmSync(theirs, { force: true });
+				}
+			}
+			// Windows renames onto no dir at all, not even an empty one.
+			removeEmptyDir(marker);
+			if (!moveIntoPlace(staged, marker)) return null;
+		}
+		try {
+			return body();
+		} finally {
+			rmSync(join(marker, token), { force: true });
+			removeEmptyDir(marker);
+		}
 	} finally {
-		rmSync(marker, { recursive: true, force: true });
+		rmSync(staged, { recursive: true, force: true });
 	}
 }
 
@@ -408,6 +457,9 @@ const EMPTY_SOCKET_DIR_GRACE_MS = 10_000;
 
 const OWNER_SUFFIX = ".owner";
 
+/** A takeover marker of an owner file that was not in place yet. */
+const STAGED_TAKEOVER = /\.owner\.takeover\.[0-9a-f-]+$/;
+
 const ownerFile = (endpoint: Endpoint): string =>
 	`${endpoint.address}${OWNER_SUFFIX}`;
 
@@ -417,15 +469,6 @@ function fallbackSocketDir(endpoint: Endpoint): string | null {
 	const dir = dirname(endpoint.address);
 	if (dir === dirname(endpoint.pidFile)) return null;
 	return SOCKET_DIR_NAME.test(basename(dir)) ? dir : null;
-}
-
-/** Removes `dir` when it is empty; anything else leaves it. */
-function removeEmptyDir(dir: string): void {
-	try {
-		rmdirSync(dir);
-	} catch {
-		// Not empty (another runtime's socket) or already gone.
-	}
 }
 
 /** How many times a mark remakes a socket dir removed under it. */
@@ -501,9 +544,16 @@ function sweepSocketDir(dir: string, now: number): void {
 	const uid = process.getuid?.();
 	if (uid !== undefined && stat.uid !== uid) return;
 	const settled = now - stat.mtimeMs >= EMPTY_SOCKET_DIR_GRACE_MS;
-	// A takeover marker counts too: one whose sweep crashed goes with it.
+	// A takeover marker counts too: one whose claimant crashed goes with it.
+	const names = readdirSync(dir);
+	for (const name of names) {
+		if (!STAGED_TAKEOVER.test(name)) continue;
+		const staged = join(dir, name);
+		if (ageMs(staged, now) < TAKEOVER_STALE_MS) continue;
+		rmSync(staged, { recursive: true, force: true });
+	}
 	const owners = new Set(
-		readdirSync(dir)
+		names
 			.map((name) =>
 				name.endsWith(TAKEOVER_SUFFIX)
 					? name.slice(0, -TAKEOVER_SUFFIX.length)

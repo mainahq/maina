@@ -14,6 +14,7 @@ import {
 	chmodSync,
 	existsSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	statSync,
@@ -32,6 +33,7 @@ import {
 	startLoop,
 } from "../lifecycle";
 import {
+	acquireSpawnLock,
 	defaultRuntimeDir,
 	ensureEndpointDirs,
 	resolveEndpoint,
@@ -278,6 +280,7 @@ describe("runtime exclusivity", () => {
 			JSON.stringify({ pid: await deadPid(), at: Date.now() }),
 		);
 		mkdirSync(`${t.endpoint.pidFile}.takeover`);
+		writeFileSync(join(`${t.endpoint.pidFile}.takeover`, "theirs"), "");
 		const started = startRuntime(
 			{ gate: fixedGate("allow") },
 			{ endpoint: t.endpoint, version: "1.0.0", idleTtlMs: 60_000 },
@@ -295,8 +298,8 @@ describe("runtime exclusivity", () => {
 		);
 		const marker = `${t.endpoint.pidFile}.takeover`;
 		mkdirSync(marker);
-		const old = new Date(Date.now() - 60_000);
-		utimesSync(marker, old, old);
+		writeFileSync(join(marker, "theirs"), "");
+		age(join(marker, "theirs"));
 		const started = startRuntime(
 			{ gate: fixedGate("allow") },
 			{ endpoint: t.endpoint, version: "1.0.0", idleTtlMs: 60_000 },
@@ -879,13 +882,20 @@ describe("socket fallback dir (#641)", () => {
 				process.exit(marked.ok ? 0 : 1);`;
 			const real = fs.rmSync;
 			let other: Bun.Subprocess | null = null;
+			let met = false;
 			const spy = spyOn(fs, "rmSync").mockImplementation(((
 				path: fs.PathLike,
 				options?: fs.RmOptions,
 			) => {
 				if (other === null && path === endpoint.address) {
 					other = Bun.spawn([process.execPath, "-e", starter]);
-					Bun.sleepSync(500);
+					// Until it serves, or is seen waiting for this sweep.
+					const deadline = Date.now() + 10_000;
+					while (!met && Date.now() < deadline) {
+						met =
+							readFileSync(endpoint.address, "utf8") === "live" ||
+							readdirSync(socketDir).some((n) => n.includes(".takeover."));
+					}
 				}
 				real(path, options);
 			}) as typeof fs.rmSync);
@@ -894,9 +904,61 @@ describe("socket fallback dir (#641)", () => {
 			} finally {
 				spy.mockRestore();
 			}
+			expect(met).toBe(true);
 			expect(await (other as Bun.Subprocess | null)?.exited).toBe(0);
 			expect(readFileSync(endpoint.address, "utf8")).toBe("live");
 			expect(existsSync(`${endpoint.address}.owner`)).toBe(true);
+		},
+	);
+
+	posixOnly(
+		"a claimant that saw no takeover never removes one made since (#643)",
+		async () => {
+			const { endpoint } = temp();
+			expect(ensureEndpointDirs(endpoint, process.platform).ok).toBe(true);
+			writeFileSync(
+				endpoint.spawnLock,
+				JSON.stringify({ pid: await deadPid(), at: Date.now() }),
+			);
+			const marker = `${endpoint.spawnLock}.takeover`;
+			let taken = false;
+			// Another claimant gets the marker once this one has looked.
+			const take = (): void => {
+				if (taken) return;
+				taken = true;
+				mkdirSync(marker);
+				writeFileSync(join(marker, "theirs"), "");
+			};
+			const stat = fs.statSync;
+			const rename = fs.renameSync;
+			const spies = [
+				spyOn(fs, "statSync").mockImplementation(((
+					...args: Parameters<typeof fs.statSync>
+				) => {
+					try {
+						return stat(...args);
+					} finally {
+						if (args[0] === marker) take();
+					}
+				}) as typeof fs.statSync),
+				spyOn(fs, "renameSync").mockImplementation((from, to) => {
+					if (to === marker) take();
+					rename(from, to);
+				}),
+			];
+			let acquired: boolean;
+			try {
+				acquired = acquireSpawnLock(endpoint, process.pid, Date.now());
+			} finally {
+				for (const spy of spies) spy.mockRestore();
+			}
+			expect(taken).toBe(true);
+			expect(acquired).toBe(false);
+			expect(existsSync(join(marker, "theirs"))).toBe(true);
+			// Once the other one's claim is old, it is broken.
+			age(join(marker, "theirs"));
+			expect(acquireSpawnLock(endpoint, process.pid, Date.now())).toBe(true);
+			expect(existsSync(marker)).toBe(false);
 		},
 	);
 
@@ -904,19 +966,27 @@ describe("socket fallback dir (#641)", () => {
 		const t = temp();
 		const endpoint = deepEndpoint(t);
 		const owner = { pid: await deadPid(), at: Date.now() };
+		const takeover = "rt-9.9.9.sock.owner.takeover";
+		const mark = (dir: string, name = takeover): string => {
+			mkdirSync(join(dir, name), { recursive: true });
+			writeFileSync(join(dir, name, "token"), "");
+			return join(dir, name);
+		};
 		const held = leftSocketDir(t.dir, "0123456789ab", owner);
-		mkdirSync(join(held, "rt-9.9.9.sock.owner.takeover"));
+		mark(held);
 		const crashed = leftSocketDir(t.dir, "aaaaaaaaaaaa", owner);
-		mkdirSync(join(crashed, "rt-9.9.9.sock.owner.takeover"));
-		age(join(crashed, "rt-9.9.9.sock.owner.takeover"));
+		age(join(mark(crashed), "token"));
 		// This one had already removed the socket and its owner file.
 		const done = join(t.dir, "maina-bbbbbbbbbbbb");
-		mkdirSync(join(done, "rt-9.9.9.sock.owner.takeover"), { recursive: true });
-		age(join(done, "rt-9.9.9.sock.owner.takeover"));
+		age(join(mark(done), "token"));
+		// And this one had not put its marker in place yet.
+		const early = leftSocketDir(t.dir, "cccccccccccc", owner);
+		age(mark(early, `${takeover}.0a1b-2c3d`));
 		sweepStaleSocketDirs(endpoint, Date.now());
 		expect(existsSync(join(held, "rt-9.9.9.sock"))).toBe(true);
 		expect(existsSync(crashed)).toBe(false);
 		expect(existsSync(done)).toBe(false);
+		expect(existsSync(early)).toBe(false);
 	});
 });
 
