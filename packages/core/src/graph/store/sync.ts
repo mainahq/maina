@@ -34,6 +34,9 @@ import {
 	upsertFile,
 } from "./upsert";
 
+/** The `graph_meta` row `indexRepo` leaves once it has covered the repository. */
+export const INDEXED_KEY = "indexed";
+
 type StoredRow = Readonly<{ hash: string; lang: string }>;
 
 type Plan = Readonly<{
@@ -404,8 +407,12 @@ function apply(db: DbPort, change: Plan): Result<readonly string[], DbError> {
 		if (!written.ok) return written;
 	}
 
+	// Until a full index has run (a new store, or one an upgrade emptied), the
+	// parses of files not stored yet are what that index will reuse.
 	const pruned = db.run(
-		`DELETE FROM graph_blobs WHERE NOT EXISTS (
+		`DELETE FROM graph_blobs WHERE EXISTS (
+			SELECT 1 FROM graph_meta WHERE key = '${INDEXED_KEY}'
+		) AND NOT EXISTS (
 			SELECT 1 FROM graph_files f WHERE f.hash = graph_blobs.hash AND f.lang = graph_blobs.lang
 		)`,
 	);

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { DbPort } from "../../../ports/index";
 import { createMemoryDb } from "../../../ports/testing";
-import { indexRepo, updateFiles } from "../index";
+import { hasFullIndex, indexRepo, updateFiles } from "../index";
 import {
 	createRepo,
 	dumpTables,
@@ -294,6 +294,26 @@ describe("updateFiles", () => {
 		expect(edgeRows(snapshot(repo.db))).toContain(
 			"src/shapes.ts#Circle.area -calls-> src/math.ts#square",
 		);
+	});
+
+	test("after an upgrade, an update before the full index costs no parse", async () => {
+		const repo = createRepo(FILES);
+		unwrap(await indexRepo(repo.ports, ROOT));
+		const before = dumpTables(repo.db);
+		// A store as version 1 left it: the next call upgrades and empties it.
+		unwrap(
+			repo.db.run(
+				"UPDATE graph_meta SET value = '1' WHERE key = 'schema_version'",
+			),
+		);
+		unwrap(await updateFiles(repo.ports, ROOT, ["src/math.ts"]));
+		expect(unwrap(hasFullIndex(repo.db))).toBe(false);
+
+		const spy = parseSpy();
+		unwrap(await indexRepo(repo.ports, ROOT, { parse: spy.parse }));
+		expect(spy.calls()).toEqual([]);
+		expect(dumpTables(repo.db)).toEqual(before);
+		expect(unwrap(hasFullIndex(repo.db))).toBe(true);
 	});
 
 	test("editing a Python file that hundreds import re-resolves only it (#725)", async () => {

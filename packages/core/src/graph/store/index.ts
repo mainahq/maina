@@ -27,7 +27,7 @@ import type { Result } from "../../db/index";
 import type { DbPort } from "../../ports/index";
 import { listIndexable } from "./list";
 import { decodeEdge, decodeFile, decodeNode } from "./schema";
-import { dbError, sync } from "./sync";
+import { dbError, INDEXED_KEY, sync } from "./sync";
 import type {
 	GraphSnapshot,
 	GraphStoreError,
@@ -50,9 +50,6 @@ export type {
 	GraphStorePorts,
 	GraphSyncReport,
 } from "./types";
-
-/** `graph_meta` key set once `indexRepo` has completed. */
-const INDEXED_KEY = "indexed";
 
 /** Repo-relative posix path, or null for a path outside `root`. */
 function relativeTo(root: string, path: string): string | null {
