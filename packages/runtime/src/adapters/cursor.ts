@@ -58,7 +58,9 @@ export const CURSOR_PRE_TOOL_ASK_WARNING =
 	"maina: Cursor does not enforce ask for preToolUse, so maina blocks a Write, Delete, Read or Grep it would ask about; the block message names the `maina allow <decision-id> --always` command that allows it. Shell and MCP asks still prompt.";
 
 type GateHookEvent =
-	"preToolUse" | "beforeShellExecution" | "beforeMCPExecution";
+	| "preToolUse"
+	| "beforeShellExecution"
+	| "beforeMCPExecution";
 
 /** What one Cursor hook payload normalises to. */
 export type CursorEvent =
