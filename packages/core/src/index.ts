@@ -629,7 +629,7 @@ export type {
 	PermissionMode,
 	ShellAction,
 } from "./gate/events";
-export { DEFAULT_PROTECTED_BRANCHES } from "./gate/events";
+export { DEFAULT_PROTECTED_BRANCHES, PERMISSION_MODES } from "./gate/events";
 // Gate messages and recorded overrides (FR-GATE-8, FR-DEC-4)
 export {
 	APPROVAL_STATUSES,
@@ -672,6 +672,7 @@ export {
 	type GetDiffStatsOptions,
 	getBranchName,
 	getChangedFiles,
+	getCheckableStagedFiles,
 	getCurrentBranch,
 	getDiff,
 	getDiffStats,

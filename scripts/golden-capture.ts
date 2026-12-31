@@ -690,7 +690,6 @@ function tiersInputs(): TiersInput[] {
 				mechanical: "model-mechanical",
 				standard: "model-standard",
 				architectural: "model-architectural",
-				local: "model-local",
 			},
 		},
 		{
@@ -699,7 +698,6 @@ function tiersInputs(): TiersInput[] {
 				mechanical: "m1",
 				standard: "m2",
 				architectural: "m3",
-				local: "m4",
 			},
 		},
 	];

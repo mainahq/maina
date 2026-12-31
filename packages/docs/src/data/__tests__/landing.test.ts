@@ -16,12 +16,10 @@ import { facts } from "../facts";
 import {
 	AGENTS,
 	FAQ,
-	FOOTER,
 	GATE,
 	HERO,
 	HOME_FOOTER,
 	HOME_NAV,
-	INSTALL_COMMAND,
 	LANDING,
 	META,
 	PROOFS,
@@ -78,13 +76,6 @@ describe("landing copy", () => {
 				? "Telemetry is off by default."
 				: facts.telemetry.summary,
 		);
-	});
-
-	it("keeps the CLI install command for the /cloud cross-pitch", () => {
-		expect(INSTALL_COMMAND).toBe(
-			"curl -fsSL https://api.mainahq.com/install | bash",
-		);
-		expect(FOOTER.links.length).toBeGreaterThan(0);
 	});
 });
 

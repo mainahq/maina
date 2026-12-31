@@ -9,6 +9,7 @@ import {
 	checkAIAvailability,
 	computeProofHash,
 	emitAcceptSignal,
+	getCheckableStagedFiles,
 	getCurrentBranch,
 	getDiff,
 	getStagedFiles,
@@ -251,7 +252,8 @@ export async function commitAction(
 
 		try {
 			pipelineResult = await runPipeline({
-				files: stagedFiles,
+				// Deleted files stay in the commit, but no tool can check them (#724).
+				files: await getCheckableStagedFiles(cwd),
 				baseBranch: process.env.MAINA_BASE,
 				cwd: stagedWorkspace.cwd,
 				mainaDir,

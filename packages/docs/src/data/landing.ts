@@ -46,10 +46,6 @@ const PREVIEW_PACKAGE = "@mainahq/cli@next";
  */
 const PREVIEW_INSTALL = "bun add -g " + PREVIEW_PACKAGE + " && maina setup";
 
-/** The CLI installer. The /cloud page's cross-pitch shows it. */
-export const INSTALL_COMMAND =
-	"curl -fsSL https://api.mainahq.com/install | bash" as const;
-
 /** Ids of the page's sections, for in-page links. */
 export const SECTION_IDS = [
 	"top",
@@ -389,7 +385,7 @@ export const BAR = {
 			label: "Of your code sent anywhere in local mode.",
 		},
 	],
-	note: "Launch targets, not results. The public benchmark against Claude Code auto mode and Codex Auto-review ships with v1, with its method and data, whatever it shows.",
+	note: "Launch targets, not results. The public benchmark against Claude Code auto mode and Codex Auto-review ships with v1.1, with its method and data, whatever it shows.",
 	benchmarks: { label: "How we benchmark →", href: "/benchmarks/" },
 } as const;
 
@@ -534,32 +530,6 @@ export const HOME_FOOTER = {
 		{ label: "npm", href: NPM },
 		{ label: "Docs", href: "/install/" },
 		{ label: "Privacy", href: "/concepts/privacy/" },
-	],
-} as const;
-
-/** Site nav for the other marketing page (/cloud). */
-export const NAV = {
-	brand: "Maina.",
-	links: [
-		{ label: "Docs", href: "/install/" },
-		{ label: "Commands", href: "/commands" },
-		{ label: "Wiki", href: "/wiki" },
-		{ label: "Cloud", href: "/cloud" },
-		{ label: "GitHub", href: GITHUB },
-	],
-} as const;
-
-/** Site footer for the other marketing page (/cloud). */
-export const FOOTER = {
-	tagline: "Guardrails and verification for AI coding agents.",
-	links: [
-		{ label: "Home", href: "/" },
-		{ label: "Docs", href: "/install/" },
-		{ label: "GitHub", href: GITHUB },
-		{
-			label: "Licence (" + facts.licence + ")",
-			href: GITHUB + "/blob/master/LICENSE",
-		},
 	],
 } as const;
 

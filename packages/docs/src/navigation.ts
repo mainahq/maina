@@ -16,6 +16,7 @@ export const REDIRECTS: Readonly<Record<string, string>> = {
 	"/getting-started": "/install/",
 	"/full-setup": "/install/",
 	"/privacy": "/concepts/privacy/",
+	"/cloud": "/#pricing",
 };
 
 export const SIDEBAR = [

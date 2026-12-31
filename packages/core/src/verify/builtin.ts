@@ -6,24 +6,27 @@
  * No I/O, no side effects, no subprocess spawns.
  */
 
+import { detectLang, isTestPath } from "../graph/parse/languages";
 import { isCodeFile } from "../language/profile";
 import type { Finding } from "./diff-filter";
 import { lexLines } from "./lex";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
 
+/** Test names in languages the parser has no grammar for, plus `*Spec.java`. */
+const OTHER_TEST_NAME =
+	/(?:_(?:test|spec)\.rb|Tests?\.(?:cs|php|kt)|Spec\.(?:java|kt))$/;
+
+/**
+ * True when the path follows its language's test-file convention. Anything
+ * under `__tests__/` counts, fixtures included.
+ */
 function isTestFile(filePath: string): boolean {
-	return (
-		filePath.endsWith(".test.ts") ||
-		filePath.endsWith(".test.tsx") ||
-		filePath.endsWith(".test.js") ||
-		filePath.endsWith(".test.jsx") ||
-		filePath.endsWith(".spec.ts") ||
-		filePath.endsWith(".spec.tsx") ||
-		filePath.endsWith(".spec.js") ||
-		filePath.endsWith(".spec.jsx") ||
-		filePath.includes("__tests__/")
-	);
+	if (filePath.includes("__tests__/") || OTHER_TEST_NAME.test(filePath)) {
+		return true;
+	}
+	const lang = detectLang(filePath);
+	return lang !== null && isTestPath(filePath, lang);
 }
 
 /**
@@ -277,6 +280,9 @@ const NON_SECRET_VALUES = new Set([
  */
 const ENV_VAR_NAME_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
+/** Home Assistant translation reference: the whole value names another string. */
+const TRANSLATION_REFERENCE_PATTERN = /^\[%key:[\w:.-]+%\]$/;
+
 /**
  * Identifiable route/endpoint context in a file path or line so arbitrary
  * slash-prefixed credentials (e.g. base64 tokens starting with `/`) are not
@@ -346,8 +352,9 @@ const normalizeKey = (s: string): string =>
 	s.toLowerCase().replace(/[-_]/g, "");
 
 /**
- * Rejects fixtures, schema type names, env var names, route paths,
- * credential-free http(s) URLs, and labels echoing the key ("Password").
+ * Rejects fixtures, schema type names, env var names, translation references,
+ * route paths, credential-free http(s) URLs, and labels echoing the key
+ * ("Password").
  */
 function isRealSecretValue(
 	filePath: string,
@@ -359,6 +366,7 @@ function isRealSecretValue(
 		!TEST_VALUE_PATTERN.test(value) &&
 		!NON_SECRET_VALUES.has(value.toLowerCase()) &&
 		!ENV_VAR_NAME_PATTERN.test(value) &&
+		!TRANSLATION_REFERENCE_PATTERN.test(value) &&
 		!isSafeEndpointPath(filePath, line, value) &&
 		!isCredentialFreeHttpUrl(value) &&
 		normalizeKey(value) !== normalizeKey(key)
@@ -506,18 +514,128 @@ export function checkAnyType(filePath: string, content: string): Finding[] {
 	return findings;
 }
 
+// ─── Check 8: Clarification markers without a question ───────────────────
+
+/** Where the marker is a request to the reader: feature docs and root ADRs. */
+const CLARIFICATION_DOC = /^(?:\.\/)?(?:\.maina\/features\/.+|adr\/[^/]+)\.md$/;
+
+/** `[NEEDS CLARIFICATION]`, or a colon with nothing after it. */
+const BARE_CLARIFICATION = /\[NEEDS CLARIFICATION(?::\s*)?\]/;
+
+/**
+ * Warn on `[NEEDS CLARIFICATION]` with no question (#731): the reader can't
+ * tell what to answer, and it is often a template nobody filled in. Markers
+ * in inline code or fenced blocks are mentions, so they are skipped.
+ */
+export function checkClarificationMarkers(
+	filePath: string,
+	content: string,
+): Finding[] {
+	if (!CLARIFICATION_DOC.test(filePath.replaceAll("\\", "/"))) return [];
+
+	const findings: Finding[] = [];
+	let inFence = false;
+	for (const [i, line] of content.split(/\r?\n/).entries()) {
+		if (/^\s*(?:```|~~~)/.test(line)) {
+			inFence = !inFence;
+			continue;
+		}
+		if (inFence || !BARE_CLARIFICATION.test(line.replace(/`[^`]*`/g, ""))) {
+			continue;
+		}
+		findings.push({
+			tool: "builtin",
+			file: filePath,
+			line: i + 1,
+			message:
+				"Clarification marker has no question inside it. Write [NEEDS CLARIFICATION: your question]",
+			severity: "warning",
+			ruleId: "clarification-without-question",
+		});
+	}
+	return findings;
+}
+
+// ─── Check 9: The author's own home folder ───────────────────────────────
+
+/**
+ * Matches `home` as a whole folder, with `/`, `\` or an escaped `\\`
+ * between its parts. Null when `home` names nobody: `/`, `/root`, or unset.
+ */
+function homeFolderPattern(home: string | undefined): RegExp | null {
+	const windows = /^[A-Za-z]:/.test(home ?? "");
+	const parts = (home ?? "").split(/[\\/]+/).filter((part) => part !== "");
+	if (parts.length < (windows ? 3 : 2)) return null;
+	const path = parts
+		.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+		.join("[\\\\/]+");
+	return new RegExp(
+		`(?<![\\p{L}\\p{N}_.-])${windows ? "" : "/"}${path}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`,
+		windows ? "iu" : "u",
+	);
+}
+
+/**
+ * Warn on the home folder of the person running Maina (#730): it shows their
+ * user name and breaks on other machines. Only the real folder counts, since
+ * made-up ones like `/Users/name/` are common in test data. The message
+ * leaves the folder out, because receipts are shared.
+ */
+export function checkHomeFolder(
+	filePath: string,
+	content: string,
+	home: string | undefined,
+): Finding[] {
+	const pattern = homeFolderPattern(home);
+	if (pattern === null) return [];
+	return content.split(/\r?\n/).flatMap((line, i): Finding[] =>
+		pattern.test(line)
+			? [
+					{
+						tool: "builtin",
+						file: filePath,
+						line: i + 1,
+						message:
+							"This line holds your own home folder. Use a relative path or a placeholder",
+						severity: "warning",
+						ruleId: "own-home-folder",
+					},
+				]
+			: [],
+	);
+}
+
 // ─── Aggregator ──────────────────────────────────────────────────────────
+
+type BuiltinOptions = Readonly<{
+	/** Home folder of the person running Maina; unset skips that check. */
+	home?: string;
+}>;
 
 /**
  * Run all built-in checks on a single file and return aggregated findings.
  *
  * Code-smell checks run only on source files. Data and docs files (`.json`,
  * `.jsonl`, `.yml`, `.md`, fixtures, …) often hold code snippets in their
- * strings, so only the hardcoded-secret scan applies to them (#372).
+ * strings, so only the hardcoded-secret scan applies to them (#372), plus the
+ * clarification-marker check on feature docs and ADRs (#731) and the
+ * home-folder check, which covers every file (#730).
  */
-export function runBuiltinChecks(filePath: string, content: string): Finding[] {
-	if (!isCodeFile(filePath)) return checkSecrets(filePath, content);
+export function runBuiltinChecks(
+	filePath: string,
+	content: string,
+	{ home }: BuiltinOptions = {},
+): Finding[] {
+	const homeFindings = checkHomeFolder(filePath, content, home);
+	if (!isCodeFile(filePath)) {
+		return [
+			...homeFindings,
+			...checkSecrets(filePath, content),
+			...checkClarificationMarkers(filePath, content),
+		];
+	}
 	return [
+		...homeFindings,
 		...checkConsoleLogs(filePath, content),
 		...checkUnusedImports(filePath, content),
 		...checkTodoComments(filePath, content),

@@ -10,9 +10,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	checkAnyType,
+	checkClarificationMarkers,
 	checkConsoleLogs,
 	checkEmptyCatch,
 	checkFileSize,
+	checkHomeFolder,
 	checkSecrets,
 	checkTodoComments,
 	checkUnusedImports,
@@ -220,6 +222,58 @@ describe("checkSecrets", () => {
 		expect(checkSecrets("src/__tests__/auth.test.ts", content)).toHaveLength(0);
 		expect(checkSecrets("tests/config.spec.ts", content)).toHaveLength(0);
 		expect(checkSecrets("src/auth.test.js", content)).toHaveLength(0);
+	});
+
+	it("skips test files in every supported language (#744)", () => {
+		const content = `client(api_key="bla")\n`;
+		for (const file of [
+			"tests/test_a.py",
+			"pkg/a_test.py",
+			"pkg/a_test.go",
+			"src/test/java/com/acme/ATest.java",
+			"app/ATest.java",
+			"app/ASpec.java",
+			"app/ATest.kt",
+			"crates/a/tests/it.rs",
+			"src/ATests.cs",
+			"unit/ATest.php",
+			"spec/a_spec.rb",
+			"test/a_test.rb",
+		]) {
+			expect({ file, found: checkSecrets(file, content).length }).toEqual({
+				file,
+				found: 0,
+			});
+		}
+	});
+
+	it("still scans non-test files whose name only looks like a test (#744)", () => {
+		const content = `client(api_key="bla")\n`;
+		for (const file of [
+			"src/latest.py",
+			"src/contest.go",
+			"src/Latest.java",
+			"src/Contest.cs",
+			"src/attest.rb",
+			"src/testing.py",
+		]) {
+			expect({ file, found: checkSecrets(file, content).length }).toEqual({
+				file,
+				found: 1,
+			});
+		}
+	});
+
+	it("skips a value that only refers to a translation key (#744)", () => {
+		const label = '"password": "[%key:common::config_flow::data::password%]"';
+		expect(checkSecrets("strings.json", label)).toHaveLength(0);
+		// Brackets alone, or a reference with more text, may still be a secret.
+		for (const line of [
+			'"password": "[hunter2]"',
+			'"password": "[%key:a::b%]hunter2"',
+		]) {
+			expect(checkSecrets("strings.json", line)).toHaveLength(1);
+		}
 	});
 
 	it("ignores obvious test fixture values (#85)", () => {
@@ -712,5 +766,119 @@ describe("runBuiltinChecks on non-code data files", () => {
 				rules: ["hardcoded-secret"],
 			});
 		}
+	});
+});
+
+// ─── checkClarificationMarkers ───────────────────────────────────────────
+
+describe("checkClarificationMarkers (#731)", () => {
+	const SPEC = ".maina/features/001-login/spec.md";
+
+	it("warns on a marker that carries no question", () => {
+		const findings = checkClarificationMarkers(
+			SPEC,
+			"# Spec\n\n- [NEEDS CLARIFICATION]\n- [NEEDS CLARIFICATION: ]\n[NEEDS CLARIFICATION] Describe the context.\n",
+		);
+		expect(findings.map((f) => f.line)).toEqual([3, 4, 5]);
+		expect(findings[0]).toMatchObject({
+			tool: "builtin",
+			file: SPEC,
+			severity: "warning",
+			ruleId: "clarification-without-question",
+		});
+	});
+
+	it("accepts a marker with a question, also one that wraps", () => {
+		expect(
+			checkClarificationMarkers(
+				SPEC,
+				"[NEEDS CLARIFICATION: SSO or password?]\n- [NEEDS CLARIFICATION:\n  which region?]\n",
+			),
+		).toEqual([]);
+	});
+
+	it("ignores markers quoted as code", () => {
+		expect(
+			checkClarificationMarkers(
+				SPEC,
+				"Write `[NEEDS CLARIFICATION]` when unsure.\n\n```md\n[NEEDS CLARIFICATION]\n```\n",
+			),
+		).toEqual([]);
+	});
+
+	it("covers feature docs and ADRs only", () => {
+		const flagged = (path: string) =>
+			runBuiltinChecks(path, "[NEEDS CLARIFICATION]\n").length > 0;
+		expect(flagged(SPEC)).toBe(true);
+		expect(flagged(".maina\\features\\001-login\\plan.md")).toBe(true);
+		expect(flagged("./adr/0001-choice.md")).toBe(true);
+		expect(flagged("README.md")).toBe(false);
+		expect(flagged("packages/docs/adr/0001-choice.md")).toBe(false);
+		expect(flagged(".maina/features/001-login/data.json")).toBe(false);
+	});
+});
+
+// ─── checkHomeFolder ─────────────────────────────────────────────────────
+
+describe("checkHomeFolder (#730)", () => {
+	const HOME = "/Users/ada";
+	const lines = (content: string, home: string | undefined = HOME) =>
+		checkHomeFolder("docs/a.md", content, home).map((f) => f.line);
+
+	it("warns on the author's own home folder, without repeating it", () => {
+		const [finding] = checkHomeFolder(
+			"docs/a.md",
+			"# Setup\ncd /Users/ada/code/maina\n",
+			HOME,
+		);
+		expect(finding).toMatchObject({
+			tool: "builtin",
+			line: 2,
+			severity: "warning",
+			ruleId: "own-home-folder",
+		});
+		expect(finding?.message).not.toContain("ada");
+	});
+
+	it("matches quoted, bare and file:// forms", () => {
+		expect(
+			lines(
+				'"/Users/ada"\nfile:///Users/ada/a.ts\nHOME=/Users/ada\n/Users/ada.',
+			),
+		).toEqual([1, 2, 3, 4]);
+	});
+
+	it("ignores other people's folders and longer names", () => {
+		expect(
+			lines(
+				"/Users/name/a\n/Users/adam/a\n/Users/ada-old\n/Users/ada.bak\n/mnt/Users/ada\nhttps://x.dev/Users/ada\n",
+			),
+		).toEqual([]);
+	});
+
+	it("matches Windows folders, escaped or with forward slashes", () => {
+		const home = "C:\\Users\\Ada";
+		expect(
+			lines(
+				'C:\\Users\\Ada\\code\n"C:\\\\Users\\\\Ada\\\\code"\nc:/users/ada/code\nC:\\Users\\Adam\n',
+				home,
+			),
+		).toEqual([1, 2, 3]);
+	});
+
+	it("skips a home folder that names nobody", () => {
+		expect(lines("/root/a\n/\n", "/root")).toEqual([]);
+		expect(lines("/a\n", "/")).toEqual([]);
+		expect(checkHomeFolder("a.md", "/Users/ada", undefined)).toEqual([]);
+	});
+
+	it("runs on code and on data files, only when a home is given", () => {
+		const rules = (path: string, home?: string) =>
+			runBuiltinChecks(path, 'x = "/Users/ada/a"\n', { home }).map(
+				(f) => f.ruleId,
+			);
+		expect(rules("a.py", HOME)).toContain("own-home-folder");
+		expect(rules("a.json", HOME)).toContain("own-home-folder");
+		expect(rules("a.json")).not.toContain("own-home-folder");
 	});
 });

@@ -262,6 +262,17 @@ describe("fromClaude", () => {
 		expect(fromClaude(pre("Task", { prompt: "x" })).type).toBe("ignored");
 	});
 
+	test("auto mode is recorded as auto (#717)", () => {
+		expect(
+			gateOf(
+				fromClaude({
+					...pre("Bash", { command: "ls" }),
+					permission_mode: "auto",
+				}),
+			).input.permissionMode,
+		).toBe("auto");
+	});
+
 	test("unknown permission modes normalise to unknown", () => {
 		expect(
 			gateOf(

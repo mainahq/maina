@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createFakeEnv } from "../../ports/testing";
+import { createFakeEnv, createFakeGit } from "../../ports/testing";
+import type { Finding } from "../../verify/diff-filter";
 import type { PipelineResult } from "../../verify/pipeline";
 import { buildReceipt, receiptSummary } from "../build";
 import { renderReceiptHtml } from "../render";
@@ -166,6 +167,15 @@ describe("buildReceipt", () => {
 	});
 
 	test("conforms to the pinned published v1.json schema even when pipeline includes triage metadata (#747)", async () => {
+		const finding: Finding = {
+			tool: "semgrep",
+			severity: "warning",
+			file: "src/foo.ts",
+			line: 12,
+			message: "Check input",
+			ruleId: "ts.rule",
+			realProbability: 0.87,
+		};
 		const pipeline = stubPipeline({
 			passed: false,
 			triage: {
@@ -178,19 +188,10 @@ describe("buildReceipt", () => {
 					tool: "semgrep",
 					skipped: false,
 					duration: 25,
-					findings: [
-						{
-							tool: "semgrep",
-							severity: "warning",
-							file: "src/foo.ts",
-							line: 12,
-							message: "Check input",
-							ruleId: "ts.rule",
-							realProbability: 0.87,
-						},
-					],
+					findings: [finding],
 				},
 			],
+			findings: [finding],
 		});
 		const result = await buildReceipt({
 			prTitle: "schema conformance PR",
@@ -204,6 +205,7 @@ describe("buildReceipt", () => {
 		if (!result.ok) return;
 
 		expect("triage" in result.data).toBe(false);
+		expect(result.data.checks[0]?.findings).toHaveLength(1);
 		expect(
 			"realProbability" in (result.data.checks[0]?.findings[0] ?? {}),
 		).toBe(false);
@@ -228,24 +230,24 @@ describe("buildReceipt", () => {
 	});
 
 	test("failed tool findings mark the check failed", async () => {
+		const finding: Finding = {
+			tool: "semgrep",
+			file: "src/a.ts",
+			line: 10,
+			message: "dangerous pattern",
+			severity: "error",
+		};
 		const pipeline = stubPipeline({
 			passed: false,
 			tools: [
 				{
 					tool: "semgrep",
-					findings: [
-						{
-							tool: "semgrep",
-							file: "src/a.ts",
-							line: 10,
-							message: "dangerous pattern",
-							severity: "error",
-						},
-					],
+					findings: [finding],
 					skipped: false,
 					duration: 100,
 				},
 			],
+			findings: [finding],
 		});
 		const result = await buildReceipt({
 			prTitle: "failing PR",
@@ -259,6 +261,139 @@ describe("buildReceipt", () => {
 		if (!result.ok) return;
 		expect(result.data.checks[0]?.status).toBe("failed");
 		expect(result.data.status).toBe("failed");
+	});
+
+	describe("only the change's findings (#729)", () => {
+		const ROOT = "/Users/someone/repo";
+		const finding = (tool: string, file: string, line: number): Finding => ({
+			tool,
+			file,
+			line,
+			message: `${tool} problem in ${file}`,
+			severity: "error",
+		});
+		const report = (tool: string, findings: Finding[]) => ({
+			tool,
+			findings,
+			skipped: false,
+			duration: 1,
+		});
+		const receiptFor = async (pipeline: PipelineResult, cwd = ROOT) => {
+			const result = await buildReceipt({
+				prTitle: "scoped PR",
+				pipeline,
+				constitutionHash: "a".repeat(64),
+				promptsHash: "b".repeat(64),
+				cwd,
+				env: createFakeEnv(),
+				git: createFakeGit(),
+			});
+			if (!result.ok) throw new Error(result.message);
+			return result.data;
+		};
+
+		test("a failed receipt leaves out findings the diff filter hid", async () => {
+			const shown = finding("typecheck", "src/a.ts", 1);
+			const receipt = await receiptFor(
+				stubPipeline({
+					status: "failed",
+					passed: false,
+					tools: [
+						report("typecheck", [shown, finding("typecheck", "src/b.ts", 9)]),
+						report("wiki-lint", [
+							finding("wiki-lint", `${ROOT}/src/old.ts`, 0),
+						]),
+					],
+					findings: [shown],
+					hiddenCount: 2,
+				}),
+			);
+			expect(receipt.status).toBe("failed");
+			expect(receipt.checks.flatMap((c) => c.findings)).toEqual([
+				{
+					severity: "error",
+					file: "src/a.ts",
+					line: 1,
+					message: "typecheck: typecheck problem in src/a.ts",
+				},
+			]);
+		});
+
+		test("an old error off the changed lines does not fail its check", async () => {
+			const receipt = await receiptFor(
+				stubPipeline({
+					tools: [report("semgrep", [finding("semgrep", "src/old.ts", 4)])],
+					hiddenCount: 1,
+				}),
+			);
+			expect(receipt.status).toBe("passed");
+			expect(receipt.checks[0]?.status).toBe("passed");
+			expect(receipt.checks[0]?.findings).toEqual([]);
+		});
+
+		test("paths under the repo root are written relative to it", async () => {
+			const semgrep = finding("semgrep", `${ROOT}/src/a.ts`, 1);
+			const mapped = await receiptFor(
+				stubPipeline({
+					status: "failed",
+					passed: false,
+					tools: [report("semgrep", [semgrep])],
+					findings: [semgrep],
+				}),
+			);
+			const wiki = finding("wiki-lint", `${ROOT}/src/a.ts`, 0);
+			const internal = await receiptFor(
+				stubPipeline({
+					status: "failed",
+					passed: false,
+					tools: [report("wiki-lint", [wiki])],
+					findings: [wiki],
+				}),
+			);
+			const syntax = await receiptFor(
+				stubPipeline({
+					status: "failed",
+					passed: false,
+					syntaxPassed: false,
+					syntaxErrors: [
+						{
+							file: `${ROOT}/src/a.ts`,
+							line: 1,
+							column: 1,
+							message: "Unexpected token",
+							severity: "error",
+						},
+					],
+					tools: [],
+				}),
+			);
+			for (const receipt of [mapped, internal, syntax]) {
+				expect(receipt.checks.flatMap((c) => c.findings)[0]?.file).toBe(
+					"src/a.ts",
+				);
+				expect(JSON.stringify(receipt)).not.toContain(ROOT);
+			}
+		});
+
+		test("only whole paths under the root are shortened in a message", async () => {
+			const messageFor = async (message: string, cwd: string) => {
+				const f = { ...finding("semgrep", "src/a.ts", 1), message };
+				const receipt = await receiptFor(
+					stubPipeline({ tools: [report("semgrep", [f])], findings: [f] }),
+					cwd,
+				);
+				return receipt.checks[0]?.findings[0]?.message;
+			};
+			expect(
+				await messageFor('see "/app/src/b.ts" and src/app/c.ts', "/app"),
+			).toBe('see "src/b.ts" and src/app/c.ts');
+			expect(await messageFor("/app.v1/x and /appXv1/y", "/app.v1")).toBe(
+				"x and /appXv1/y",
+			);
+			expect(await messageFor("use a / b, not a/b", "/")).toBe(
+				"use a / b, not a/b",
+			);
+		});
 	});
 
 	test("skipped tools produce a skipped check", async () => {

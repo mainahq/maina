@@ -63,11 +63,12 @@ export type ClaudeHookOutput = Readonly<{
 
 const HOST = "claude-code";
 
-/** Claude Code's permission modes, in core's spelling. */
+/** Claude Code's permission modes, in core's spelling. `dontAsk` has none. */
 const PERMISSION_MODES: Readonly<Record<string, PermissionMode>> = {
 	default: "default",
 	plan: "plan",
 	acceptEdits: "accept_edits",
+	auto: "auto",
 	bypassPermissions: "bypass",
 };
 

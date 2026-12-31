@@ -742,6 +742,7 @@ describe("diff.sensitive: the caller and its state (#585)", () => {
 // ── Receipt ─────────────────────────────────────────────────────────────────
 
 function stubPipeline(overrides: Partial<PipelineResult> = {}): PipelineResult {
+	const shown = { ...finding(), realProbability: 0.123456 };
 	return {
 		status: "passed",
 		passed: true,
@@ -750,12 +751,12 @@ function stubPipeline(overrides: Partial<PipelineResult> = {}): PipelineResult {
 		tools: [
 			{
 				tool: "slop",
-				findings: [{ ...finding(), realProbability: 0.123456 }],
+				findings: [shown],
 				skipped: false,
 				duration: 1,
 			},
 		],
-		findings: [],
+		findings: [shown],
 		hiddenCount: 0,
 		detectedTools: [],
 		duration: 1,

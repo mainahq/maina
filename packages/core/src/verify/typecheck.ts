@@ -7,7 +7,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import type { LanguageId } from "../language/profile";
 import type { ProcessEnv, ProcessPort } from "../ports/process";
 import { systemProcess } from "../process/index";
@@ -20,6 +20,8 @@ export interface TypecheckResult {
 	duration: number;
 	tool: string;
 	skipped: boolean;
+	/** Why a checker that is installed could not check anything. */
+	notice?: string;
 }
 
 /**
@@ -47,7 +49,17 @@ const TYPECHECK_COMMANDS: Record<LanguageId, TypecheckCommand> = {
 	python: {
 		tool: "mypy",
 		command: "mypy",
-		args: ["--no-color-output", "--no-error-summary"],
+		// One `file:line:col: severity: message  [code]` line per finding, whatever
+		// the project's own config says about output.
+		args: [
+			"--no-color-output",
+			"--no-error-summary",
+			"--no-pretty",
+			"--hide-error-context",
+			"--show-column-numbers",
+			"--show-error-codes",
+			"--hide-absolute-path",
+		],
 	},
 	go: {
 		tool: "go-vet",
@@ -112,6 +124,84 @@ export function parseTscOutput(output: string): Finding[] {
 	}
 
 	return findings;
+}
+
+// ─── mypy ─────────────────────────────────────────────────────────────────
+
+const PYTHON_FILE = /\.pyi?$/;
+
+/**
+ * Parse mypy output into Finding[]. Notes are dropped: they explain the error
+ * above them. So is any line without a line number (usage errors, a duplicate
+ * module), which says mypy could not run, not that a file is wrong.
+ *
+ * Format: file:line[:col[:endLine:endCol]]: error: message  [code]
+ */
+function parseMypyOutput(output: string): Finding[] {
+	const findings: Finding[] = [];
+	const pattern =
+		/^(.+?):(\d+)(?::(\d+))?(?::\d+:\d+)?: error: (.+?)(?:\s+\[([a-z][a-z0-9-]*)\])?\r?$/gm;
+	for (const [, file, line, column, message, code] of output.matchAll(
+		pattern,
+	)) {
+		findings.push({
+			tool: "mypy",
+			// Repo-relative paths are forward-slash, matching git diff keys.
+			file: (file ?? "").replaceAll("\\", "/"),
+			line: Number(line),
+			...(column ? { column: Number(column) } : {}),
+			message: message ?? "",
+			severity: "error",
+			...(code ? { ruleId: code } : {}),
+		});
+	}
+	return findings;
+}
+
+/** The line that says why mypy stopped; argparse prints its usage first. */
+function mypyFailureReason(output: string): string {
+	const lines = output.split("\n").map((l) => l.trim());
+	return (
+		lines.find((l) => l.includes("error: ")) ??
+		lines.find((l) => l !== "") ??
+		"no output"
+	);
+}
+
+/**
+ * Check the Python files in scope that still exist. mypy needs its targets
+ * named: without them, and with no `files` setting, it only prints its usage
+ * (#723).
+ */
+async function runMypy(
+	files: readonly string[],
+	cwd: string,
+	command: string,
+	env: SpawnEnv | undefined,
+	processPort: ProcessPort,
+): Promise<Omit<TypecheckResult, "duration" | "tool">> {
+	const targets = files.filter(
+		(f) => PYTHON_FILE.test(f) && existsSync(resolve(cwd, f)),
+	);
+	if (targets.length === 0) return { findings: [], skipped: true };
+
+	const result = await processPort.spawn(
+		[command, ...TYPECHECK_COMMANDS.python.args, "--", ...targets],
+		{ cwd, ...(env ? { env } : {}) },
+	);
+	if (!result.ok) return { findings: [], skipped: true };
+
+	const { exitCode, stdout, stderr } = result.value;
+	const output = `${stdout}\n${stderr}`;
+	const findings = parseMypyOutput(output);
+	if (exitCode !== 0 && findings.length === 0) {
+		return {
+			findings: [],
+			skipped: true,
+			notice: `mypy could not check the changed files: ${mypyFailureReason(output)}`,
+		};
+	}
+	return { findings, skipped: false };
 }
 
 // ─── Workspace projects (#374) ───────────────────────────────────────────
@@ -254,6 +344,10 @@ export async function runTypecheck(
 	// checker inherits the parent environment and relies on its no-colour
 	// flags (piped output is not a TTY either).
 	const env = withNoColor(options?.env);
+	if (language === "python") {
+		const run = await runMypy(files, cwd, command, env, processPort);
+		return { ...run, duration: performance.now() - start, tool: cmd.tool };
+	}
 	const result = await processPort.spawn([command, ...cmd.args], {
 		cwd,
 		...(env ? { env } : {}),

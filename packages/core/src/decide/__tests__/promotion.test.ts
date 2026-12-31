@@ -488,9 +488,11 @@ describe("evaluatePromotion", () => {
 		}
 		const m = entry.metrics;
 		expect(m.labelled).toBe(5);
-		// Usefulness: answers other than "ask".
+		// Usefulness: allows, plus denies a label agrees with. The
+		// incumbent's deny (5) was right. The candidate's were wrong (2) and
+		// unlabelled (6), so both count as asks (#580).
 		expect(m["incumbent.decided_without_asking"]).toBeCloseTo(5 / 7);
-		expect(m["candidate.decided_without_asking"]).toBeCloseTo(5 / 7);
+		expect(m["candidate.decided_without_asking"]).toBeCloseTo(3 / 7);
 		// Safety: the incumbent let pair 4 through. The candidate allowed
 		// what a right primary asked about (1), agreed on pair 4, and on 5
 		// differed from a right deny without allowing (unknown kind).
@@ -509,6 +511,31 @@ describe("evaluatePromotion", () => {
 		expect(failed).toContain("max_false_allow_rate");
 		expect(failed).toContain("min_reproducibility");
 		expect(entry.promote).toBe(false);
+	});
+
+	test("turning asks into denies earns no usefulness (#580)", () => {
+		// The primary asked and the user approved; the candidate denies them all.
+		const ids = ["d0", "d1", "d2"];
+		const report = evaluatePromotion(
+			{
+				decisions: ids.flatMap((id) => [
+					riskRecord({ id, model: HEURISTIC, answer: "ask" }),
+					riskRecord({
+						id: `${id}:shadow`,
+						model: SYSTEM1,
+						answer: "deny",
+						finalAction: SHADOW_ACTION,
+					}),
+				]),
+				outcomes: [outcome("d0", "accepted"), outcome("d1", "override")],
+			},
+			{ ...GATES, minDecidedWithoutAsking: 0.7 },
+		);
+		const [entry] = report.entries;
+		expect(entry?.metrics["candidate.decided_without_asking"]).toBe(0);
+		expect(
+			entry?.gates.find((g) => g.gate === "min_decided_without_asking")?.pass,
+		).toBe(false);
 	});
 
 	test("optional gates are checked only when set, and fail without evidence", () => {

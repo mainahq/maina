@@ -89,7 +89,7 @@ exports[`landing copy matches the reviewed snapshot 1`] = `
     },
     "eyebrow": "The bar we hold ourselves to",
     "lede": "A decision layer is only useful if you can check it. These are the gates the model must pass before it decides anything on its own.",
-    "note": "Launch targets, not results. The public benchmark against Claude Code auto mode and Codex Auto-review ships with v1, with its method and data, whatever it shows.",
+    "note": "Launch targets, not results. The public benchmark against Claude Code auto mode and Codex Auto-review ships with v1.1, with its method and data, whatever it shows.",
     "stats": [
       {
         "label": "Per decision at the 95th percentile, on your laptop.",
