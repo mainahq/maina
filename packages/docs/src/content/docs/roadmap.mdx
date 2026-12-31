@@ -155,6 +155,7 @@ What is released, and what the next release brings. The next release is read fro
 - Clarify the `maina setup` cloud confirmation prompt so it describes sending a repo summary and hashed device ID instead of calling it anonymized. _(@mainahq/cli)_
 - The packaged skills now match what the tools do. _(@mainahq/skills)_
 - Use the temporary staged worktree whenever any tracked file has unstaged edits or untracked files are present, and skip non-`node_modules` symlinked directories when linking workspace dependencies. _(@mainahq/cli)_
+- Re-point workspace package symlinks inside temporary staged `node_modules` to the staged workspace copy instead of the working tree. _(@mainahq/cli)_
 - Add golden fixtures that pin the current output of every heuristic decision site (plan checklist, cross-artifact analyzer, spec quality, two-stage review, external-review categorisation, false-positive preferences, slop detector, AI output validation, wiki consult, relevance scoring, model tiers). _(@mainahq/core)_
 - Export the gate verdict catalog (`VERDICTS`, `Verdict`) from the package root, so the resident runtime (#297) validates `allow | ask | deny` against the same list as the policy schema instead of redefining it. _(@mainahq/core)_
 - MCP error isolation and real version (FR-MCP-5): a tool whose capability throws (or rejects) now answers with a structured `{ data: null, error: { kind: "failed", message }, meta }` result instead of an unstructured SDK error, and the server keeps serving the next call. _(@mainahq/mcp)_
