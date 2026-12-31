@@ -236,8 +236,36 @@ describe("encryption at rest", () => {
 		const outbox = box.open();
 		for (let i = 0; i < 3; i++) must(outbox.enqueue(decision()));
 		corruptLine(box.path, 1); // the floor
+		corruptLine(box.path, 4); // seq 3, with no event after it
 		const [gap] = box.open().status().gaps;
-		expect(gap).toMatchObject({ ranges: [], reason: "corrupt", count: 1 });
+		expect(gap).toMatchObject({ ranges: [], reason: "corrupt", count: 2 });
+	});
+
+	test("a corrupted floor never passes for lost events, however far it reached", () => {
+		for (const nextExpectedSeq of [3, 2 ** 40]) {
+			const box = setup({ deviceId: `dev_${nextExpectedSeq}` });
+			rmSync(box.path, { force: true });
+			const outbox = box.open();
+			must(outbox.enqueue(decision()));
+			must(
+				outbox.settle(
+					{
+						v: 1,
+						accepted: 1,
+						duplicates: 0,
+						rejected: [],
+						nextExpectedSeq,
+						gaps: [],
+					},
+					[1],
+				),
+			);
+			expect(must(outbox.enqueue(decision())).seq).toBe(nextExpectedSeq);
+			corruptLine(box.path, 4); // floor, seq 1, delivered, the raised floor
+			const again = box.open();
+			expect(again.status().gaps).toMatchObject([{ ranges: [], count: 1 }]);
+			expect(must(again.enqueue(decision())).seq).toBe(nextExpectedSeq + 1);
+		}
 	});
 
 	test("a delivered event on a corrupted line is not reported as missing", () => {

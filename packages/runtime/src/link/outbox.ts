@@ -131,7 +131,13 @@ export type Outbox = Readonly<{
 // ── Journal records (the plaintext inside each sealed line) ────────────────
 
 type JournalRecord =
-	| Readonly<{ r: "event"; event: LinkEvent; queuedAt: number }>
+	| Readonly<{
+			r: "event";
+			event: LinkEvent;
+			queuedAt: number;
+			/** Every seq past this one and before the event's was queued too. */
+			after?: number;
+	  }>
 	| Readonly<{ r: "delivered"; ranges: readonly SeqRange[] }>
 	| Readonly<{ r: "gap"; gap: GapMarker }>
 	| Readonly<{ r: "floor"; seq: number }>;
@@ -170,6 +176,8 @@ function headerLine(deviceId: string): string {
 type Loaded = {
 	entries: Entry[];
 	lastSeq: number;
+	/** The last floor written: past it, seqs were queued one by one. */
+	floor: number;
 	gaps: GapMarker[];
 	lines: number;
 	/** A torn or unreadable line was skipped: rewrite before appending. */
@@ -183,17 +191,24 @@ function unreadable(
 	return { ok: false, error: { kind: "outbox_unreadable", reason, message } };
 }
 
-/** The seqs in `(from, to]` that `known` does not hold. */
-function absent(
-	from: number,
-	to: number,
-	known: ReadonlySet<number>,
-): readonly number[] {
-	const out: number[] = [];
-	for (let seq = from + 1; seq <= to; seq++) {
-		if (!known.has(seq)) out.push(seq);
+/**
+ * The seqs that were queued but whose lines are gone, going by the `after`
+ * of the events that are left; null when they are more than `lines`, which
+ * no lost line explains.
+ */
+function lostSeqs(
+	events: readonly Readonly<{ seq: number; after: number }>[],
+	lines: number,
+): readonly number[] | null {
+	const lost: number[] = [];
+	let previous = 0;
+	for (const { seq, after } of events.toSorted((a, b) => a.seq - b.seq)) {
+		const from = Math.max(previous, after) + 1;
+		if (lost.length + seq - from > lines) return null;
+		for (let missing = from; missing < seq; missing++) lost.push(missing);
+		previous = seq;
 	}
-	return out;
+	return lost;
 }
 
 const within = (seq: number, ranges: readonly SeqRange[]): boolean =>
@@ -227,19 +242,16 @@ function load(
 	const state: Loaded = {
 		entries: [],
 		lastSeq: 0,
+		floor: 0,
 		gaps: [],
 		lines: 0,
 		damaged: !text.endsWith("\n"),
 	};
 	let sealed = 0;
 	let opened = 0;
-	// What a dropped line held. Events are queued with consecutive seqs, so
-	// past a floor one that no record names was on a line now lost.
 	let corrupt = 0;
-	let floor: number | null = null;
-	const events = new Set<number>();
+	const events: { seq: number; after: number }[] = [];
 	const settled: SeqRange[] = [];
-	const unnamed: number[] = [];
 	for (const [i, line] of lines.slice(1).entries()) {
 		if (line === "") continue;
 		sealed++;
@@ -260,7 +272,12 @@ function load(
 					bytes: line.length + 1,
 				});
 				state.lastSeq = Math.max(state.lastSeq, record.event.seq);
-				events.add(record.event.seq);
+				state.floor = Math.max(state.floor, record.after ?? 0);
+				events.push({
+					seq: record.event.seq,
+					// A rewritten event, or an older version's, says nothing.
+					after: record.after ?? record.event.seq - 1,
+				});
 				break;
 			case "delivered":
 				state.entries = removeRanges(state.entries, record.ranges);
@@ -272,11 +289,8 @@ function load(
 				state.gaps.push(record.gap);
 				break;
 			case "floor":
-				if (floor !== null) {
-					unnamed.push(...absent(floor, state.lastSeq, events));
-				}
 				state.lastSeq = Math.max(state.lastSeq, record.seq);
-				floor = state.lastSeq;
+				state.floor = Math.max(state.floor, record.seq);
 				break;
 			default: {
 				// A record kind this version does not know: rewritten away.
@@ -289,12 +303,9 @@ function load(
 		return unreadable("wrong_key", "no record opens under this device key");
 	}
 	if (corrupt > 0) {
-		if (floor !== null) unnamed.push(...absent(floor, state.lastSeq, events));
-		const lost = unnamed.filter((seq) => !within(seq, settled));
+		const lost = lostSeqs(events, corrupt) ?? [];
 		state.gaps.push({
-			// A line holds one event at most: more seqs than lines means a floor
-			// was lost, and then none of them is certain.
-			ranges: lost.length > corrupt ? [] : toRanges(lost),
+			ranges: toRanges(lost.filter((seq) => !within(seq, settled))),
 			reason: "corrupt",
 			count: corrupt,
 			types: {},
@@ -324,6 +335,7 @@ export function openOutbox(
 	let state: Loaded = {
 		entries: [],
 		lastSeq: 0,
+		floor: 0,
 		gaps: [],
 		lines: 0,
 		damaged: true,
@@ -354,6 +366,7 @@ export function openOutbox(
 			value: {
 				...next,
 				entries,
+				floor: next.lastSeq,
 				lines: lines.length - 1,
 				damaged: false,
 			},
@@ -433,6 +446,7 @@ export function openOutbox(
 					r: "event",
 					event: event.value,
 					queuedAt: now.getTime(),
+					after: state.floor,
 				});
 			} catch (e) {
 				return { ok: false, error: cryptoFailure(e) };
@@ -487,14 +501,14 @@ export function openOutbox(
 				records.push(sealRecord({ r: "gap", gap }));
 			}
 			const lastSeq = Math.max(state.lastSeq, r.floor);
-			if (lastSeq > state.lastSeq) {
-				records.push(sealRecord({ r: "floor", seq: lastSeq }));
-			}
+			const raised = lastSeq > state.lastSeq;
+			if (raised) records.push(sealRecord({ r: "floor", seq: lastSeq }));
 			const leaving = new Set([...r.delivered, ...r.rejected]);
 			const next: Loaded = {
 				...state,
 				entries: state.entries.filter((e) => !leaving.has(e.event.seq)),
 				lastSeq,
+				floor: raised ? lastSeq : state.floor,
 				gaps: keepMarkers([...state.gaps, ...markers]),
 			};
 			const committed = commit(next, records);
