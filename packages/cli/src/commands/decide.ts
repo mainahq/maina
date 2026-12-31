@@ -1,7 +1,8 @@
 /**
  * `maina decide --type <t> [--json]` (FR-SPEC-7): answers one decision
- * through core's `decide`, with the policy the gate uses (defaults < user
- * `~/.maina/policy.json` < repo `.maina/policy.json`), so a workflow that is
+ * through core's `decide`, with the policy the gate uses (defaults < the
+ * org's managed policy on an enrolled machine < user `~/.maina/policy.json` <
+ * repo `.maina/policy.json`), so a workflow that is
  * not an agent host, such as a Spec Kit workflow `shell` step, can route on
  * a Maina verdict.
  *
@@ -41,6 +42,10 @@ import {
 	type Question,
 	readUserPolicy,
 } from "@mainahq/core";
+import {
+	type ManagedReader,
+	systemManagedLayer,
+} from "@mainahq/runtime/src/managed-system";
 import { Command } from "commander";
 import { processEnv } from "../env";
 import { EXIT_CONFIG_ERROR, EXIT_PASSED, EXIT_TOOL_FAILURE } from "../json";
@@ -66,6 +71,8 @@ type DecideDeps = Readonly<{
 	clock: ClockPort;
 	/** The repository root for `cwd`, or `""` outside a repository. */
 	repoRoot: (cwd: string) => Promise<string>;
+	/** The org's managed policy for `home`; none when omitted. */
+	managed?: (home: string) => ReturnType<ManagedReader>;
 	/** The backends that answer; core's defaults when omitted. */
 	backends?: BackendRegistry;
 }>;
@@ -104,10 +111,13 @@ type Parsed<T> =
 	| Readonly<{ ok: true; value: T }>
 	| Readonly<{ ok: false; error: CommandError }>;
 
+const NOT_MANAGED = { ok: true, value: undefined } as const;
+
 const defaultDeps: DecideDeps = {
 	fs: nodeFs,
 	clock: { now: () => Date.now() },
 	repoRoot: (cwd) => getRepoRoot(cwd),
+	managed: (home) => systemManagedLayer(home)(),
 };
 
 // ── Input parsing ───────────────────────────────────────────────────────────
@@ -332,13 +342,16 @@ export async function decideAction(
 			: { ok: true as const, value: input.value.questions };
 	if (!questions.ok) return failed(type, questions.error, EXIT_CONFIG_ERROR);
 
-	// The gate's layering: defaults < user < repo. An unreadable or invalid
-	// layer is an error, never a silent default.
+	// The gate's layering: defaults < managed < user < repo. An unreadable or
+	// invalid layer is an error, never a silent default.
 	const root = (await deps.repoRoot(options.cwd)) || options.cwd;
+	const managed = deps.managed?.(options.home) ?? NOT_MANAGED;
 	const user = await readUserPolicy({ fs: deps.fs }, options.home);
-	const policy = user.ok
-		? await loadPolicy({ fs: deps.fs }, root, user.value)
-		: user;
+	const policy = !managed.ok
+		? managed
+		: user.ok
+			? await loadPolicy({ fs: deps.fs }, root, user.value, managed.value)
+			: user;
 	if (!policy.ok) {
 		return failed(
 			type,

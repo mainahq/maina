@@ -25,8 +25,6 @@ import {
 	loadLogSalt,
 	loadPolicy,
 	loadShellParser,
-	type ManagedLayer,
-	type PolicyError,
 	type Result,
 	readPushConfig,
 	readUserPolicy,
@@ -41,9 +39,9 @@ import {
 } from "./gate";
 import { createRemoteApprovals, LOCAL_ROUTE } from "./link/approvals";
 import { nodeLinkCrypto } from "./link/keys";
-import { managedLayerReader } from "./link/policy-sync";
 import type { EventSink } from "./link/producers/emit";
 import { fileLinkStore, linkDir } from "./link/store";
+import { type ManagedReader, systemManagedLayer } from "./managed-system";
 import { checkedOutBranch, gitProbe, resolveRoot } from "./root";
 import type { ShadowRunner } from "./shadow";
 import type { InferencePort } from "./system1";
@@ -87,20 +85,6 @@ type SystemOptions = Readonly<{
 	/** Where `approval.requested` and `approval.resolved` go: the uplink. */
 	approvalEvents?: EventSink;
 }>;
-
-type ManagedReader = () => Result<
-	ManagedLayer | undefined,
-	readonly PolicyError[]
->;
-
-/** The held bundle under the Link directory for `home` (`MAINA_LINK_DIR` wins). */
-function systemManagedLayer(home: string): ManagedReader {
-	return managedLayerReader({
-		store: fileLinkStore(linkDir(processEnv, home)),
-		crypto: nodeLinkCrypto,
-		clock: () => new Date(),
-	});
-}
 
 /**
  * Remote approvals over the enrolled device in the Link directory for

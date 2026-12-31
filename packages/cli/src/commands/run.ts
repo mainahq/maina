@@ -64,14 +64,12 @@ import {
 } from "@mainahq/harness/src/sessions/worktree";
 import { resolveWorker } from "@mainahq/harness/src/workers/registry";
 import { startLoop } from "@mainahq/runtime/src/lifecycle";
-import { nodeLinkCrypto } from "@mainahq/runtime/src/link/keys";
-import { readManagedLayer } from "@mainahq/runtime/src/link/policy-sync";
-import { fileLinkStore, linkDir } from "@mainahq/runtime/src/link/store";
 import {
 	linkEnrolled,
 	systemRemoteControl,
 	systemRunEventClient,
 } from "@mainahq/runtime/src/link-system";
+import { systemManagedLayer } from "@mainahq/runtime/src/managed-system";
 import { Command } from "commander";
 import { processEnv } from "../env";
 import { nodeFs } from "../ports";
@@ -501,11 +499,7 @@ export async function loadRunPolicy(
 	root: string,
 ): Promise<Result<Policy, readonly PolicyError[]>> {
 	const home = homedir();
-	const managed = readManagedLayer({
-		store: fileLinkStore(linkDir(processEnv, home)),
-		crypto: nodeLinkCrypto,
-		clock: () => new Date(),
-	});
+	const managed = systemManagedLayer(home)();
 	if (!managed.ok) return managed;
 	const user = await readUserPolicy({ fs: nodeFs }, home);
 	if (!user.ok) return user;
