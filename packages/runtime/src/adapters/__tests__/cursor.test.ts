@@ -78,6 +78,98 @@ const META = {
 	permissionMode: "unknown",
 };
 
+// ── fromCursor: Windows paths ─────────────────────────────────────────────
+
+describe("fromCursor on Windows", () => {
+	// Cursor 3.37.9 on Windows sends its roots as `/c:/...`, which Windows
+	// reads as a folder named `c:` on the current drive.
+	const ROOT = "/c:/Users/Jane Doe/project";
+	const PATH = "C:/Users/Jane Doe/project";
+	const from = (
+		name: string,
+		event: string,
+		extra: Readonly<Record<string, unknown>>,
+		platform: NodeJS.Platform = "win32",
+	): CursorEvent =>
+		fromCursor(
+			event,
+			{ ...payload(name), workspace_roots: [ROOT], ...extra },
+			platform,
+		);
+
+	test("the workspace root becomes a Windows path", () => {
+		for (const cwd of ["", undefined]) {
+			expect(
+				from("before-shell-execution.input.json", "beforeShellExecution", {
+					cwd,
+				}),
+			).toMatchObject({ type: "gate", event: { cwd: PATH } });
+		}
+		expect(from("session-start.input.json", "sessionStart", {})).toMatchObject({
+			type: "session",
+			event: { cwd: PATH },
+		});
+	});
+
+	test("so do the event's own directory and its files", () => {
+		expect(
+			from("before-shell-execution.input.json", "beforeShellExecution", {
+				cwd: `${ROOT}/src`,
+			}),
+		).toMatchObject({ event: { cwd: `${PATH}/src` } });
+		expect(
+			from("after-file-edit.input.json", "afterFileEdit", {
+				file_path: `${ROOT}/a.ts`,
+			}),
+		).toMatchObject({ event: { input: { action: { path: `${PATH}/a.ts` } } } });
+		for (const field of ["file_path", "path"]) {
+			expect(
+				from("pre-tool-use.write.input.json", "preToolUse", {
+					cwd: ROOT,
+					tool_input: { [field]: `${ROOT}/a.ts`, content: ROOT },
+				}),
+			).toMatchObject({
+				event: { cwd: PATH, input: { path: `${PATH}/a.ts`, content: ROOT } },
+			});
+		}
+	});
+
+	test("Windows paths and the command itself stay as they are", () => {
+		const cwd = "C:\\Users\\Jane Doe\\project";
+		expect(
+			from("before-shell-execution.input.json", "beforeShellExecution", {
+				cwd,
+				command: `ls ${ROOT}`,
+			}),
+		).toMatchObject({ event: { cwd, input: { command: `ls ${ROOT}` } } });
+	});
+
+	test("an MCP tool's arguments stay as they are, in either form", () => {
+		const args = { path: "/c:/remote/report.txt" };
+		const inputOf = (tool_input: unknown): unknown => {
+			const event = from(
+				"before-mcp-execution.stdio.input.json",
+				"beforeMCPExecution",
+				{ tool_input },
+			);
+			return event.type === "gate" ? event.event : event;
+		};
+		expect(inputOf(args)).toEqual(inputOf(JSON.stringify(args)));
+		expect(JSON.stringify(inputOf(args))).toContain(args.path);
+	});
+
+	test("on macOS and Linux `/c:/` is a real folder and is kept", () => {
+		expect(
+			from(
+				"before-shell-execution.input.json",
+				"beforeShellExecution",
+				{ cwd: ROOT },
+				"linux",
+			),
+		).toMatchObject({ event: { cwd: ROOT } });
+	});
+});
+
 // ── fromCursor: the input fixtures ────────────────────────────────────────
 
 describe("fromCursor", () => {
