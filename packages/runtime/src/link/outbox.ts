@@ -200,10 +200,19 @@ function lostSeqs(
 	events: readonly Readonly<{ seq: number; after: number }>[],
 	lines: number,
 ): readonly number[] | null {
+	const sorted = events.toSorted((a, b) => a.seq - b.seq);
+	// How far back the events from each one on vouch, that one included.
+	const vouched: number[] = [];
+	let reach = Number.POSITIVE_INFINITY;
+	for (const { after } of sorted.toReversed()) {
+		reach = Math.min(reach, after);
+		vouched.push(reach);
+	}
+	vouched.reverse();
 	const lost: number[] = [];
 	let previous = 0;
-	for (const { seq, after } of events.toSorted((a, b) => a.seq - b.seq)) {
-		const from = Math.max(previous, after) + 1;
+	for (const [i, { seq }] of sorted.entries()) {
+		const from = Math.max(previous, vouched[i] ?? seq) + 1;
 		if (lost.length + seq - from > lines) return null;
 		for (let missing = from; missing < seq; missing++) lost.push(missing);
 		previous = seq;

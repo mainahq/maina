@@ -19,6 +19,7 @@ import {
 	openOutbox,
 } from "../outbox";
 import { linkHash } from "../privacy";
+import { outboxKey, seal, unseal } from "../seal";
 import { reconcile, toRanges } from "../sequence";
 import { fileLinkStore } from "../store";
 
@@ -239,6 +240,28 @@ describe("encryption at rest", () => {
 		corruptLine(box.path, 4); // seq 3, with no event after it
 		const [gap] = box.open().status().gaps;
 		expect(gap).toMatchObject({ ranges: [], reason: "corrupt", count: 2 });
+	});
+
+	test("an event queued now vouches for the ones an older version queued before it", () => {
+		const box = setup();
+		const outbox = box.open();
+		for (let i = 0; i < 6; i++) must(outbox.enqueue(decision()));
+		// The first five as the older version wrote them, without `after`.
+		const key = must(outboxKey(box.privateKey, "dev_1"));
+		const lines = readFileSync(box.path, "utf-8").split("\n");
+		const aad = Buffer.from(lines[0] ?? "", "utf-8");
+		for (const n of [2, 3, 4, 5, 6]) {
+			const { after, ...old } = JSON.parse(
+				unseal(key, aad, lines[n] ?? "") ?? "null",
+			);
+			expect(after).toBe(0);
+			lines[n] = seal(key, aad, JSON.stringify(old));
+		}
+		writeFileSync(box.path, lines.join("\n"));
+		corruptLine(box.path, 4); // seq 3
+		expect(box.open().status().gaps).toMatchObject([
+			{ ranges: [[3, 3]], reason: "corrupt", count: 1 },
+		]);
 	});
 
 	test("a corrupted floor never passes for lost events, however far it reached", () => {
