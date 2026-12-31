@@ -539,6 +539,15 @@ type RemoteRunHandle = Readonly<{
 	grantRevision: (grantId: string) => boolean;
 }>;
 
+/** Runs what only shows progress: when it throws, the run goes on. */
+function quietly(show: () => void): void {
+	try {
+		show();
+	} catch {
+		// Nothing is shown.
+	}
+}
+
 /**
  * A run the board can steer: `control` goes to `runWithRevision`, `handle`
  * to the runtime's control channel, which calls it for the run's verified
@@ -590,20 +599,23 @@ export function createRunControl(input: RunControlInput): Readonly<{
 				),
 			);
 			return new Promise<RevisionAnswer>((resolve) => {
-				const waited =
-					waitMs > 0 && grant === undefined
-						? input.onWait?.(waitMs)
-						: undefined;
+				let waited: ReturnType<NonNullable<typeof input.onWait>> | undefined;
 				const settle = (answer: RevisionAnswer): void => {
 					clearTimeout(timer);
-					waited?.(answer.kind);
 					wake = undefined;
 					if (answer.kind !== "stop") answered = true;
 					resolve(answer);
+					quietly(() => waited?.(answer.kind));
 				};
 				const timer = setTimeout(() => settle({ kind: "local" }), waitMs);
 				wake = settle;
-				if (grant !== undefined) settle({ kind: "grant", grantId: grant });
+				if (grant !== undefined) {
+					settle({ kind: "grant", grantId: grant });
+				} else if (waitMs > 0) {
+					quietly(() => {
+						waited = input.onWait?.(waitMs);
+					});
+				}
 			});
 		},
 	};

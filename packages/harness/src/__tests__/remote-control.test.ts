@@ -383,6 +383,25 @@ describe("the revision question (#650)", () => {
 		}
 	});
 
+	test("a progress display that throws never holds the run up", async () => {
+		const broken = (): never => {
+			throw new Error("terminal gone");
+		};
+		for (const onWait of [broken, () => broken]) {
+			const c = createRunControl({
+				runId: RUN_ID,
+				source: "maina-run",
+				agent: "fake",
+				emit: () => {},
+				revisionWaitMs: 60_000,
+				onWait,
+			});
+			const waiting = c.control.awaitRevision();
+			expect(c.handle.grantRevision("grant_1")).toBe(true);
+			expect(await waiting).toEqual({ kind: "grant", grantId: "grant_1" });
+		}
+	});
+
 	test("a review's hash names that review of that run", () => {
 		const hash = reviewHash(RUN_ID, 1, fail("lint"));
 		expect(hash).toMatch(/^sha256:[0-9a-f]{64}$/);
