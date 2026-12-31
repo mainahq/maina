@@ -35,6 +35,7 @@ import {
 	defaultRuntimeDir,
 	ensureEndpointDirs,
 	resolveEndpoint,
+	sweepStaleSocketDirs,
 } from "../registry";
 import { type Runtime, startRuntime } from "../server";
 import {
@@ -854,6 +855,69 @@ describe("socket fallback dir (#641)", () => {
 			expect(await statusOf(endpoint.address, "1.0.0")).not.toBeNull();
 		},
 	);
+
+	posixOnly(
+		"a sweep never removes the socket of a runtime that starts meanwhile (#643)",
+		async () => {
+			const t = temp();
+			const endpoint = deepEndpoint(t);
+			const socketDir = dirname(endpoint.address);
+			mkdirSync(socketDir, { mode: 0o700 });
+			writeFileSync(endpoint.address, "");
+			writeFileSync(
+				`${endpoint.address}.owner`,
+				JSON.stringify({ pid: await deadPid(), at: Date.now() }),
+			);
+			// Another runtime marks and serves right after the sweep has found
+			// the old owner gone, and before the sweep removes the socket.
+			const starter = `
+				const { markSocketOwner } = await import(${JSON.stringify(join(import.meta.dir, "../registry.ts"))});
+				const { writeFileSync } = await import("node:fs");
+				const endpoint = ${JSON.stringify(endpoint)};
+				const marked = markSocketOwner(endpoint, process.pid, Date.now());
+				writeFileSync(endpoint.address, "live");
+				process.exit(marked.ok ? 0 : 1);`;
+			const real = fs.rmSync;
+			let other: Bun.Subprocess | null = null;
+			const spy = spyOn(fs, "rmSync").mockImplementation(((
+				path: fs.PathLike,
+				options?: fs.RmOptions,
+			) => {
+				if (other === null && path === endpoint.address) {
+					other = Bun.spawn([process.execPath, "-e", starter]);
+					Bun.sleepSync(500);
+				}
+				real(path, options);
+			}) as typeof fs.rmSync);
+			try {
+				sweepStaleSocketDirs(endpoint, Date.now());
+			} finally {
+				spy.mockRestore();
+			}
+			expect(await (other as Bun.Subprocess | null)?.exited).toBe(0);
+			expect(readFileSync(endpoint.address, "utf8")).toBe("live");
+			expect(existsSync(`${endpoint.address}.owner`)).toBe(true);
+		},
+	);
+
+	posixOnly("a sweep clears what a crashed sweep left behind", async () => {
+		const t = temp();
+		const endpoint = deepEndpoint(t);
+		const owner = { pid: await deadPid(), at: Date.now() };
+		const held = leftSocketDir(t.dir, "0123456789ab", owner);
+		mkdirSync(join(held, "rt-9.9.9.sock.owner.takeover"));
+		const crashed = leftSocketDir(t.dir, "aaaaaaaaaaaa", owner);
+		mkdirSync(join(crashed, "rt-9.9.9.sock.owner.takeover"));
+		age(join(crashed, "rt-9.9.9.sock.owner.takeover"));
+		// This one had already removed the socket and its owner file.
+		const done = join(t.dir, "maina-bbbbbbbbbbbb");
+		mkdirSync(join(done, "rt-9.9.9.sock.owner.takeover"), { recursive: true });
+		age(join(done, "rt-9.9.9.sock.owner.takeover"));
+		sweepStaleSocketDirs(endpoint, Date.now());
+		expect(existsSync(join(held, "rt-9.9.9.sock"))).toBe(true);
+		expect(existsSync(crashed)).toBe(false);
+		expect(existsSync(done)).toBe(false);
+	});
 });
 
 describe("standalone runtime daemon (ADR 0045)", () => {
