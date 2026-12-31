@@ -70,9 +70,12 @@ export function handOver(
 }
 
 function relaySignals(child: ChildProcess): void {
-	// Ctrl-C reaches the child by itself, from the terminal. Stay alive until
-	// it has finished, so its exit code is the one the caller sees.
-	process.on("SIGINT", () => {});
+	// Listening keeps this process alive until the child has finished, so the
+	// caller sees the child's exit. On Windows, Ctrl-C reaches the child by
+	// itself and a relayed signal would kill it outright.
+	process.on("SIGINT", () => {
+		if (process.platform !== "win32") child.kill("SIGINT");
+	});
 	process.on("SIGTERM", () => child.kill("SIGTERM"));
 	process.on("SIGHUP", () => child.kill("SIGHUP"));
 }
