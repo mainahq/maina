@@ -1,5 +1,28 @@
 # @mainahq/cli
 
+## 2.0.0-next.1
+
+### Patch Changes
+
+- d5ad89b: On Windows, the Cursor hooks find the repository again. Cursor sends the workspace as `/c:/Users/...`, which maina took for a folder outside any repository, so it asked about every action and logged none.
+- 3a519d9: Record Claude Code's auto mode as `auto` in the decision log instead of `unknown` (fixes #717). No verdict changes: the rules ignore the permission mode.
+- 1af0592: `maina commit` and `maina verify --staged` no longer hand deleted files to the checks, so a deletion is not listed as "No such file or directory" ahead of the real problem. A commit that only deletes files still goes through, reported as skipped and without a `Verified-by` trailer.
+- bde93dd: Re-point workspace package symlinks inside temporary staged `node_modules` to the staged workspace copy instead of the working tree.
+- 09d1dff: On Windows, `maina mcp add` and `maina setup` write MCP entries that Cursor can start when a folder in the path has a space, such as `C:\Users\Jane Doe`. Such folders are written by their short Windows name (`JANEDO~1`), which every host can open.
+- 665e68e: `maina` starts on Windows. The v1 preview's command began with `#!/bin/sh`, so the launchers that npm and Bun create on Windows looked for a shell that Windows doesn't have. The command now starts with Node and hands over to Bun when Bun is on PATH, as before. On macOS and Linux, a global install now needs Node on PATH as well as Bun; `bunx @mainahq/cli` still works with Bun alone.
+- Updated dependencies [539a4a2]
+- Updated dependencies [6ac1b0a]
+- Updated dependencies [3a519d9]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+- Updated dependencies [1af0592]
+  - @mainahq/core@2.0.0-next.1
+  - @mainahq/mcp@2.0.0-next.1
+  - @mainahq/skills@2.0.0-next.1
+
 ## 2.0.0-next.0
 
 ### Major Changes

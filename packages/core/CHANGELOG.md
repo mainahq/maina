@@ -1,5 +1,22 @@
 # @mainahq/core
 
+## 2.0.0-next.1
+
+### Minor Changes
+
+- 539a4a2: `maina verify` and `maina commit` warn when a changed line holds the home folder of the person running Maina, which shows their user name and breaks on other machines. The warning never blocks and doesn't repeat the folder (#730).
+
+### Patch Changes
+
+- 6ac1b0a: Promotion reports count an action as decided without asking only when it is allowed, or denied and the label agrees. A wrong or unlabelled deny now counts as an ask, so a candidate can't look more useful by denying what it should ask about (#580).
+- 3a519d9: Record Claude Code's auto mode as `auto` in the decision log instead of `unknown` (fixes #717). No verdict changes: the rules ignore the permission mode.
+- 1af0592: A lint error from Biome or Ruff on a line you didn't change no longer blocks `maina verify` or `maina commit`; it is counted as hidden, like other old problems. Code that doesn't parse still blocks wherever it is, and that now includes Python, where Ruff's syntax errors used to pass as warnings (fixes #722).
+- 1af0592: verify: mypy now checks the changed Python files and reports each error at its own file and line. Before, Maina started it without any files, so in a project with no `files` setting it never ran, and its usage text blocked a commit that changed line 1 of a file. If mypy stops before checking anything, the type check is reported as skipped, with the reason.
+- 1af0592: `maina commit` and `maina verify --staged` no longer hand deleted files to the checks, so a deletion is not listed as "No such file or directory" ahead of the real problem. A commit that only deletes files still goes through, reported as skipped and without a `Verified-by` trailer.
+- 1af0592: A receipt lists only the problems `maina verify` shows for the change. Before, a failed receipt could also list old errors in files the change didn't touch, with the full path on the author's machine, and an old error could mark its check failed on a passing receipt. Paths inside the repo are now always relative to it (#729).
+- 1af0592: `maina verify` warns when a feature doc or ADR has a `[NEEDS CLARIFICATION]` marker with no question. Markers quoted as code are skipped.
+- 1af0592: The built-in secret check now skips test files in Python, Go, Rust, Java, Kotlin, C#, PHP and Ruby, as it already did for JavaScript and TypeScript, and skips values that only refer to a Home Assistant translation key (#744).
+
 ## 2.0.0-next.0
 
 ### Major Changes
