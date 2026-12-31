@@ -46,7 +46,29 @@ async function enrolled(cloud: FakeCloud) {
 	return ports;
 }
 
-const event = { method: "POST" as const, path: "/link/v1/events", body: {} };
+const event = {
+	method: "POST",
+	message: "envelope",
+	body: {
+		v: 1,
+		deviceId: "dev_01J9Z3K4T8QX",
+		seqFrom: 1,
+		seqTo: 1,
+		sentAt: "2026-09-28T09:00:00.000Z",
+		events: [
+			{
+				eventId: "evt_0123456789abcdef",
+				seq: 1,
+				ts: "2026-09-28T09:00:00.000Z",
+				type: "run.step",
+				dataClass: "metadata",
+				runId: "run_1",
+				data: { step: 1, toolClass: "shell.exec", verdict: "allow" },
+			},
+		],
+		sig: "A".repeat(86),
+	},
+} as const;
 
 describe("linkToken", () => {
 	test("buys a device-bound token with a challenge signed by the device key", async () => {
@@ -120,7 +142,7 @@ describe("createLinkClient", () => {
 			"/link/v1/events?x=1",
 			"https://evil.example/link/v1/events",
 		]) {
-			const sent = await client.send({ method: "POST", path, body: {} });
+			const sent = await client.send({ method: "GET", path });
 			expect(sent.ok).toBe(false);
 			if (!sent.ok) expect(sent.error.kind).toBe("invalid_path");
 		}
@@ -218,16 +240,63 @@ describe("createLinkClient", () => {
 		}
 	});
 
-	test("a body that cannot be serialised is an error value, never a throw", async () => {
+	test("a body its message's schema refuses never leaves the device (#628)", async () => {
 		const cloud = fakeCloud();
 		const client = createLinkClient(await enrolled(cloud));
 		const cyclic: Record<string, unknown> = {};
 		cyclic.self = cyclic;
-		const sent = await client.send({ ...event, body: cyclic });
-		expect(sent.ok).toBe(false);
-		if (!sent.ok) expect(sent.error.kind).toBe("invalid_body");
-		const big = await client.send({ ...event, body: { n: 1n } });
-		expect(big.ok).toBe(false);
+		const { sig: _sig, ...unsigned } = event.body;
+		// Past the type checker, as a cast or untyped data would be.
+		const bodies: readonly unknown[] = [{}, cyclic, { n: 1n }, unsigned];
+		for (const body of bodies) {
+			for (const message of ["envelope", "approval-ask"] as const) {
+				const sent = await client.send({
+					method: "POST",
+					message,
+					body: body as never,
+				});
+				expect(sent).toMatchObject({
+					ok: false,
+					error: { kind: "invalid_message", message },
+				});
+			}
+		}
+		// Nor does another message's body, however well formed.
+		const swapped = await client.send({
+			method: "POST",
+			message: "approval-ask",
+			// @ts-expect-error: an envelope is not an ask.
+			body: event.body,
+		});
+		expect(swapped.ok).toBe(false);
+		expect(cloud.requests).toEqual([]);
+	});
+
+	test("a message goes to its own endpoint of the enrolment", async () => {
+		const cloud = fakeCloud();
+		const client = createLinkClient(await enrolled(cloud));
+		await client.send(event);
+		await client.send({
+			method: "POST",
+			message: "approval-ask",
+			body: {
+				v: 1,
+				askId: "ask_1",
+				deviceId: "dev_01J9Z3K4T8QX",
+				sentAt: "2026-09-28T09:00:00.000Z",
+				fallback: "deny",
+				dataClass: "metadata",
+				data: {
+					actionClass: "deploy",
+					policyHash: `sha256:${"a".repeat(64)}`,
+					expiresAt: "2026-09-28T09:05:00.000Z",
+				},
+				sig: "A".repeat(86),
+			},
+		});
+		expect(
+			cloud.requests.slice(-2).map((r) => new URL(r.url).pathname),
+		).toEqual(["/link/v1/events", "/link/v1/approvals"]);
 	});
 
 	test("device_revoked on the token exchange stops Link too", async () => {
