@@ -101,13 +101,14 @@ jobs:
           function Check($name, $start) {
             $out = & $start
             if ($LASTEXITCODE -ne 0) { throw "$name exited $LASTEXITCODE" }
-            "$name ok"
             if ($name -like '*version' -and "$out".Trim() -ne $env:VERSION) { throw "$name printed $out" }
+            "$name ok"
           }
           foreach ($tool in 'npm', 'bun') {
             Set-Location "$env:WORK/$tool"
             Check "$tool install, maina version" { ./node_modules/.bin/maina --version }
-            Check "$tool install, npx version" { npx --no-install maina --version }
+            # npx doesn't see the bins Bun installs on Windows.
+            if ($tool -eq 'npm') { Check "npx version" { npx --no-install maina --version } }
             Check "$tool install, bunx version" { bunx --no-install maina --version }
             Check "$tool install, maina context" { ./node_modules/.bin/maina context }
           }
