@@ -167,7 +167,7 @@ describe("renderBenchmarksPage without a report", () => {
 	const page = renderBenchmarksPage(null);
 
 	test("is labelled as publishing with v1, and shows no results", () => {
-		expect(page).toContain(":::caution[Publishes with v1]");
+		expect(page).toContain(":::caution[Publishes with v1.1]");
 		expect(page).not.toMatch(/^\|/m);
 		expect(page).not.toMatch(/\d+(\.\d+)?\s?%/);
 		expect(page).toContain("https://github.com/mainahq/maina/issues/339");
@@ -187,7 +187,7 @@ describe("renderBenchmarksPage with a report", () => {
 	const page = renderBenchmarksPage(REPORT);
 
 	test("is not labelled as a placeholder", () => {
-		expect(page).not.toContain("Publishes with v1");
+		expect(page).not.toContain("Publishes with v1.1");
 	});
 
 	test("renders one results row per system, numbers from the report", () => {

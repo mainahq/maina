@@ -1,13 +1,16 @@
-# @maina/cli
+# @mainahq/cli
 
 Command-line interface for Maina — the verification-first developer OS.
 
 ## Install
 
 ```bash
-bunx maina          # Run without installing
-bun add -g @maina/cli  # Install globally
+npm install -g @mainahq/cli        # Install globally (or: bun add -g @mainahq/cli)
+npm install -g @mainahq/cli@next   # The v1 preview
+maina setup                        # Set up the current repository
 ```
+
+The v1 preview runs on Node 20+ or Bun. Version 1.8 needs Bun.
 
 ## Commands
 
