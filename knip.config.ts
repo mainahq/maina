@@ -37,9 +37,15 @@ const config: KnipConfig = {
 			],
 		},
 		"packages/cli": {
-			// The bin entry: package.json points at the compiled dist/ (#294).
+			// The bin and the CLI it loads by path: package.json points at the
+			// compiled dist/ (#294).
 			// The cloud test bundles its fixture entry for Node by path.
-			entry: ["src/index.ts!", TESTS, "src/**/__tests__/fixtures/*.ts"],
+			entry: [
+				"src/index.ts!",
+				"src/maina.ts!",
+				TESTS,
+				"src/**/__tests__/fixtures/*.ts",
+			],
 			project: ["src/**/*.ts!"],
 		},
 		"packages/core": {

@@ -48,6 +48,83 @@ jobs:
         env:
           MAINA_REQUIRE_SPECKIT: "1"
 
+  # The `maina` command on Windows. npm and Bun each generate a launcher there
+  # from the bin's first line, so only an install from the packed tarballs,
+  # started the way a user starts it, shows that it works.
+  windows-start:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install the packed CLI, with npm and with Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(cygpath -m "$RUNNER_TEMP")/start"
+          mkdir -p "$work/npm" "$work/bun"
+          for pkg in core mcp cli; do (cd "packages/$pkg" && bun run build); done
+          for pkg in core mcp skills cli; do (cd "packages/$pkg" && npm pack --pack-destination "$work"); done
+          version=$(node -p "require('./packages/cli/package.json').version")
+          # `overrides`: an unpublished version never reaches for the registry.
+          node -e '
+            const [work, version] = process.argv.slice(1);
+            const dependencies = Object.fromEntries(["core", "mcp", "skills", "cli"].map((pkg) =>
+              [`@mainahq/${pkg}`, `file:${work}/mainahq-${pkg}-${version}.tgz`]));
+            for (const tool of ["npm", "bun"])
+              require("node:fs").writeFileSync(`${work}/${tool}/package.json`,
+                JSON.stringify({ private: true, dependencies, overrides: dependencies }));
+          ' "$work" "$version"
+          (cd "$work/npm" && npm install --no-audit --no-fund)
+          (cd "$work/bun" && bun install)
+          echo "WORK=$work" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # Windows PowerShell 5.1, the one every Windows has. `context` fails
+      # under Node, so it shows that `maina` found Bun.
+      - name: Start it from PowerShell
+        shell: powershell
+        env:
+          MAINA_TELEMETRY: "0"
+        run: |
+          function Check($name, $start) {
+            $out = & $start
+            if ($LASTEXITCODE -ne 0) { throw "$name exited $LASTEXITCODE" }
+            "$name ok"
+            if ($name -like '*version' -and "$out".Trim() -ne $env:VERSION) { throw "$name printed $out" }
+          }
+          foreach ($tool in 'npm', 'bun') {
+            Set-Location "$env:WORK/$tool"
+            Check "$tool install, maina version" { ./node_modules/.bin/maina --version }
+            Check "$tool install, npx version" { npx --no-install maina --version }
+            Check "$tool install, bunx version" { bunx --no-install maina --version }
+            Check "$tool install, maina context" { ./node_modules/.bin/maina context }
+          }
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path "$_/bun.exe") }) -join ';'
+          foreach ($tool in 'npm', 'bun') {
+            Set-Location "$env:WORK/$tool"
+            Check "$tool install, no Bun on PATH, maina version" { ./node_modules/.bin/maina --version }
+          }
+
+      - name: Start it from cmd
+        shell: cmd
+        env:
+          MAINA_TELEMETRY: "0"
+        run: |
+          cd /d "%WORK%/npm"
+          call node_modules\.bin\maina.cmd --version || exit /b 1
+
   # Landing page budget (#360): build the docs site and hold / to the
   # Lighthouse category floors and the byte/timing budget, both written as
   # assertions in packages/docs/lighthouserc.json.
