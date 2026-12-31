@@ -12,7 +12,7 @@ import { parseFile } from "../parse/index";
 import { detectLang, isTestPath } from "../parse/languages";
 import type { Lang, ParsedFile } from "../parse/types";
 import { baseName, dirOf, type GraphView } from "./modules";
-import { changeKeys, resolveFile } from "./resolve";
+import { editKeys, pathKeys, resolveFile } from "./resolve";
 import {
 	decodeFacts,
 	decodeNode,
@@ -26,7 +26,13 @@ import type {
 	GraphSyncReport,
 	ParseFn,
 } from "./types";
-import { deleteFile, type FileUpsert, runAll, upsertFile } from "./upsert";
+import {
+	deleteFile,
+	type FileUpsert,
+	nodesOf,
+	runAll,
+	upsertFile,
+} from "./upsert";
 
 type StoredRow = Readonly<{ hash: string; lang: string }>;
 
@@ -253,29 +259,56 @@ function storeView(
 			nodesIn: (path) => {
 				const hit = nodes.get(path);
 				if (hit !== undefined) return hit;
-				const rows = db.all(
-					"SELECT * FROM graph_nodes WHERE path = ? ORDER BY ord",
-					[path],
-				);
-				if (!rows.ok) {
-					failure ??= rows.error;
+				const read = readNodes(db, path);
+				if (!read.ok) {
+					failure ??= read.error;
 					return [];
 				}
-				const decoded = rows.value.map(decodeNode);
-				nodes.set(path, decoded);
-				return decoded;
+				nodes.set(path, read.value);
+				return read.value;
 			},
 		},
 		failure: () => failure,
 	};
 }
 
-/** Files whose recorded lookups a change to any of `changed` can affect. */
+function readNodes(
+	db: DbPort,
+	path: string,
+): Result<readonly GraphNode[], DbError> {
+	const rows = db.all("SELECT * FROM graph_nodes WHERE path = ? ORDER BY ord", [
+		path,
+	]);
+	return rows.ok ? { ok: true, value: rows.value.map(decodeNode) } : rows;
+}
+
+/** The lookup keys `change` can affect, read before any of it is written. */
+function keysOf(
+	db: DbPort,
+	change: Plan,
+): Result<ReadonlySet<string>, DbError> {
+	const keys = new Set(change.removed.flatMap(pathKeys));
+	for (const { path, isTest, facts } of change.upserts) {
+		const before = readNodes(db, path);
+		if (!before.ok) return before;
+		// A stored file always has its file node.
+		const altered =
+			before.value.length === 0
+				? pathKeys(path)
+				: editKeys(path, before.value, nodesOf(path, isTest, facts));
+		for (const key of altered) keys.add(key);
+	}
+	return { ok: true, value: keys };
+}
+
+/** Files whose recorded lookups `change` can affect. */
 function dependentsOf(
 	db: DbPort,
-	changed: readonly string[],
+	change: Plan,
 ): Result<readonly string[], DbError> {
-	const keys = [...new Set(changed.flatMap(changeKeys))];
+	const altered = keysOf(db, change);
+	if (!altered.ok) return altered;
+	const keys = [...altered.value];
 	const found = new Set<string>();
 	for (let i = 0; i < keys.length; i += 500) {
 		const chunk = keys.slice(i, i + 500);
@@ -311,8 +344,7 @@ function storedFactsOf(
 
 /** Phase 2 body: runs inside the transaction; returns the re-resolved paths. */
 function apply(db: DbPort, change: Plan): Result<readonly string[], DbError> {
-	const touched = [...change.removed, ...change.upserts.map((u) => u.path)];
-	const dependents = dependentsOf(db, touched);
+	const dependents = dependentsOf(db, change);
 	if (!dependents.ok) return dependents;
 
 	for (const path of change.removed) {

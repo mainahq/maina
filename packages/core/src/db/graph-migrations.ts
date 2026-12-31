@@ -69,6 +69,20 @@ const GRAPH_MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX idx_graph_deps_path ON graph_deps(path)",
 		],
 	},
+	{
+		// `graph_deps` keys changed: one per module looked for, and one per
+		// symbol looked up (#725). The store is emptied and no longer counts as
+		// indexed, so the next sync resolves every file again. The parses in
+		// `graph_blobs` are kept, so that sync parses nothing twice.
+		version: 2,
+		statements: [
+			"DELETE FROM graph_files",
+			"DELETE FROM graph_nodes",
+			"DELETE FROM graph_edges",
+			"DELETE FROM graph_deps",
+			"DELETE FROM graph_meta WHERE key = 'indexed'",
+		],
+	},
 ];
 
 /** The schema version the current code expects. */

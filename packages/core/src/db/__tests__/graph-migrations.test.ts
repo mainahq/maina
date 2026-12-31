@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { hasFullIndex } from "../../graph/store/index";
 import type { DbPort } from "../../ports/index";
 import { createMemoryDb } from "../../ports/testing";
 import { GRAPH_SCHEMA_VERSION, migrateGraphStore } from "../graph-migrations";
@@ -36,6 +37,26 @@ describe("migrateGraphStore", () => {
 		expect(migrateGraphStore(db).ok).toBe(true);
 		expect(migrateGraphStore(db).ok).toBe(true);
 		expect(tables(db)).toHaveLength(6);
+	});
+
+	test("a version 1 store is emptied for a new full index, its parses kept", () => {
+		const db = createMemoryDb();
+		expect(migrateGraphStore(db).ok).toBe(true);
+		for (const sql of [
+			"UPDATE graph_meta SET value = '1' WHERE key = 'schema_version'",
+			"INSERT INTO graph_meta (key, value) VALUES ('indexed', '1')",
+			"INSERT INTO graph_files (path, hash, lang, is_test) VALUES ('a.ts', 'h', 'typescript', 0)",
+			"INSERT INTO graph_blobs (hash, lang, facts) VALUES ('h', 'typescript', '{}')",
+			"INSERT INTO graph_deps (key, path) VALUES ('p:b.ts', 'a.ts')",
+		]) {
+			expect(db.run(sql).ok).toBe(true);
+		}
+		expect(hasFullIndex(db)).toEqual({ ok: true, value: false });
+		const count = (table: string) =>
+			db.all(`SELECT COUNT(*) AS n FROM ${table}`);
+		expect(count("graph_files")).toEqual({ ok: true, value: [{ n: 0 }] });
+		expect(count("graph_deps")).toEqual({ ok: true, value: [{ n: 0 }] });
+		expect(count("graph_blobs")).toEqual({ ok: true, value: [{ n: 1 }] });
 	});
 
 	test("refuses a store written by a newer schema instead of using it", () => {

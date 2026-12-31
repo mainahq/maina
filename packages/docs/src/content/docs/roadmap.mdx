@@ -127,6 +127,7 @@ What is released, and what the next release brings. The next release is read fro
 - A lint error from Biome or Ruff on a line you didn't change no longer blocks `maina verify` or `maina commit`; it is counted as hidden, like other old problems. _(@mainahq/core)_
 - verify: mypy now checks the changed Python files and reports each error at its own file and line. _(@mainahq/core)_
 - `maina commit` and `maina verify --staged` no longer hand deleted files to the checks, so a deletion is not listed as "No such file or directory" ahead of the real problem. _(@mainahq/cli, @mainahq/core)_
+- The code graph stays fast after an edit to a file that thousands of others import. _(@mainahq/core)_
 - A receipt lists only the problems `maina verify` shows for the change. _(@mainahq/core)_
 - `maina verify` warns when a feature doc or ADR has a `[NEEDS CLARIFICATION]` marker with no question. _(@mainahq/core)_
 - The built-in secret check now skips test files in Python, Go, Rust, Java, Kotlin, C#, PHP and Ruby, as it already did for JavaScript and TypeScript, and skips values that only refer to a Home Assistant translation key (#744). _(@mainahq/core)_

@@ -247,7 +247,7 @@ describe("indexRepo", () => {
 });
 
 describe("updateFiles", () => {
-	test("an unchanged file is not re-parsed; its dependents are re-resolved", async () => {
+	test("an unchanged file is not re-parsed, only re-resolved when a symbol it uses changes", async () => {
 		const repo = createRepo(FILES);
 		const spy = parseSpy();
 		unwrap(await indexRepo(repo.ports, ROOT, { parse: spy.parse }));
@@ -266,14 +266,75 @@ describe("updateFiles", () => {
 		expect(spy.calls()).toEqual(["src/math.ts"]);
 		expect(report.parsed).toEqual(["src/math.ts"]);
 		expect(report.unchanged).toEqual(["src/shapes.ts"]);
-		// index.ts and shapes.ts import math.ts, so they are re-resolved from
-		// their stored facts without being parsed again.
-		expect(report.resolved).toEqual([
-			"src/index.ts",
-			"src/math.ts",
-			"src/shapes.ts",
-		]);
+		// Nothing looked `half` up, so the files that import math.ts stay as
+		// they are (#725).
+		expect(report.resolved).toEqual(["src/math.ts"]);
 		expect(nodeIds(snapshot(repo.db))).toContain("src/math.ts#half");
+
+		// `square` is used by shapes.ts alone, `cube` by index.ts alone.
+		await repo.write("src/math.ts", MATH.replaceAll("square", "squared"));
+		spy.reset();
+		const renamed = unwrap(
+			await updateFiles(repo.ports, ROOT, ["src/math.ts"], {
+				parse: spy.parse,
+			}),
+		);
+		expect(spy.calls()).toEqual(["src/math.ts"]);
+		expect(renamed.resolved).toEqual(["src/math.ts", "src/shapes.ts"]);
+		expect(edgeRows(snapshot(repo.db))).not.toContain(
+			"src/shapes.ts#Circle.area -calls-> src/math.ts#square",
+		);
+
+		// Back again: shapes.ts is found by the name it still looks up.
+		await repo.write("src/math.ts", MATH);
+		const restored = unwrap(
+			await updateFiles(repo.ports, ROOT, ["src/math.ts"]),
+		);
+		expect(restored.resolved).toEqual(["src/math.ts", "src/shapes.ts"]);
+		expect(edgeRows(snapshot(repo.db))).toContain(
+			"src/shapes.ts#Circle.area -calls-> src/math.ts#square",
+		);
+	});
+
+	test("editing a Python file that hundreds import re-resolves only it (#725)", async () => {
+		const importers = Object.fromEntries(
+			Array.from({ length: 300 }, (_, i) => [
+				`app/parts/p${i}/__init__.py`,
+				"from app.core import Hub\n\ndef setup():\n    return Hub()\n",
+			]),
+		);
+		const core = "class Hub:\n    def run(self):\n        return 1\n";
+		const repo = createRepo({
+			...importers,
+			"app/__init__.py": "",
+			"app/core.py": core,
+		});
+		unwrap(await indexRepo(repo.ports, ROOT));
+		const edit = async (content: string) => {
+			await repo.write("app/core.py", content);
+			return unwrap(await updateFiles(repo.ports, ROOT, ["app/core.py"]))
+				.resolved;
+		};
+		expect(await edit(`${core}\n\ndef extra():\n    return 2\n`)).toEqual([
+			"app/core.py",
+		]);
+		// Every importer does use Hub, so losing it reaches them all.
+		expect(await edit(core.replace("Hub", "Other"))).toHaveLength(301);
+	});
+
+	test("an import is kept as one row per place it looks, not per spelling", async () => {
+		const repo = createRepo({
+			"src/a.ts": 'import { x } from "./b/c";\nexport const y = x;\n',
+		});
+		unwrap(await indexRepo(repo.ports, ROOT));
+		const deps = unwrap(repo.db.all("SELECT key FROM graph_deps"));
+		expect(deps).toEqual([{ key: "p:src/b/c" }]);
+		// Whichever spelling appears, the importer is resolved again.
+		await repo.write("src/b/c/index.ts", "export const x = 1;\n");
+		const report = unwrap(
+			await updateFiles(repo.ports, ROOT, ["src/b/c/index.ts"]),
+		);
+		expect(report.resolved).toEqual(["src/a.ts", "src/b/c/index.ts"]);
 	});
 
 	test("accepts absolute paths and ignores paths outside the root or without a grammar", async () => {
