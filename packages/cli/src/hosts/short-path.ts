@@ -20,7 +20,9 @@ export type ShortPath = (path: string) => string | null;
  * off per drive.
  */
 export function withoutSpaces(path: string, shortPath: ShortPath): string {
-	const segments = path.split("\\");
+	if (!path.includes(" ")) return path;
+	// Windows takes either slash, so a path may come with both.
+	const segments = path.split(/[\\/]/);
 	const names = segments.map((name, i) => {
 		if (!name.includes(" ")) return name;
 		const short = shortPath(segments.slice(0, i + 1).join("\\"));
@@ -37,17 +39,24 @@ export const windowsShortPath: ShortPath = (path) => {
 		"cmd.exe",
 	);
 	// The path goes in through the environment, quotes included, so no
-	// character in it is read as part of the command.
+	// character in it is read as part of the command; `/v:off` covers `!`.
+	// `/u` answers in UTF-16, not in the console's code page.
 	const { stdout } = spawnSync(
 		cmd,
-		["/d", "/s", "/c", "for %I in (%MAINA_LONG_PATH%) do @echo %~fsI"],
+		[
+			"/d",
+			"/u",
+			"/v:off",
+			"/s",
+			"/c",
+			"for %I in (%MAINA_LONG_PATH%) do @echo %~fsI",
+		],
 		{
-			encoding: "utf-8",
+			encoding: "utf16le",
 			env: { ...process.env, MAINA_LONG_PATH: `"${path}"` },
 			windowsHide: true,
 		},
 	);
 	const short = stdout?.trim() ?? "";
-	// cmd answers in the console's code page: check the name before using it.
 	return short !== "" && existsSync(short) ? short : null;
 };

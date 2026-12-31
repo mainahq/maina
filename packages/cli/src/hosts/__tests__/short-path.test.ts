@@ -33,6 +33,17 @@ describe("withoutSpaces", () => {
 		).toBe("C:\\Users\\JANEDO~1\\MYAPPS~1\\cli\\index.js");
 	});
 
+	test("keeps every folder of a path with forward slashes", () => {
+		for (const path of [
+			"C:/Users/Jane Doe/.bun/bin/bun.exe",
+			"C:\\Users/Jane Doe\\.bun/bin\\bun.exe",
+		]) {
+			expect(withoutSpaces(path, shortPath)).toBe(
+				"C:\\Users\\JANEDO~1\\.bun\\bin\\bun.exe",
+			);
+		}
+	});
+
 	test("does not look anything up for a path without a space", () => {
 		const never = (path: string): string | null => {
 			throw new Error(`looked up ${path}`);
@@ -100,14 +111,19 @@ describe.skipIf(process.platform !== "win32")("windowsShortPath", () => {
 	const dir = mkdtempSync(join(tmpdir(), "maina-short-path-"));
 	afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-	test("names the same file without a space, `&` and `%` included", () => {
-		const folder = join(dir, "Jane Doe", "R & D 100% x");
-		mkdirSync(folder, { recursive: true });
-		writeFileSync(join(folder, "index.js"), "here");
-		const short = withoutSpaces(join(folder, "index.js"), windowsShortPath);
-		expect(short).not.toContain(" ");
-		expect(readFileSync(short, "utf-8")).toBe("here");
-	});
+	for (const name of ["R & D 100% x", "Jane !D! Doe", "Zoë Müller"]) {
+		test(`names the same file without a space: ${name}`, () => {
+			const folder = join(dir, "Jane Doe", name);
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(join(folder, "index.js"), name);
+			const file = join(folder, "index.js");
+			for (const path of [file, file.replaceAll("\\", "/")]) {
+				const short = withoutSpaces(path, windowsShortPath);
+				expect(short).not.toContain(" ");
+				expect(readFileSync(short, "utf-8")).toBe(name);
+			}
+		});
+	}
 
 	test("returns null for a path that does not exist", () => {
 		expect(windowsShortPath(join(dir, "no such folder"))).toBeNull();
