@@ -672,6 +672,7 @@ export {
 	type GetDiffStatsOptions,
 	getBranchName,
 	getChangedFiles,
+	getCheckableStagedFiles,
 	getCurrentBranch,
 	getDiff,
 	getDiffStats,

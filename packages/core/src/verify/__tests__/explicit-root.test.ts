@@ -131,10 +131,11 @@ describe("runTypecheck uses the injected environment", () => {
 	});
 
 	test("spawns the checker with the given env plus NO_COLOR", async () => {
+		writeFileSync(join(root, "app.py"), "");
 		const script = join(root, "checker.sh");
 		writeScript(
 			script,
-			'echo "marker=$MAINA_ENV_MARKER color=$NO_COLOR"\nexit 1',
+			'echo "app.py:1: error: marker=$MAINA_ENV_MARKER color=$NO_COLOR"\nexit 1',
 		);
 
 		const result = await runTypecheck(["app.py"], root, {

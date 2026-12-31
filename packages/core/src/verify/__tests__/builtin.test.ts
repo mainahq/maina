@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	checkAnyType,
+	checkClarificationMarkers,
 	checkConsoleLogs,
 	checkEmptyCatch,
 	checkFileSize,
@@ -220,6 +221,58 @@ describe("checkSecrets", () => {
 		expect(checkSecrets("src/__tests__/auth.test.ts", content)).toHaveLength(0);
 		expect(checkSecrets("tests/config.spec.ts", content)).toHaveLength(0);
 		expect(checkSecrets("src/auth.test.js", content)).toHaveLength(0);
+	});
+
+	it("skips test files in every supported language (#744)", () => {
+		const content = `client(api_key="bla")\n`;
+		for (const file of [
+			"tests/test_a.py",
+			"pkg/a_test.py",
+			"pkg/a_test.go",
+			"src/test/java/com/acme/ATest.java",
+			"app/ATest.java",
+			"app/ASpec.java",
+			"app/ATest.kt",
+			"crates/a/tests/it.rs",
+			"src/ATests.cs",
+			"unit/ATest.php",
+			"spec/a_spec.rb",
+			"test/a_test.rb",
+		]) {
+			expect({ file, found: checkSecrets(file, content).length }).toEqual({
+				file,
+				found: 0,
+			});
+		}
+	});
+
+	it("still scans non-test files whose name only looks like a test (#744)", () => {
+		const content = `client(api_key="bla")\n`;
+		for (const file of [
+			"src/latest.py",
+			"src/contest.go",
+			"src/Latest.java",
+			"src/Contest.cs",
+			"src/attest.rb",
+			"src/testing.py",
+		]) {
+			expect({ file, found: checkSecrets(file, content).length }).toEqual({
+				file,
+				found: 1,
+			});
+		}
+	});
+
+	it("skips a value that only refers to a translation key (#744)", () => {
+		const label = '"password": "[%key:common::config_flow::data::password%]"';
+		expect(checkSecrets("strings.json", label)).toHaveLength(0);
+		// Brackets alone, or a reference with more text, may still be a secret.
+		for (const line of [
+			'"password": "[hunter2]"',
+			'"password": "[%key:a::b%]hunter2"',
+		]) {
+			expect(checkSecrets("strings.json", line)).toHaveLength(1);
+		}
 	});
 
 	it("ignores obvious test fixture values (#85)", () => {
@@ -712,5 +765,54 @@ describe("runBuiltinChecks on non-code data files", () => {
 				rules: ["hardcoded-secret"],
 			});
 		}
+	});
+});
+
+// ─── checkClarificationMarkers ───────────────────────────────────────────
+
+describe("checkClarificationMarkers (#731)", () => {
+	const SPEC = ".maina/features/001-login/spec.md";
+
+	it("warns on a marker that carries no question", () => {
+		const findings = checkClarificationMarkers(
+			SPEC,
+			"# Spec\n\n- [NEEDS CLARIFICATION]\n- [NEEDS CLARIFICATION: ]\n[NEEDS CLARIFICATION] Describe the context.\n",
+		);
+		expect(findings.map((f) => f.line)).toEqual([3, 4, 5]);
+		expect(findings[0]).toMatchObject({
+			tool: "builtin",
+			file: SPEC,
+			severity: "warning",
+			ruleId: "clarification-without-question",
+		});
+	});
+
+	it("accepts a marker with a question, also one that wraps", () => {
+		expect(
+			checkClarificationMarkers(
+				SPEC,
+				"[NEEDS CLARIFICATION: SSO or password?]\n- [NEEDS CLARIFICATION:\n  which region?]\n",
+			),
+		).toEqual([]);
+	});
+
+	it("ignores markers quoted as code", () => {
+		expect(
+			checkClarificationMarkers(
+				SPEC,
+				"Write `[NEEDS CLARIFICATION]` when unsure.\n\n```md\n[NEEDS CLARIFICATION]\n```\n",
+			),
+		).toEqual([]);
+	});
+
+	it("covers feature docs and ADRs only", () => {
+		const flagged = (path: string) =>
+			runBuiltinChecks(path, "[NEEDS CLARIFICATION]\n").length > 0;
+		expect(flagged(SPEC)).toBe(true);
+		expect(flagged(".maina\\features\\001-login\\plan.md")).toBe(true);
+		expect(flagged("./adr/0001-choice.md")).toBe(true);
+		expect(flagged("README.md")).toBe(false);
+		expect(flagged("packages/docs/adr/0001-choice.md")).toBe(false);
+		expect(flagged(".maina/features/001-login/data.json")).toBe(false);
 	});
 });
