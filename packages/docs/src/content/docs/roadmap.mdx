@@ -122,6 +122,7 @@ What is released, and what the next release brings. The next release is read fro
 - The default gate now stops destructive repo, cloud and hook actions it used to allow: _(@mainahq/core)_
 - Promotion reports count an action as decided without asking only when it is allowed, or denied and the label agrees. _(@mainahq/core)_
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. _(@mainahq/cli)_
+- On an enrolled machine, a `maina run` whose first review fails now shows on the org's run board as waiting for a decision, and the terminal counts down while it waits. _(@mainahq/cli)_
 - `maina sync pull` no longer trusts the cloud's prompt `path`: it writes only flat `*.md` file names and refuses absolute paths, `..`, `/` or `\` separators, Windows drive, UNC and device forms, Windows reserved device names (`CON.md`, `NUL.md`, `COM1.md`, ...), `:` and control characters. _(@mainahq/cli, @mainahq/core)_
 - Record Claude Code's auto mode as `auto` in the decision log instead of `unknown` (fixes #717). _(@mainahq/cli, @mainahq/core)_
 - A lint error from Biome or Ruff on a line you didn't change no longer blocks `maina verify` or `maina commit`; it is counted as hidden, like other old problems. _(@mainahq/core)_

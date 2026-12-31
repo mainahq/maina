@@ -13,6 +13,7 @@ import {
 	type PrepareInput,
 	type RunActionDeps,
 	type RunActionOptions,
+	revisionCountdown,
 	runAction,
 } from "../run";
 
@@ -380,6 +381,7 @@ describe("runAction on the run board (#594)", () => {
 		]);
 		expect(events.map((e) => [e.type, e.runId])).toEqual([
 			["run.started", "run-1"],
+			["receipt", "run-1"],
 			["run.finished", "run-1"],
 		]);
 		expect(events.at(-1)).toMatchObject({ outcome: "succeeded" });
@@ -434,5 +436,33 @@ describe("runAction on the run board (#594)", () => {
 		expect(sources).toEqual(["ci"]);
 		const receipt = JSON.parse(base.seen.written[0]?.content ?? "{}");
 		expect(receipt.source).toBe("ci");
+	});
+});
+
+describe("revisionCountdown (#650)", () => {
+	test("counts down while the run waits, then says what the answer was", async () => {
+		const lines: string[] = [];
+		let now = 0;
+		const onWait = revisionCountdown(
+			() => ({
+				start: (text) => lines.push(`start ${text}`),
+				message: (text) => lines.push(`message ${text}`),
+				stop: (text) => lines.push(`stop ${text}`),
+			}),
+			() => now,
+			1,
+		);
+		const done = onWait(120_000);
+		now = 55_000;
+		await Bun.sleep(20);
+		done("local");
+		const shown = lines.length;
+		await Bun.sleep(10);
+		expect(lines).toHaveLength(shown);
+		expect(lines[0]).toEndWith("on the run board, 2:00 left");
+		expect(lines[1]).toEndWith("on the run board, 1:05 left");
+		expect(lines.at(-1)).toBe(
+			"stop No answer from the run board, so the agent revises its work.",
+		);
 	});
 });

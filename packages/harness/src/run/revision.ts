@@ -14,19 +14,22 @@
  *
  * Run board control (#594, cloud FR-RUN-1, FR-RUN-3, FR-RUN-4): with a
  * `control` port the run reports `run.started`, a `run.step` per gated tool
- * call and `run.finished` under its run id, and obeys the board:
+ * call, a `receipt` per review and `run.finished` under its run id, and
+ * obeys the board:
  *
  * - A stop halts the worker (the attempt's `signal`) and ends the run
  *   `stopped` with a report (`remote_stop`), whenever it arrives.
  * - After a failed first review the run waits a bounded time (at most
  *   half the wall clock left) for the board's answer to its revision
- *   question: a revision grant starts the one revision, a stop (the board's
+ *   question, which the failed `receipt` of a live run asks (#650): a
+ *   revision grant starts the one revision, a stop (the board's
  *   "stopped with report") ends the run. With no answer in time the local
  *   rule stands and the revision runs, so a board that never answers never
  *   blocks a run. Either way the run
  *   takes one revision at most: a second grant is refused.
  */
 
+import { createHash } from "node:crypto";
 import type { Result, RunContext } from "@mainahq/core";
 import {
 	type EndEvent,
@@ -81,7 +84,7 @@ export type PrError = Readonly<{ message: string }>;
 type PortError = Readonly<{ message: string }>;
 
 /** The run board's answer to a run's revision question. */
-type RevisionAnswer =
+export type RevisionAnswer =
 	| Readonly<{ kind: "grant"; grantId: string }>
 	| Readonly<{ kind: "stop" }>
 	/** No answer in time: the local rule (one revision) stands. */
@@ -440,6 +443,20 @@ export function runOutcome(receipt: RunReceipt): RunOutcome {
 	}
 }
 
+/**
+ * What names a review on the board: the hash of the review as the run's
+ * receipt (`.maina/runs/<run id>.json`) holds it, so anyone with that file
+ * can check it. `review` is 1 for the run's first.
+ */
+export function reviewHash(
+	runId: string,
+	review: number,
+	{ passed, findings }: Review,
+): string {
+	const text = JSON.stringify({ runId, review, passed, findings });
+	return `sha256:${createHash("sha256").update(text).digest("hex")}`;
+}
+
 export async function runWithRevision(
 	input: RunInput,
 	ports: RevisionPorts,
@@ -464,7 +481,22 @@ export async function runWithRevision(
 		source: control.source,
 		agent: control.agent,
 	});
-	const receipt = await revise(input, ports, (event) => {
+	let reviews = 0;
+	const reported: RevisionPorts = {
+		...ports,
+		review: async () => {
+			const review = await ports.review();
+			reviews++;
+			send({
+				type: "receipt",
+				runId,
+				receiptHash: reviewHash(runId, reviews, review),
+				passed: review.passed,
+			});
+			return review;
+		},
+	};
+	const receipt = await revise(input, reported, (event) => {
 		const step = runStepOf(event);
 		if (step === null) return;
 		steps++;
@@ -485,6 +517,12 @@ type RunControlInput = Readonly<{
 	source: RunSource;
 	agent: string;
 	emit: RunControl["emit"];
+	/**
+	 * Told that a wait for the board's answer starts and for how long at
+	 * most; what it returns is told the answer. Not called when nothing is
+	 * waited for.
+	 */
+	onWait?: (waitMs: number) => (answer: RevisionAnswer["kind"]) => void;
 	/**
 	 * How long a failed review waits for the board's revision answer before
 	 * the local rule (one revision) stands; 0 (the default) does not wait,
@@ -552,8 +590,13 @@ export function createRunControl(input: RunControlInput): Readonly<{
 				),
 			);
 			return new Promise<RevisionAnswer>((resolve) => {
+				const waited =
+					waitMs > 0 && grant === undefined
+						? input.onWait?.(waitMs)
+						: undefined;
 				const settle = (answer: RevisionAnswer): void => {
 					clearTimeout(timer);
+					waited?.(answer.kind);
 					wake = undefined;
 					if (answer.kind !== "stop") answered = true;
 					resolve(answer);

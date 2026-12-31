@@ -1,7 +1,7 @@
 /**
  * Run events (#594, cloud plan Task 8.4, FR-RUN-1, FR-RUN-4): `run.started`,
- * `run.step` and `run.finished`, the facts the run board and a run's replay
- * timeline are built from.
+ * `run.step`, `run.finished` and a run's `receipt`s, the facts the run board
+ * and a run's replay timeline are built from.
  *
  * A run has one id from its start to its end, and every event of the run
  * carries it. Runs come from three sources (spec FR-RUN-1):
@@ -40,6 +40,7 @@ import {
 	label,
 	optional,
 } from "./emit";
+import { receiptEvent } from "./receipt";
 
 export const RUN_SOURCES = ["plugin", "maina-run", "ci"] as const;
 export type RunSource = (typeof RUN_SOURCES)[number];
@@ -71,6 +72,13 @@ export type RunFact =
 			/** The gate event's kind (`shell`, `file.write`, `mcp`, ...). */
 			toolClass: string;
 			verdict: RunVerdict;
+	  }>
+	| Readonly<{
+			/** A review of the run: failed while it runs, it asks for a revision. */
+			type: "receipt";
+			runId: string;
+			receiptHash: string;
+			passed: boolean;
 	  }>
 	| Readonly<{
 			type: "run.finished";
@@ -129,6 +137,10 @@ export function runEvent(fact: RunFact): EventInput | null {
 					verdict: fact.verdict,
 				},
 			};
+		case "receipt": {
+			const event = receiptEvent(fact);
+			return event === null ? null : { ...event, runId: fact.runId };
+		}
 		case "run.finished":
 			if (!isOutcome(fact.outcome)) return null;
 			return {
@@ -210,6 +222,16 @@ export function parseRunFact(value: unknown): RunFact | null {
 				step: value.step,
 				toolClass: value.toolClass,
 				verdict: value.verdict,
+			};
+		case "receipt":
+			if (!isHash(value.receiptHash) || typeof value.passed !== "boolean") {
+				return null;
+			}
+			return {
+				type: "receipt",
+				runId,
+				receiptHash: value.receiptHash,
+				passed: value.passed,
 			};
 		case "run.finished":
 			if (
