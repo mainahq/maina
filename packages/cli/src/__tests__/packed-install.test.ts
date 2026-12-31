@@ -166,6 +166,19 @@ describe.skipIf(npm === null)("npm pack", () => {
 				}
 			},
 		);
+
+		test(`@mainahq/${pkg} bins start on Windows`, () => {
+			// npm and Bun build their Windows launchers from a bin's first line,
+			// so it has to name a program Windows has. `#!/bin/sh` started nothing.
+			const dir = join(ROOT, "packages", pkg);
+			const { bin = {} } = JSON.parse(
+				readFileSync(join(dir, "package.json"), "utf-8"),
+			) as { bin?: Record<string, string> };
+			for (const [name, path] of Object.entries(bin)) {
+				const [line] = readFileSync(join(dir, path), "utf-8").split("\n");
+				expect({ name, line }).toEqual({ name, line: "#!/usr/bin/env node" });
+			}
+		});
 	}
 });
 
@@ -232,6 +245,35 @@ describe.skipIf(npm === null || node === null)("packed CLI install", () => {
 			stderr: "",
 		});
 		expect(r.stdout.trim()).toBe(VERSION);
+	});
+
+	test("installed `maina` hands over to Bun when it is on PATH", () => {
+		// A stand-in `bun` shows what it was given and what its caller sees.
+		const bin = join(work, "bun-bin");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(
+			join(bin, "bun"),
+			'#!/bin/sh\nprintf "%s\\n" "$@"\nexit 7\n',
+			{
+				mode: 0o755,
+			},
+		);
+		const r = run(
+			[join(prefix, "node_modules", ".bin", "maina"), "verify", "a b"],
+			prefix,
+			{ PATH: `${bin}:${nodeOnlyPath}`, HOME: prefix },
+		);
+		expect({ exitCode: r.exitCode, stderr: r.stderr }).toEqual({
+			exitCode: 7,
+			stderr: "",
+		});
+		expect(r.stdout.trimEnd().split("\n")).toEqual([
+			realpathSync(
+				join(prefix, "node_modules", "@mainahq", "cli", "dist", "index.js"),
+			),
+			"verify",
+			"a b",
+		]);
 	});
 
 	test("the installed CLI resolves core and mcp from the tarballs, not the checkout", () => {
