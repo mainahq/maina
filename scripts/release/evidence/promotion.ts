@@ -40,7 +40,9 @@
  *   type's pooled ECE is gated in their place as `pooled` (null when the
  *   report has none, which the gate reads as missing).
  * - `decidedWithoutAsking` and `shadowDecisionsWithOutcomes` are log metrics
- *   (`PROMOTION_METRICS`): they come from shadow mode only.
+ *   (`PROMOTION_METRICS`): they come from shadow mode only. An action counts
+ *   as decided when it is allowed, or denied and its label agrees; a wrong or
+ *   unlabelled deny counts as an ask (#580).
  * - `reproducibility` is the worse of the frozen-set repeat and the shadow
  *   log's repeated inputs, when both are measured.
  */

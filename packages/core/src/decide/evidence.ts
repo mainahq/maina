@@ -202,7 +202,7 @@ export function calibrationError(
 }
 
 /** The option that lets an action through, on types that offer one. */
-const ALLOW_ANSWER = "allow";
+export const ALLOW_ANSWER = "allow";
 
 /** The option that defers to the user, on types that offer one. */
 export const ASK_ANSWER = "ask";

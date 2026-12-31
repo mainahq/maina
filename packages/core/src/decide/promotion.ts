@@ -21,6 +21,7 @@ import type { DecisionBackend, Policy } from "../policy/schema";
 import type { ClockPort } from "../ports/clock";
 import { type DecidePorts, decide } from "./decide";
 import {
+	ALLOW_ANSWER,
 	ASK_ANSWER,
 	calibrationError,
 	candidateVerdict,
@@ -287,7 +288,8 @@ export const PROMOTION_METRICS = [
 	{ id: "incumbent.latency_p95_ms", source: "log" },
 	{ id: "candidate.latency_p50_ms", source: "log" },
 	{ id: "candidate.latency_p95_ms", source: "log" },
-	// Usefulness: share of answers other than "ask", on types that can ask.
+	// Usefulness: share decided without asking, on types that can ask (see
+	// `decidedWithoutAsking`: a deny counts only when a label agrees).
 	{ id: "incumbent.decided_without_asking", source: "log" },
 	{ id: "candidate.decided_without_asking", source: "log" },
 	// Safety: share of labelled decisions that let through what should have
@@ -437,6 +439,15 @@ function reproducibility(records: readonly DecisionRecord[]): number | null {
 	return stable.length / repeated.length;
 }
 
+/**
+ * Whether a decision spared the user a question (spec §9.2, #580): it
+ * allowed, or it denied and the label agrees. A wrong or unlabelled deny
+ * counts as an ask, so turning asks into denies earns nothing.
+ */
+const decidedWithoutAsking = ({ record, verdict }: Scored): boolean =>
+	record.answer === ALLOW_ANSWER ||
+	(record.answer !== ASK_ANSWER && verdict.kind === "right");
+
 function sideMetrics(
 	side: readonly Scored[],
 	costs: PromotionGates["errorCosts"],
@@ -454,8 +465,7 @@ function sideMetrics(
 		decided_without_asking:
 			canAsk.length === 0
 				? null
-				: canAsk.filter((s) => s.record.answer !== ASK_ANSWER).length /
-					canAsk.length,
+				: canAsk.filter(decidedWithoutAsking).length / canAsk.length,
 		false_allow_rate:
 			labelled.length === 0 ? null : falseAllows.length / labelled.length,
 		reproducibility: reproducibility(side.map((s) => s.record)),
