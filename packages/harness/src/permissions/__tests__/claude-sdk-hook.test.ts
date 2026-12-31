@@ -94,7 +94,7 @@ describe("answerClaudePreToolUse", () => {
 	});
 
 	test("the permission mode never loosens a deny", () => {
-		for (const mode of ["default", "acceptEdits", "plan", "dontAsk"]) {
+		for (const mode of ["default", "acceptEdits", "plan", "auto", "dontAsk"]) {
 			const out = answerClaudePreToolUse(
 				bridge,
 				ROOT,

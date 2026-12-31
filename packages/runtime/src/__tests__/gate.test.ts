@@ -232,6 +232,11 @@ describe("toCoreGateEvent", () => {
 			permissionMode: "bypass",
 			untrusted: ["web:https://x"],
 		});
+		const auto = toCoreGateEvent(
+			{ kind: "shell", input: { command: "ls", permissionMode: "auto" } },
+			ROOT,
+		);
+		expect(auto?.permissionMode).toBe("auto");
 		const odd = toCoreGateEvent(
 			{ kind: "shell", input: { command: "ls", permissionMode: "yolo" } },
 			ROOT,
