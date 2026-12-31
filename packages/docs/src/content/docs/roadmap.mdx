@@ -53,6 +53,7 @@ What is released, and what the next release brings. The next release is read fro
 - Managed policy from Maina Cloud. _(@mainahq/cli, @mainahq/core)_
 - Remote approvals in the gate. _(@mainahq/cli, @mainahq/core)_
 - Run events and remote control on the run board. _(@mainahq/cli)_
+- `maina verify` and `maina commit` warn when a changed line holds the home folder of the person running Maina, which shows their user name and breaks on other machines. _(@mainahq/core)_
 - Add the functional-core ports boundary: `CorePorts` (`fs`, `git`, `db`, `clock`, `logger`, `model`, `env`) and their typed errors are exported from `@mainahq/core`, with in-memory fakes in `ports/testing.ts`. _(@mainahq/core)_
 - Validated config and policy schema (#293). _(@mainahq/core)_
 - `maina doctor` v2 (FR-INS-6): doctor now launches every configured maina MCP entry exactly as configured, under the host's minimal GUI environment (the `PATH` a Dock-launched host gets, plus `HOME`), and checks the entry, that the command resolves, the MCP `initialize` handshake, and which maina version answered. _(@mainahq/cli)_
@@ -121,6 +122,7 @@ What is released, and what the next release brings. The next release is read fro
 - Promotion reports count an action as decided without asking only when it is allowed, or denied and the label agrees. _(@mainahq/core)_
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. _(@mainahq/cli)_
 - `maina sync pull` no longer trusts the cloud's prompt `path`: it writes only flat `*.md` file names and refuses absolute paths, `..`, `/` or `\` separators, Windows drive, UNC and device forms, Windows reserved device names (`CON.md`, `NUL.md`, `COM1.md`, ...), `:` and control characters. _(@mainahq/cli, @mainahq/core)_
+- Record Claude Code's auto mode as `auto` in the decision log instead of `unknown` (fixes #717). _(@mainahq/cli, @mainahq/core)_
 - A lint error from Biome or Ruff on a line you didn't change no longer blocks `maina verify` or `maina commit`; it is counted as hidden, like other old problems. _(@mainahq/core)_
 - verify: mypy now checks the changed Python files and reports each error at its own file and line. _(@mainahq/core)_
 - `maina commit` and `maina verify --staged` no longer hand deleted files to the checks, so a deletion is not listed as "No such file or directory" ahead of the real problem. _(@mainahq/cli, @mainahq/core)_

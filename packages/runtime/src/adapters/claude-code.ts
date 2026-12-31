@@ -115,11 +115,12 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const text = (value: unknown): string | undefined =>
 	typeof value === "string" && value !== "" ? value : undefined;
 
-/** Claude Code's permission modes, in core's spelling. */
+/** Claude Code's permission modes, in core's spelling. `dontAsk` has none. */
 const PERMISSION_MODES: Readonly<Record<string, string>> = {
 	default: "default",
 	plan: "plan",
 	acceptEdits: "accept_edits",
+	auto: "auto",
 	bypassPermissions: "bypass",
 };
 
