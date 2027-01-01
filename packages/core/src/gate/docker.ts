@@ -13,6 +13,10 @@
  *
  * `exec` runs a command in a live container, whose files and services the
  * gate cannot see, so it is `remote.exec`, like `ssh host cmd`.
+ *
+ * Starting one (`run`, `create`, `start`, `compose up`) is `container.run`
+ * (#716): its image is code from elsewhere, and its mounts and ports reach
+ * this machine.
  */
 
 import type { ActionClass } from "../policy/defaults";
@@ -27,6 +31,7 @@ type DockerClass = Extract<
 	| "system.destructive"
 	| "shell.opaque"
 	| "remote.exec"
+	| "container.run"
 >;
 
 /** Global options of `docker`/`podman` that take the next word as a value. */
@@ -104,6 +109,14 @@ const COMPOSE_VALUE: ReadonlySet<string> = new Set([
 /** Groups whose action decides whether data is deleted. */
 const DATA_GROUPS: ReadonlySet<string> = new Set(["volume", "system", "image"]);
 
+/** Subcommands that start a container, or make one to start. */
+const STARTS: ReadonlySet<string> = new Set([
+	"run",
+	"create",
+	"start",
+	"restart",
+]);
+
 /** The classes of `docker …`, `podman …` or `nerdctl …`, given the words after the program. */
 export function classifyDocker(words: readonly Word[]): readonly DockerClass[] {
 	const [group, ...rest] = afterOptions(words, GLOBAL_VALUE);
@@ -113,10 +126,13 @@ export function classifyDocker(words: readonly Word[]): readonly DockerClass[] {
 	if (group === "push") return ["package.publish"];
 	if (group === "compose") return classifyCompose(rest);
 	if (group === "exec") return execs(rest);
+	if (STARTS.has(group)) return starts(rest);
 	if (group === "rm") return removesVolumes(rest);
 	const [action, ...args] = rest;
+	if (group === "container" && action === null) return ["shell.opaque"];
 	if (group === "stack" && action === "deploy") return ["deploy"];
 	if (group === "container" && action === "exec") return execs(args);
+	if (group === "container" && STARTS.has(action ?? "")) return starts(args);
 	if (group === "container" && (action === "rm" || action === "remove"))
 		return removesVolumes(args);
 	if (asksForHelp(args)) return [];
@@ -138,6 +154,7 @@ export function classifyCompose(
 ): readonly DockerClass[] {
 	const [action, ...args] = afterOptions(words, COMPOSE_VALUE);
 	if (action === "exec") return execs(args);
+	if (action === "up" || STARTS.has(action ?? "")) return starts(args);
 	if (asksForHelp(args)) return [];
 	if (action === null) return ["shell.opaque"];
 	if (action === "rm") return removesVolumes(args);
@@ -193,13 +210,18 @@ const asksForHelp = (args: readonly Word[]): boolean =>
  * `exec [options] CONTAINER CMD…`: `remote.exec`, unless `--help` comes
  * before the container (after it, it belongs to the command run inside).
  */
-function execs(args: readonly Word[]): readonly DockerClass[] {
-	for (const a of args) {
-		if (a === "--help") return [];
-		if (a === null || !a.startsWith("-")) break;
-	}
-	return ["remote.exec"];
-}
+const execs = (args: readonly Word[]): readonly DockerClass[] =>
+	leadsWithHelp(args) ? [] : ["remote.exec"];
+
+/** `run [options] IMAGE CMD…` and the like: `container.run`, `--help` apart. */
+const starts = (args: readonly Word[]): readonly DockerClass[] =>
+	leadsWithHelp(args) ? [] : ["container.run"];
+
+/**
+ * Docker's own `--help`. Only as the first word: further on it can be an
+ * option's value (`run --label --help IMAGE`) or the container's.
+ */
+const leadsWithHelp = (args: readonly Word[]): boolean => args[0] === "--help";
 
 /**
  * `rm -v`/`--volumes` also deletes the container's anonymous volumes. An

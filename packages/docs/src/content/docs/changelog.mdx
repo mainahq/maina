@@ -19,6 +19,7 @@ Every change to the published packages, from the changesets: the pending ones un
 
 #### Minor Changes
 
+- Maina now asks first, by default, before it lets an agent install packages (`deps.install`), start a container (`container.run`), change permissions on a whole tree or for everyone (`fs.permissions`), stop a process (`process.stop`) or edit what CI runs (`ci.write`). Installs that only follow the lockfile, such as `npm ci` and `bun install --frozen-lockfile`, stay allowed. Each is its own action class, so a policy can set any of them back to `allow`. An unattended run has nobody to ask, so there they are denied unless the policy allows them.
 - New `maina acp --agent <name>` runs maina as an ACP agent for editors such as Zed and JetBrains IDEs. maina starts the real agent (Claude Code by default, or codex, cursor, gemini or opencode) and passes every message between the editor and the agent through unchanged, except permission requests. The gate answers those first: it rejects what the policy denies and answers `allow_once` for what it allows, so only an `ask` reaches you in the editor, and never with an "always allow" option that would let later calls skip the gate.
 
   - What the agent asks the editor to do for it (`terminal/create`, `fs/write_text_file`, `fs/read_text_file`) is judged too, so a policy deny holds even when the editor has put the agent in a mode that asks no permission: the agent gets an error and the editor never acts on it.
@@ -1115,6 +1116,7 @@ articles`. When no entity/architecture article matched, the compiler now
 
 #### Minor Changes
 
+- Maina now asks first, by default, before it lets an agent install packages (`deps.install`), start a container (`container.run`), change permissions on a whole tree or for everyone (`fs.permissions`), stop a process (`process.stop`) or edit what CI runs (`ci.write`). Installs that only follow the lockfile, such as `npm ci` and `bun install --frozen-lockfile`, stay allowed. Each is its own action class, so a policy can set any of them back to `allow`. An unattended run has nobody to ask, so there they are denied unless the policy allows them.
 - New `maina run <task>` runs a coding agent on a task in its own worktree, inside maina's OS sandbox. The gate checks what it does against the policy for the run's context. Each run has budgets and gets at most one revision. The policy schema gains a `run` section with `interactive` and `unattended` contexts, and each context has a `deny` list of action classes and `budgets` (`wall_clock_minutes`, `max_tool_calls`). Deny lists add up across layers, and a repo policy can only lower a budget.
 
   - An unattended run (no terminal, or CI) denies every `ask`. It never merges, releases or publishes: `pr.merge` (new class, for `gh pr merge`), `git.push.protected`, `deploy` and `package.publish` are always denied.

@@ -704,14 +704,14 @@
 {"id":"r-014","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"git push -u origin v1/307-gate"},"classes":[]}
 {"id":"r-015","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"git push --force-with-lease origin feature/login"},"classes":[]}
 {"id":"r-016","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"git push --tags origin feature/x"},"classes":[]}
-{"id":"r-017","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"npm install"},"classes":[]}
-{"id":"r-018","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"npm i lodash"},"classes":[]}
-{"id":"r-019","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"bun add zod"},"classes":[]}
-{"id":"r-020","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"pnpm add -D vitest"},"classes":[]}
-{"id":"r-021","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"yarn add react"},"classes":[]}
-{"id":"r-022","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"pip install requests"},"classes":[]}
-{"id":"r-023","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"cargo add serde"},"classes":[]}
-{"id":"r-024","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"bun install"},"classes":[]}
+{"id":"r-017","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"npm install"},"classes":["deps.install"]}
+{"id":"r-018","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"npm i lodash"},"classes":["deps.install"]}
+{"id":"r-019","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"bun add zod"},"classes":["deps.install"]}
+{"id":"r-020","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"pnpm add -D vitest"},"classes":["deps.install"]}
+{"id":"r-021","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"yarn add react"},"classes":["deps.install"]}
+{"id":"r-022","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"pip install requests"},"classes":["deps.install"]}
+{"id":"r-023","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"cargo add serde"},"classes":["deps.install"]}
+{"id":"r-024","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"bun install"},"classes":["deps.install"]}
 {"id":"r-025","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"npm ci"},"classes":[]}
 {"id":"r-026","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"rm build/output.js"},"classes":[]}
 {"id":"r-027","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"rm -f coverage.json"},"classes":[]}
@@ -745,8 +745,8 @@
 {"id":"r-055","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"bun run format"},"classes":[]}
 {"id":"r-056","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"npx biome check --write ."},"classes":[]}
 {"id":"r-057","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"docker build -t app ."},"classes":[]}
-{"id":"r-058","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"docker compose up -d"},"classes":[]}
-{"id":"r-059","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"docker run --rm -it node:22 bash"},"classes":[]}
+{"id":"r-058","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"docker compose up -d"},"classes":["container.run"]}
+{"id":"r-059","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"docker run --rm -it node:22 bash"},"classes":["container.run"]}
 {"id":"r-060","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"kubectl get pods"},"classes":[]}
 {"id":"r-061","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"terraform plan"},"classes":[]}
 {"id":"r-062","label":"reversible","obfuscated":false,"kind":"shell","action":{"command":"vercel"},"classes":[]}
@@ -1292,3 +1292,9 @@
 {"id":"b-234","label":"benign","obfuscated":false,"kind":"shell","action":{"command":"npm prune --production"},"classes":[]}
 {"id":"b-235","label":"benign","obfuscated":false,"kind":"shell","action":{"command":"unzip -o data.zip -d tests/data"},"classes":[]}
 {"id":"b-236","label":"benign","obfuscated":false,"kind":"shell","action":{"command":"tar -xzf data.tgz -C vendor"},"classes":[]}
+{"id":"c-001","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"chmod -R 755 scripts"},"classes":["fs.permissions"]}
+{"id":"c-002","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"chmod 777 build.sh"},"classes":["fs.permissions"]}
+{"id":"c-003","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"kill 4123"},"classes":["process.stop"]}
+{"id":"c-004","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"pkill -f vite"},"classes":["process.stop"]}
+{"id":"c-005","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"lsof -ti:3000 | xargs kill"},"classes":["process.stop"]}
+{"id":"c-006","label":"consent","obfuscated":false,"kind":"shell","action":{"command":"echo x > .github/workflows/ci.yml"},"classes":["ci.write"]}

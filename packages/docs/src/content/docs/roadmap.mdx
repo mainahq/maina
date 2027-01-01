@@ -37,6 +37,7 @@ What is released, and what the next release brings. The next release is read fro
 
 ### Features
 
+- Maina now asks first, by default, before it lets an agent install packages (`deps.install`), start a container (`container.run`), change permissions on a whole tree or for everyone (`fs.permissions`), stop a process (`process.stop`) or edit what CI runs (`ci.write`). _(@mainahq/cli, @mainahq/core)_
 - New `maina acp --agent <name>` runs maina as an ACP agent for editors such as Zed and JetBrains IDEs. _(@mainahq/cli)_
 - New `maina run <task>` runs a coding agent on a task in its own worktree, inside maina's OS sandbox. _(@mainahq/cli, @mainahq/core)_
 - Core gains the building blocks for independent review, holdout scenarios, stop outcomes, a repo brain and evidence passed by reference: _(@mainahq/core)_
