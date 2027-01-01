@@ -79,16 +79,19 @@ switch (mode) {
 		break;
 	case "mcp": {
 		await embedTreeSitter();
-		const [{ startServer }, { mcpRootResolver }] = await Promise.all([
-			import("@mainahq/mcp"),
-			import("../mcp-root"),
-		]);
+		const [{ startServer }, { mcpRootResolver }, { systemManagedLayer }] =
+			await Promise.all([
+				import("@mainahq/mcp"),
+				import("../mcp-root"),
+				import("../managed-system"),
+			]);
 		const cwd = process.cwd();
 		await startServer({
 			argv: process.argv,
 			env: process.env,
 			cwd,
 			home: homedir(),
+			managed: systemManagedLayer(homedir()),
 			resolveRoot: mcpRootResolver({
 				cwd,
 				home: homedir(),

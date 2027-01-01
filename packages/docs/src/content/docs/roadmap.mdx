@@ -124,6 +124,7 @@ What is released, and what the next release brings. The next release is read fro
 - Promotion reports count an action as decided without asking only when it is allowed, or denied and the label agrees. _(@mainahq/core)_
 - When a line of the queue for Maina Cloud is damaged on disk, the queue now records which event was lost and why, next to its other gaps. _(@mainahq/cli)_
 - On an enrolled machine, the inventory now counts Maina's hooks as installed for Codex and Cursor when they came with the Maina plugin, not only when they are in the user's own config. _(@mainahq/cli)_
+- On an enrolled machine, `maina decide` and the MCP server now follow the org's managed policy, as the gate and `maina run` already did. _(@mainahq/cli)_
 - When one Maina runtime cleans up after a crashed one, it can no longer remove the socket of a runtime that starts at that very moment. _(@mainahq/cli)_
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. _(@mainahq/cli)_
 - On an enrolled machine, a `maina run` whose first review fails now shows on the org's run board as waiting for a decision, and the terminal counts down while it waits. _(@mainahq/cli)_

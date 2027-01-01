@@ -77,12 +77,16 @@ function printAndReport(err: unknown, origin: string): void {
 // failure to start is still reported like a CLI crash.
 if (process.argv.includes("--mcp")) {
 	try {
-		const { startServer } = await import("@mainahq/mcp");
+		const [{ startServer }, { systemManagedLayer }] = await Promise.all([
+			import("@mainahq/mcp"),
+			import("@mainahq/runtime/src/managed-system"),
+		]);
 		await startServer({
 			argv: process.argv,
 			env: process.env,
 			cwd: process.cwd(),
 			home: homedir(),
+			managed: systemManagedLayer(homedir()),
 		});
 	} catch (err) {
 		printAndReport(err, "uncaughtException");

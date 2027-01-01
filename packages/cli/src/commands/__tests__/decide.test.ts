@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Backend, createRegistry } from "@mainahq/core";
+import { type Backend, createRegistry, parseManagedLayer } from "@mainahq/core";
 import { nodeFs } from "../../ports";
 import { decideAction } from "../decide";
 
@@ -110,6 +110,53 @@ describe("decideAction", () => {
 			trusted: ["actionClass=speckit.implement"],
 		});
 		expect(output.data?.verdict).toBe("deny");
+	});
+
+	test("the org's managed policy is the floor, as it is for the gate (#636)", async () => {
+		const layer = parseManagedLayer({
+			policy: {
+				version: 1,
+				action_classes: { "deps.install": { verdict: "deny" } },
+			},
+			version: 4,
+			etag: `sha256:${"c".repeat(64)}`,
+			signature: "signed",
+			keyId: "key_policy_1",
+			issuedAt: "2026-09-28T08:00:00.000Z",
+			budgetDirectives: [],
+		});
+		writePolicy(home, classPolicy("deps.install", "allow"));
+		const install = {
+			cwd: repo,
+			home,
+			type: "action.risk",
+			trusted: ["actionClass=deps.install"],
+		};
+		const alone = await decideAction(install, deps);
+		expect(alone.output.data?.verdict).toBe("allow");
+		const managed = await decideAction(install, {
+			...deps,
+			managed: () => layer,
+		});
+		expect(managed.output.data?.verdict).toBe("deny");
+		// A held bundle that does not verify answers nothing.
+		const broken = await decideAction(install, {
+			...deps,
+			managed: () => ({
+				ok: false,
+				error: [
+					{
+						kind: "invalid",
+						source: "managed",
+						file: undefined,
+						path: "",
+						message: "the held policy bundle v4 does not verify",
+					},
+				],
+			}),
+		});
+		expect(broken.output.data).toBeNull();
+		expect(broken.output.error?.message).toContain("does not verify");
 	});
 
 	test("an invalid policy is a config error with no verdict (fail closed)", async () => {

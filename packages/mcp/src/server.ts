@@ -43,7 +43,7 @@ import {
 import { servablePrompts } from "./prompts";
 import type { PromptDefinition } from "./prompts/shared";
 import type { McpRuntime, RootResolver } from "./runtime";
-import { systemRuntime } from "./system-runtime";
+import { type ManagedReader, systemRuntime } from "./system-runtime";
 import { contextTool } from "./tools/context";
 import { decideTool } from "./tools/decide";
 import {
@@ -317,6 +317,8 @@ export type StartServerInput = Readonly<{
 	env: Readonly<Record<string, string | undefined>>;
 	/** The user's home, for the user policy layer. */
 	home?: string;
+	/** The org's managed policy, on an enrolled machine. */
+	managed?: ManagedReader;
 	/** Where a call without an explicit root looks for the repository. */
 	cwd: string;
 	/** Replaces the default root resolution (the standalone runtime's own). */
@@ -357,6 +359,7 @@ async function serve(input: StartServerInput): Promise<void> {
 		cwd: input.cwd,
 		env: input.env,
 		...(input.home !== undefined ? { home: input.home } : {}),
+		...(input.managed !== undefined ? { managed: input.managed } : {}),
 		...(input.resolveRoot ? { resolveRoot: input.resolveRoot } : {}),
 	});
 	await startMcp(runtime, { tools: allow.tools });

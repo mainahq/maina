@@ -25,6 +25,7 @@ import {
 	hasFullCodeGraphIndex,
 	indexRepo,
 	loadPolicy,
+	type ManagedLayer,
 	openCodeGraph,
 	type PolicyError,
 	queryWiki,
@@ -47,6 +48,12 @@ import type {
 	WikiArticleRef,
 } from "./runtime";
 
+/** The managed layer now; `undefined` when this machine holds none. */
+export type ManagedReader = () => Result<
+	ManagedLayer | undefined,
+	readonly PolicyError[]
+>;
+
 export type SystemRuntimeOptions = Readonly<{
 	/** Where a call without an explicit root looks for the repository. */
 	cwd: string;
@@ -54,6 +61,11 @@ export type SystemRuntimeOptions = Readonly<{
 	env: Readonly<Record<string, string | undefined>>;
 	/** The user's home, for the user policy layer. Omitted: no user layer. */
 	home?: string;
+	/**
+	 * The org's managed policy on an enrolled machine (#592), the floor the
+	 * gate holds the other layers to. Omitted: none.
+	 */
+	managed?: ManagedReader;
 	resolveRoot?: RootResolver;
 }>;
 
@@ -234,12 +246,14 @@ export function systemRuntime(options: SystemRuntimeOptions): McpRuntime {
 	const mainaDir = (root: string) => join(root, ".maina");
 
 	const policyFor = async (root: string) => {
+		const managed = options.managed?.() ?? ok(undefined);
+		if (!managed.ok) return managed;
 		const user =
 			options.home === undefined
 				? ok(undefined)
 				: await readUserPolicy({ fs: systemFs }, options.home);
 		if (!user.ok) return user;
-		return loadPolicy({ fs: systemFs }, root, user.value);
+		return loadPolicy({ fs: systemFs }, root, user.value, managed.value);
 	};
 
 	return {
