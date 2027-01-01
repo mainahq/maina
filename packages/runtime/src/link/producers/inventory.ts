@@ -1,6 +1,7 @@
 /**
  * The `inventory` event (#591, spec §6.3, FR-INV-1): what this machine runs,
- * reported on start and on change, one event per installed agent.
+ * reported on start, on change and once a day, one event per installed
+ * agent.
  *
  * Per agent: its version, how many MCP servers it is configured with,
  * whether Maina's hooks are installed for it (`hooks: missing` when the
@@ -392,29 +393,41 @@ export function inventoryEvents(facts: InventoryFacts): readonly EventInput[] {
 }
 
 type InventoryReporter = Readonly<{
-	/** Enqueues each agent's event that changed since it was last queued; resolves to how many. */
+	/** Enqueues each agent's event that is due (see `createInventoryReporter`); resolves to how many. */
 	report: (facts: InventoryFacts) => Result<number, UplinkError>;
 }>;
 
 /**
- * Reports inventory on change: the first report sends every agent, a later
- * one only an agent whose event differs from the one last queued. An event
+ * How long an unchanged agent goes unreported. The protocol has no removal
+ * event, so an agent that is still here has to keep saying so.
+ */
+export const INVENTORY_RESEND_MS = 24 * 60 * 60_000;
+
+/**
+ * Reports inventory on change and once a day: the first report sends every
+ * agent, a later one only an agent whose event differs from the one last
+ * queued, or was queued a day ago (`INVENTORY_RESEND_MS`). An event
  * the sink did not queue (the device is not enrolled) is sent again next
  * time, so enrolling sends the inventory on the next report.
  */
-export function createInventoryReporter(sink: EventSink): InventoryReporter {
-	const last = new Map<string, string>();
+export function createInventoryReporter(
+	sink: EventSink,
+	now: () => number = Date.now,
+): InventoryReporter {
+	const last = new Map<string, Readonly<{ key: string; at: number }>>();
 	return {
 		report: (facts) => {
 			let queued = 0;
 			for (const input of inventoryEvents(facts)) {
 				const agent = String(input.data.agent);
 				const key = JSON.stringify(input.data);
-				if (last.get(agent) === key) continue;
+				const prior = last.get(agent);
+				const at = now();
+				if (prior?.key === key && at - prior.at < INVENTORY_RESEND_MS) continue;
 				const sent = sink.enqueue(input);
 				if (!sent.ok) return sent;
 				if (sent.value.queued) {
-					last.set(agent, key);
+					last.set(agent, { key, at });
 					queued++;
 				}
 			}
