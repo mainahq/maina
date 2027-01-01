@@ -196,9 +196,8 @@ describe("maina cloud status", () => {
 		await runCloud(["enrol"], h.ports);
 		cloud.state.revoked = true;
 		const sent = await createLinkClient(h.ports.link).send({
-			method: "POST",
-			path: "/link/v1/events",
-			body: {},
+			method: "GET",
+			path: "/link/v1/policy",
 		});
 		expect(sent.ok).toBe(false);
 		const s = harness(cloud);

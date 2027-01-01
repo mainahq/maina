@@ -1152,6 +1152,22 @@ describe("background loop", () => {
 		expect(runs).toBe(1);
 	});
 
+	test("stop aborts what the run in flight is waiting for", async () => {
+		let gaveUp = false;
+		const loop = startLoop(async (signal) => {
+			await new Promise<void>((resolve) => {
+				signal.addEventListener("abort", () => resolve());
+			});
+			gaveUp = true;
+			return 0;
+		});
+		await Bun.sleep(5);
+		expect(gaveUp).toBe(false);
+		loop.stop();
+		await Bun.sleep(5);
+		expect(gaveUp).toBe(true);
+	});
+
 	test("a task that fails is reported and the loop carries on", async () => {
 		const errors: unknown[] = [];
 		let runs = 0;
