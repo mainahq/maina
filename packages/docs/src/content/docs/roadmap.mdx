@@ -125,6 +125,7 @@ What is released, and what the next release brings. The next release is read fro
 - When a line of the queue for Maina Cloud is damaged on disk, the queue now records which event was lost and why, next to its other gaps. _(@mainahq/cli)_
 - When one Maina runtime cleans up after a crashed one, it can no longer remove the socket of a runtime that starts at that very moment. _(@mainahq/cli)_
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. _(@mainahq/cli)_
+- On an enrolled machine, a `maina run` whose first review fails now shows on the org's run board as waiting for a decision, and the terminal counts down while it waits. _(@mainahq/cli)_
 - On a machine enrolled in Maina Cloud, `maina run` exits as soon as its run is over. _(@mainahq/cli)_
 - Opt-in outcome sharing now splits a share into requests of at most 100 outcomes and 64 KiB, the cloud's per-request caps, so a large share is no longer refused whole. _(@mainahq/core)_
 - `maina sync pull` no longer trusts the cloud's prompt `path`: it writes only flat `*.md` file names and refuses absolute paths, `..`, `/` or `\` separators, Windows drive, UNC and device forms, Windows reserved device names (`CON.md`, `NUL.md`, `COM1.md`, ...), `:` and control characters. _(@mainahq/cli, @mainahq/core)_

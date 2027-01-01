@@ -19,6 +19,7 @@ import {
 	orchestratedAttempt,
 	type Review,
 	type RevisionPorts,
+	reviewHash,
 	runOutcome,
 	runWithRevision,
 } from "../run/revision";
@@ -121,7 +122,7 @@ const input = {
 } as const;
 
 describe("run events", () => {
-	test("a run lifecycle emits run.started, a step per gated call and run.finished under one run id", async () => {
+	test("a run lifecycle emits run.started, a step per gated call, its review and run.finished under one run id", async () => {
 		const c = control();
 		const { ports } = scripted(
 			[pass],
@@ -156,6 +157,12 @@ describe("run events", () => {
 				step: 2,
 				toolClass: "file.write",
 				verdict: "deny",
+			},
+			{
+				type: "receipt",
+				runId: RUN_ID,
+				receiptHash: reviewHash(RUN_ID, 1, pass),
+				passed: true,
 			},
 			{
 				type: "run.finished",
@@ -305,6 +312,108 @@ describe("remote stop", () => {
 		}
 		expect((await run.done).state).toBe("cancelled");
 		expect(isAlive(pids[0] as number)).toBe(false);
+	});
+});
+
+describe("the revision question (#650)", () => {
+	test("a failed review reaches the board before the run waits for its answer", async () => {
+		const events: RunLifecycleEvent[] = [];
+		const waits: unknown[] = [];
+		const c = createRunControl({
+			runId: RUN_ID,
+			source: "maina-run",
+			agent: "fake",
+			emit: (event) => {
+				events.push(event);
+			},
+			revisionWaitMs: 60_000,
+			onWait: (waitMs) => {
+				waits.push(waitMs, events.at(-1));
+				// Someone sees the failed receipt on the board and answers.
+				setTimeout(() => c.handle.grantRevision("grant_1"), 5);
+				return (answer) => {
+					waits.push(answer);
+				};
+			},
+		});
+		const receipt = await runWithRevision(input, {
+			...scripted([fail("lint"), pass]).ports,
+			control: c.control,
+		});
+		expect(receipt.status).toBe("passed");
+		expect(waits).toEqual([
+			60_000,
+			{
+				type: "receipt",
+				runId: RUN_ID,
+				receiptHash: reviewHash(RUN_ID, 1, fail("lint")),
+				passed: false,
+			},
+			"grant",
+		]);
+		// The passed second review takes the question back.
+		expect(
+			events.flatMap((e) => (e.type === "receipt" ? [e.passed] : [])),
+		).toEqual([false, true]);
+	});
+
+	test("nothing is announced when the run does not wait", async () => {
+		for (const [revisionWaitMs, granted] of [
+			[0, false],
+			[60_000, true],
+		] as const) {
+			let waits = 0;
+			const c = createRunControl({
+				runId: RUN_ID,
+				source: "maina-run",
+				agent: "fake",
+				emit: () => {},
+				revisionWaitMs,
+				onWait: () => {
+					waits++;
+					return () => {};
+				},
+			});
+			if (granted) c.handle.grantRevision("grant_1");
+			await runWithRevision(input, {
+				...scripted([fail("lint"), pass]).ports,
+				control: c.control,
+			});
+			expect(waits).toBe(0);
+		}
+	});
+
+	test("a progress display that throws never holds the run up", async () => {
+		const broken = (): never => {
+			throw new Error("terminal gone");
+		};
+		for (const onWait of [broken, () => broken]) {
+			const c = createRunControl({
+				runId: RUN_ID,
+				source: "maina-run",
+				agent: "fake",
+				emit: () => {},
+				revisionWaitMs: 60_000,
+				onWait,
+			});
+			const waiting = c.control.awaitRevision();
+			expect(c.handle.grantRevision("grant_1")).toBe(true);
+			expect(await waiting).toEqual({ kind: "grant", grantId: "grant_1" });
+		}
+	});
+
+	test("a review's hash names that review of that run", () => {
+		const hash = reviewHash(RUN_ID, 1, fail("lint"));
+		expect(hash).toMatch(/^sha256:[0-9a-f]{64}$/);
+		expect(reviewHash(RUN_ID, 1, fail("lint"))).toBe(hash);
+		for (const other of [
+			reviewHash("run_other", 1, fail("lint")),
+			reviewHash(RUN_ID, 2, fail("lint")),
+			reviewHash(RUN_ID, 1, fail("types")),
+			reviewHash(RUN_ID, 1, pass),
+		]) {
+			expect(other).not.toBe(hash);
+		}
 	});
 });
 
