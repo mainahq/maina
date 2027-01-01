@@ -1234,6 +1234,8 @@ describe("gate.self_override: OpenCode's config and plugins (#664)", () => {
 			"rm -rf .opencode",
 			"rm -rf /home/dev/cfg/opencode/maina",
 			"git restore --source=HEAD~1 -- 'opencode.*'",
+			"git restore --source=HEAD~1 -- '[o]pencode.*'",
+			"git restore --source=HEAD~1 -- '?pencode.json'",
 			"git restore --source=HEAD~1 -- '.opencode/*'",
 			"rm ~/.config/opencode/plugins/*.js",
 		]) {

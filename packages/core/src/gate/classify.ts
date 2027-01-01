@@ -2551,9 +2551,9 @@ function globMatchesGateControl(path: string): boolean {
 		(name) =>
 			globMatches(tokens, name) &&
 			isGateControlFile(`${dir}${name}`) &&
-			// It counts in every directory, so only a glob that starts to name it
-			// does: `*` would make each one a control file.
-			(!name.startsWith("opencode.") || /^o/i.test(glob)),
+			// It counts in every directory, so a glob that opens with `*`
+			// does not: `*` alone would make each one hold a control file.
+			(!name.startsWith("opencode.") || tokens[0]?.kind !== "star"),
 	);
 }
 
