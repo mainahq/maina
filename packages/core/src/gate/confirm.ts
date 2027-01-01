@@ -158,14 +158,15 @@ export function installsPackages(
 	if (spec.locked?.some((flag) => own.includes(flag))) return false;
 	const { sub, rest } = subcommand(own, spec.values);
 	// `yarn` on its own installs, options or not; `yarn --version` does not.
+	if (sub === null) return true;
 	if (sub === undefined)
 		return name === "yarn" && !own.some((w) => w === "--version" || w === "-v");
 	if (name === "yarn" && sub === "workspace")
 		return rest.length > 1 && installsPackages("yarn", rest.slice(1));
-	if (GROUPS[name]?.includes(sub))
-		return ["install", "add", "upgrade"].includes(
-			subcommand(rest, spec.values).sub ?? "",
-		);
+	if (GROUPS[name]?.includes(sub)) {
+		const inner = subcommand(rest, spec.values).sub;
+		return inner === null || /^(install|add|upgrade)$/.test(inner ?? "");
+	}
 	if (!spec.installs.includes(sub)) return false;
 	// Building and installing this repo's own code brings nothing in.
 	if (name === "go" && sub === "install")
@@ -182,22 +183,20 @@ function beforeEnd(words: readonly Word[]): readonly Word[] {
 /**
  * The first word that is neither an option nor the value of one in `values`
  * (nor cargo's `+toolchain`), and the words after it: `add` in `pnpm
- * --filter web add zod`, `run` in `npm --silent run install`. A word the
- * gate cannot resolve is passed over, as it may be an option or nothing.
+ * --filter web add zod`, `run` in `npm --silent run install`. `null` when the
+ * gate cannot resolve that word, which may then be an install.
  */
 function subcommand(
 	words: readonly Word[],
 	values: readonly string[] = [],
-): Readonly<{ sub: string | undefined; rest: readonly Word[] }> {
+): Readonly<{ sub: Word | undefined; rest: readonly Word[] }> {
 	const at = words.findIndex(
 		(w, i) =>
-			w !== null &&
-			!/^[-+]/.test(w) &&
-			!(i > 0 && values.includes(words[i - 1] ?? "")),
+			!/^[-+]/.test(w ?? "") && !(i > 0 && values.includes(words[i - 1] ?? "")),
 	);
 	return at < 0
 		? { sub: undefined, rest: [] }
-		: { sub: words[at] ?? undefined, rest: words.slice(at + 1) };
+		: { sub: words[at], rest: words.slice(at + 1) };
 }
 
 // ── Permissions (`fs.permissions`) ──────────────────────────────────────────
@@ -258,21 +257,23 @@ export function stopsProcess(
 	command: string,
 	args: readonly Readonly<{ text: Word; raw: string }>[],
 ): boolean {
-	const end = args.findIndex((a) => a.text === "--");
-	const own = end < 0 ? args : args.slice(0, end);
-	if (own.some((a) => LOOKS[command]?.test(a.text ?? ""))) return false;
-	const signal = own.findIndex((a) => SIGNAL[command]?.test(a.text ?? ""));
-	if (signal >= 0 && own[signal + 1]?.text === "0") return false;
-	if (command !== "kill") return true;
-	const targets = [
-		...own.filter(
-			(a, i) => !a.text?.startsWith("-") && (signal < 0 || i !== signal + 1),
-		),
-		...(end < 0 ? [] : args.slice(end + 1)),
-	];
-	const isOwnJob = (a: (typeof args)[number]) =>
-		/^%/.test(a.text ?? "") || /^"?\$!"?$/.test(a.raw);
-	return targets.length === 0 || !targets.every(isOwnJob);
+	const takesSignal = (at: number): boolean =>
+		SIGNAL[command]?.test(args[at]?.text ?? "") === true;
+	// `kill` reads options up to its first target (`kill 123 -l` stops 123);
+	// the other two read them anywhere before `--`.
+	const end = args.findIndex(
+		(a, i) =>
+			a.text === "--" ||
+			(command === "kill" && !a.text?.startsWith("-") && !takesSignal(i - 1)),
+	);
+	const options = end < 0 ? args : args.slice(0, end);
+	if (options.some((a) => LOOKS[command]?.test(a.text ?? ""))) return false;
+	if (options.some((a, i) => a.text === "0" && takesSignal(i - 1)))
+		return false;
+	const targets = end < 0 ? [] : args.slice(end);
+	const isOwnJob = (a: (typeof args)[number]): boolean =>
+		a.text === "--" || /^%/.test(a.text ?? "") || /^"?\$!"?$/.test(a.raw);
+	return command !== "kill" || targets.length === 0 || !targets.every(isOwnJob);
 }
 
 // ── CI workflows (`ci.write`) ───────────────────────────────────────────────

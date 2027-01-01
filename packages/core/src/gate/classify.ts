@@ -343,6 +343,7 @@ function landsOnGateControl(
 	const dest = resolvePath(destination, cwd, ctx.gate.home) ?? destination;
 	if (isScratchPath(dest)) return;
 	if (isGateControlFile(dest)) ctx.out.add("gate.self_override");
+	if (editsCi(dest)) ctx.out.add("ci.write");
 	const intoControlDir = isGateControlTree(dest);
 	// After a trailing slash `rsync` takes the contents; for `cp` and `mv`,
 	// GNU takes the directory and BSD `cp` the contents, so both count.
@@ -3407,6 +3408,7 @@ function permissionClassifier(
 	// A scratch dir is the agent's own; anything else, known or not, asks.
 	const scratch =
 		targets.length > 0 &&
+		!isOpaque(args) &&
 		targets.every((t) =>
 			isScratchPath(resolvePath(t, cwd, ctx.gate.home) ?? t),
 		);

@@ -216,14 +216,11 @@ const execs = (args: readonly Word[]): readonly DockerClass[] =>
 const starts = (args: readonly Word[]): readonly DockerClass[] =>
 	leadsWithHelp(args) ? [] : ["container.run"];
 
-/** `--help` among the leading options, where it is docker's own. */
-function leadsWithHelp(args: readonly Word[]): boolean {
-	for (const a of args) {
-		if (a === "--help") return true;
-		if (a === null || !a.startsWith("-")) return false;
-	}
-	return false;
-}
+/**
+ * Docker's own `--help`. Only as the first word: further on it can be an
+ * option's value (`run --label --help IMAGE`) or the container's.
+ */
+const leadsWithHelp = (args: readonly Word[]): boolean => args[0] === "--help";
 
 /**
  * `rm -v`/`--volumes` also deletes the container's anonymous volumes. An
