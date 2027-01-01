@@ -617,6 +617,7 @@ export {
 	type GateResult as GateEvaluation,
 	gateModelInputs,
 	gateShadowRequests,
+	trustPolicy,
 } from "./gate/evaluate";
 export type {
 	FileReadAction,

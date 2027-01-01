@@ -32,6 +32,7 @@ import {
 	outrankedAllowRules,
 	readUserPolicy,
 	systemProcess,
+	trustPolicy,
 	VERSION,
 } from "@mainahq/core";
 import { nodeLinkCrypto } from "@mainahq/runtime/src/link/keys";
@@ -685,6 +686,11 @@ export async function checkManagedPolicy(
 	const effective = policy?.ok ? policy.value : undefined;
 	const overridden = effective?.managed?.overridden ?? [];
 	const exceptions = effective?.managed?.exceptions ?? [];
+	// As the gate reads them: an irreversible allow you don't back still asks.
+	const classes =
+		effective === undefined
+			? {}
+			: trustPolicy(effective, []).policy.action_classes;
 	warnings.push(
 		...overridden.map(
 			(o) =>
@@ -714,9 +720,7 @@ export async function checkManagedPolicy(
 	}
 	return {
 		exceptions,
-		notes: exceptions.map((e) =>
-			describeException(e, effective?.action_classes[e.actionClass]),
-		),
+		notes: exceptions.map((e) => describeException(e, classes[e.actionClass])),
 		summary,
 		status: status.signature,
 		version: status.version,

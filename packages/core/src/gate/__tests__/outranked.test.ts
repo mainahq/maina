@@ -137,11 +137,12 @@ describe("outrankedAllowRules", () => {
 
 	test("lists a push to a branch only the org protects", async () => {
 		const push = [{ match: "git push origin release" }];
-		const found = await outranked({}, push, {
+		const classes = { "git.push.protected": ASK };
+		const found = await outranked(classes, push, {
 			protected_branches: ["release"],
 		});
 		expect(named(found)).toEqual(["git push origin release"]);
-		expect(await outranked({}, push)).toEqual([]);
+		expect(await outranked(classes, push)).toEqual([]);
 	});
 
 	test("doesn't list a rule that never matched because another one did", async () => {
