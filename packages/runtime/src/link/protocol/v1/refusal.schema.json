@@ -39,6 +39,7 @@
 				"forbidden",
 				"no_policy",
 				"policy_conflict",
+				"approval_refused",
 				"not_found",
 				"schema_version_not_found",
 				"rate_limited",
@@ -154,6 +155,10 @@
 		"policy_conflict": {
 			"const": "policy_conflict",
 			"description": "Policy pull: the scope's published layers don't compile together. Keep the last good bundle until an admin fixes a layer."
+		},
+		"approval_refused": {
+			"const": "approval_refused",
+			"description": "Approvals: the cloud won't take this ask (the org's plan has no remote approvals, the class only passes at a terminal, or the ask or decision id already belongs to another ask). Apply the ask's fallback locally; never an allow."
 		},
 		"not_found": {
 			"const": "not_found",

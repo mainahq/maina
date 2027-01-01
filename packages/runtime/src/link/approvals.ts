@@ -36,7 +36,8 @@
  *   the approver there. A resolution is used once.
  * - **Events.** `approval.requested` is enqueued for the uplink when an
  *   ask is taken and `approval.resolved` when an approval or denial is
- *   applied, metadata only. The cloud records timeouts itself.
+ *   applied, both naming the ask, metadata only. The cloud records timeouts
+ *   itself.
  */
 
 import type { GateApprovalNote, Result } from "@mainahq/core";
@@ -328,10 +329,18 @@ export function createRemoteApprovals(ports: ApprovalsPorts): Readonly<{
 				// Unverified, it may not loosen anything: the local prompt stands in.
 				if (dark)
 					return { outcome: "ask-local", note: note("untrusted", named) };
-				enqueue("approval.resolved", { resolution: "approved", latencyMs });
+				enqueue("approval.resolved", {
+					resolution: "approved",
+					latencyMs,
+					askId: entry.askId,
+				});
 				return { outcome: "allow", note: note("approved", named) };
 			case "denied":
-				enqueue("approval.resolved", { resolution: "denied", latencyMs });
+				enqueue("approval.resolved", {
+					resolution: "denied",
+					latencyMs,
+					askId: entry.askId,
+				});
 				return { outcome: "deny", note: note("denied", named) };
 			case "timeout":
 				return {
@@ -390,7 +399,10 @@ export function createRemoteApprovals(ports: ApprovalsPorts): Readonly<{
 		};
 		prune();
 		open.set(ask.key, entry);
-		enqueue("approval.requested", unsigned.data);
+		enqueue("approval.requested", {
+			...unsigned.data,
+			askId: unsigned.askId,
+		});
 		if (reply.resolution !== undefined) {
 			return { ok: false, error: settle(w, entry, reply.resolution) };
 		}

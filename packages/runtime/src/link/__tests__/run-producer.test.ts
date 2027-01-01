@@ -75,6 +75,7 @@ describe("runEvent", () => {
 			host: "maina-run",
 			repoHash: HASH_A,
 			branchHash: HASH_B,
+			source: "maina-run",
 		});
 		expect(events[2]?.data).toEqual({
 			step: 2,
@@ -97,7 +98,7 @@ describe("runEvent", () => {
 			host: "/usr/local/bin/claude",
 			repoHash: "acme/payments",
 		});
-		expect(started?.data).toEqual({ agent: "unknown" });
+		expect(started?.data).toEqual({ agent: "unknown", source: "plugin" });
 		const step = runEvent({
 			type: "run.step",
 			runId: RUN_ID,
@@ -237,6 +238,7 @@ describe("createPluginRuns", () => {
 		expect(events[0]?.data).toEqual({
 			agent: "claude-code",
 			host: "claude-code",
+			source: "plugin",
 		});
 		expect(events.slice(1, 3).map((e) => e.data)).toEqual([
 			{ step: 1, toolClass: "shell", verdict: "allow" },

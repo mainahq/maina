@@ -13,4 +13,4 @@
 
 /** sha256 of `./v1/manifest.json` (protocol v1). Changed only by the sync script. */
 export const LINK_V1_MANIFEST_SHA256 =
-	"4b2c16932bc3a063bd5736344fb10ecc194452ace651904ab5e91ccce7bb9d3d";
+	"f621025caf7314fb097024ed54aeb420252808335b8b0f0218b8f03d930729ce";

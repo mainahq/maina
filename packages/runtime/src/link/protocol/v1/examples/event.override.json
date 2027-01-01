@@ -6,6 +6,7 @@
 	"dataClass": "metadata",
 	"runId": "run_01J9Z3N2B6WQ",
 	"data": {
+		"decisionId": "dec_01J9Z3Q0",
 		"decisionType": "action.risk",
 		"fromAction": "deny",
 		"toAction": "allow",

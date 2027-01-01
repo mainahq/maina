@@ -18,17 +18,10 @@
  * Metadata only: the run id, the agent and host as labels, the repo and
  * branch as salted hashes, the tool class, the verdict and counts. A value
  * of another shape (a name, a path, a command) is never sent.
- *
- * The pinned v1 event schema has no `source` field yet (the cloud derives
- * `ci` from a CI identity and `plugin` otherwise). A run's source is kept
- * with the run here, and sent once the pinned schema takes it.
  */
 
 import type { Result } from "@mainahq/core";
 import type { EventInput } from "../outbox";
-import eventSchema from "../protocol/v1/event.schema.json" with {
-	type: "json",
-};
 import type { UplinkError } from "../uplink";
 import {
 	count,
@@ -103,10 +96,6 @@ export const isRunVerdict = oneOf(VERDICTS);
 const isOutcome = oneOf(OUTCOMES);
 const isSource = oneOf(RUN_SOURCES);
 
-/** Whether the pinned schema takes `source` on `run.started` (not v1 yet). */
-const SOURCE_ON_WIRE =
-	"source" in eventSchema.$defs["run.started.metadata"].properties;
-
 const isCount = (value: unknown): value is number =>
 	typeof value === "number" && Number.isFinite(value) && value >= 0;
 
@@ -123,7 +112,7 @@ export function runEvent(fact: RunFact): EventInput | null {
 					...optional("host", fact.host, isLabel),
 					...optional("repoHash", fact.repoHash, isHash),
 					...optional("branchHash", fact.branchHash, isHash),
-					...(SOURCE_ON_WIRE ? optional("source", fact.source, isSource) : {}),
+					...optional("source", fact.source, isSource),
 				},
 			};
 		case "run.step":
