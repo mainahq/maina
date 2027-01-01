@@ -2961,10 +2961,17 @@ function fetchClassifier(
 ): void {
 	ctx.out.add("network.fetch");
 	requestClasses(requestTraits(tool, args), ctx.out);
+	const into = downloadDir(literalArgs(args));
+	const landing = (name: string): string =>
+		into === undefined || name.startsWith("/") || name === "-"
+			? name
+			: `${into}/${name}`;
 	// Record where the fetch writes, for a later `sh <that file>`, and flag a
-	// write outside the workspace.
-	const record = (target: string): void => {
-		ctx.downloads.add(baseCommand(target));
+	// write outside the workspace. Only curl's directory applies to a named
+	// output (`wget -P dir -O file` ignores the directory).
+	const record = (name: string): void => {
+		ctx.downloads.add(baseCommand(name));
+		const target = tool === "curl" ? landing(name) : name;
 		const resolved = resolvePath(target, cwd, ctx.gate.home);
 		if (isGateControlFile(resolved ?? target))
 			ctx.out.add("gate.self_override");
@@ -3079,7 +3086,6 @@ function fetchClassifier(
 	}
 	// `wget URL` / `curl -O URL` saves to each URL's basename.
 	if (!sawOutput || sawUrlOutput) {
-		const into = downloadDir(literalArgs(args));
 		for (const rawUrl of positional(args)) {
 			if (!/^[a-z]+:\/\//i.test(rawUrl)) continue;
 			const clean = rawUrl.split(/[?#]/)[0] ?? rawUrl;
@@ -3093,7 +3099,7 @@ function fetchClassifier(
 				ctx.downloads.add(name);
 			}
 			if (!sawUrlOutput && tool !== "wget") continue;
-			const file = into === undefined ? name : `${into}/${name}`;
+			const file = landing(name);
 			const path = resolvePath(file, cwd, ctx.gate.home) ?? file;
 			if (isGateControlFile(path)) ctx.out.add("gate.self_override");
 			if (editsCi(path, ctx.event.root)) ctx.out.add("ci.write");
@@ -3104,12 +3110,12 @@ function fetchClassifier(
 /** The directory `curl --output-dir` or `wget -P` saves into. */
 function downloadDir(words: readonly string[]): string | undefined {
 	const at = words.findIndex((w) =>
-		/^(--output-dir|--directory-prefix|-P)(=|$)/.test(w),
+		/^((--output-dir|--directory-prefix)(=|$)|-P)/.test(w),
 	);
 	const word = words[at];
-	return word?.includes("=")
-		? word.slice(word.indexOf("=") + 1)
-		: word && words[at + 1];
+	if (word === undefined) return undefined;
+	const attached = word.replace(/^(-P|--[a-z-]+=?)/, "");
+	return attached === "" ? words[at + 1] : attached;
 }
 
 const CLASSIFIERS: Readonly<Record<string, Classifier>> = {

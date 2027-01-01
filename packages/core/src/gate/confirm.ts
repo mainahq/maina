@@ -156,7 +156,11 @@ export function installsPackages(
 	const own = beforeEnd(words);
 	if (own.some((w) => w === "--help" || w === "-h")) return false;
 	if (spec.locked?.some((flag) => own.includes(flag))) return false;
-	const { sub, rest } = subcommand(own, spec.values);
+	// `npm -- install zod` installs too; `npm run x -- install` is a `run`.
+	const { sub, rest } = subcommand(
+		words.filter((w) => w !== "--"),
+		spec.values,
+	);
 	// `yarn` on its own installs, options or not; `yarn --version` does not.
 	if (sub === null) return true;
 	if (sub === undefined)
