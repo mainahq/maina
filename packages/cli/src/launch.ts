@@ -37,6 +37,21 @@ export function findBun({ path, platform, canRun }: BunLookup): string | null {
 	);
 }
 
+/** What the CLI can still do with no Bun: print its version or help. */
+const NO_BUN_ARGS = new Set(["--version", "-V", "--help", "-h"]);
+
+/**
+ * True when Node alone can run these arguments. Every command uses Bun's
+ * APIs, so without Bun the bin stops with {@link NEEDS_BUN} instead of
+ * crashing part way (or reporting a clean result it never checked).
+ */
+export function runsWithoutBun(args: readonly string[]): boolean {
+	return args.length > 0 && args.every((arg) => NO_BUN_ARGS.has(arg));
+}
+
+export const NEEDS_BUN =
+	"Maina needs Bun 1.0 or later. Install it from https://bun.sh, then run this again.\n";
+
 /** Node >= 22.15, not on Windows. Older type packages do not declare it. */
 type Execve = (
 	file: string,
