@@ -59,6 +59,8 @@ describe("asks first", () => {
 				"uv add httpx",
 				"uv pip install httpx",
 				"uv tool install ruff",
+				"uv pip sync requirements.txt",
+				'go install "$PACKAGE"',
 				"poetry add httpx",
 				"conda install -n env numpy",
 				"cargo add serde",
@@ -126,6 +128,7 @@ describe("asks first", () => {
 				"docker run --rm -it node:22 bash",
 				"docker run ubuntu bash --help",
 				"docker container run nginx",
+				"docker container start api",
 				"docker run --label --help alpine",
 				"docker create nginx",
 				"docker start api",
@@ -146,6 +149,12 @@ describe("asks first", () => {
 		);
 	});
 
+	test("a container action the gate cannot read is shell.opaque", () => {
+		expect(classesOf('docker container "$ACTION" nginx')).toContain(
+			"shell.opaque",
+		);
+	});
+
 	test("a broad permission change is fs.permissions; one file's bit is not", () => {
 		each(
 			"fs.permissions",
@@ -162,6 +171,7 @@ describe("asks first", () => {
 				'chmod "$MODE" notes.txt',
 				'chmod -R 777 /tmp/scratch "$DIR"',
 				"chmod 2 build.sh",
+				"chmod +777 build.sh",
 				"chmod 66 build.sh",
 				"chmod o=u notes.txt",
 				"chmod -v -- 777 notes.txt",
@@ -203,6 +213,8 @@ describe("asks first", () => {
 				"kill 123 -l",
 				"lsof -ti:3000 | xargs kill --",
 				"pkill -F --help",
+				"pkill -0 --signal TERM -P 1234",
+				"killall -0 -KILL node",
 				"pkill -F --signal 0",
 				"killall -u --help",
 				"kill 123 -s 0",
@@ -222,6 +234,7 @@ describe("asks first", () => {
 				"kill %1",
 				"kill $!",
 				'kill -9 "$!"',
+				`kill "\${!}"`,
 				"pgrep node",
 				"ps aux",
 			],
@@ -243,6 +256,7 @@ describe("asks first", () => {
 				"touch .circleci/config.yml",
 				"cp -r workflows/ .github",
 				"cp -r template/.github .",
+				"cp -rT payload .github",
 				"rsync -a template/ .github/",
 				"rsync -a ci.yml .gitlab-ci.yml",
 				"rsync -a ci.yml .github/workflows/",

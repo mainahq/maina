@@ -343,7 +343,15 @@ function landsOnGateControl(
 	const dest = resolvePath(destination, cwd, ctx.gate.home) ?? destination;
 	if (isOwnScratch(dest, ctx.event.root)) return;
 	if (isGateControlFile(dest)) ctx.out.add("gate.self_override");
-	if (editsCi(dest, ctx.event.root)) ctx.out.add("ci.write");
+	// With `-T` the source becomes the destination itself (`cp -rT x .github`).
+	const replaces =
+		how.tree &&
+		literalArgs(args).some((a) => /^(-[a-zA-Z]*T|--no-target-dir)/.test(a));
+	if (
+		editsCi(dest, ctx.event.root) ||
+		(replaces && movesCi(dest, ctx.event.root))
+	)
+		ctx.out.add("ci.write");
 	const intoControlDir = isGateControlTree(dest);
 	// After a trailing slash `rsync` takes the contents; for `cp` and `mv`,
 	// GNU takes the directory and BSD `cp` the contents, so both count.

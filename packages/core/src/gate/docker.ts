@@ -129,6 +129,7 @@ export function classifyDocker(words: readonly Word[]): readonly DockerClass[] {
 	if (STARTS.has(group)) return starts(rest);
 	if (group === "rm") return removesVolumes(rest);
 	const [action, ...args] = rest;
+	if (group === "container" && action === null) return ["shell.opaque"];
 	if (group === "stack" && action === "deploy") return ["deploy"];
 	if (group === "container" && action === "exec") return execs(args);
 	if (group === "container" && STARTS.has(action ?? "")) return starts(args);

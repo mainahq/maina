@@ -165,12 +165,12 @@ export function installsPackages(
 		return rest.length > 1 && installsPackages("yarn", rest.slice(1));
 	if (GROUPS[name]?.includes(sub)) {
 		const inner = subcommand(rest, spec.values).sub;
-		return inner === null || /^(install|add|upgrade)$/.test(inner ?? "");
+		return inner === null || /^(install|add|upgrade|sync)$/.test(inner ?? "");
 	}
 	if (!spec.installs.includes(sub)) return false;
 	// Building and installing this repo's own code brings nothing in.
 	if (name === "go" && sub === "install")
-		return rest.some((w) => w?.includes("@"));
+		return rest.some((w) => w === null || w.includes("@"));
 	return !(name === "cargo" && rest.includes("--path"));
 }
 
@@ -226,7 +226,7 @@ export function broadensPermissions(
  * umask decides, which keeps others out unless it was set not to.
  */
 function worldWritable(mode: string): boolean {
-	if (/^[0-7]+$/.test(mode)) return /[2367]$/.test(mode);
+	if (/^[+=]?[0-7]+$/.test(mode)) return /[2367]$/.test(mode);
 	return mode
 		.split(",")
 		.some((clause) => /^[ugoa]*[oa].*[+=]([rxXst]*w|[ug])/.test(clause));
@@ -270,6 +270,11 @@ export function stopsProcess(
 	// After another option it may be that one's value (`pkill -F --help`).
 	const leads = (i: number): boolean =>
 		i <= 0 || options[i - 1]?.text?.startsWith("-") === false;
+	// The last signal wins (`pkill -0 --signal TERM x`), so two of them ask.
+	const signals = options.filter((a) =>
+		/^(-s|-n|--signal(=.*)?|-\d+|-[A-Z]{2}\S*)$/.test(a.text ?? ""),
+	);
+	if (signals.length > 1) return true;
 	if (options.some((a, i) => leads(i) && LOOKS[command]?.test(a.text ?? "")))
 		return false;
 	if (
@@ -279,7 +284,7 @@ export function stopsProcess(
 	if (command !== "kill") return true;
 	const targets = end < 0 ? [] : args.slice(end).filter((a) => a.text !== "--");
 	const isOwnJob = (a: (typeof args)[number]): boolean =>
-		/^%/.test(a.text ?? "") || /^"?\$!"?$/.test(a.raw);
+		/^%/.test(a.text ?? "") || /^"?\$(!|\{!\})"?$/.test(a.raw);
 	return targets.length === 0 || !targets.every(isOwnJob);
 }
 
