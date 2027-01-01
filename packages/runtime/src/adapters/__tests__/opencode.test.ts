@@ -179,6 +179,38 @@ describe("fromOpencode", () => {
 		]);
 	});
 
+	test("a server's tool named like one of OpenCode's own is the server's", () => {
+		const patchText = "*** Begin Patch\n*** Add File: a.ts\n+x\n*** End Patch";
+		const mcp = { kind: "mcp", server: "apply", tool: "patch" };
+		const own = (events: unknown) =>
+			(events as readonly Record<string, unknown>[]).map(
+				({ kind, server, tool, path }) =>
+					kind === "mcp" ? { kind, server, tool } : { kind, path },
+			);
+		// OpenCode 2 says whose it is.
+		expect(
+			own(
+				actions(
+					call(
+						"apply_patch",
+						{ patchText, force: true },
+						{ mcp_server: "apply", mcp_tool: "patch" },
+					),
+				),
+			),
+		).toEqual([mcp]);
+		// OpenCode 1 does not, so it is judged as both.
+		const servers = { mcp_servers: ["apply"] };
+		expect(own(actions(call("apply_patch", { patchText }, servers)))).toEqual([
+			{ kind: "file.write", path: "a.ts" },
+			mcp,
+		]);
+		// Without a patch it can only be the server's.
+		expect(own(actions(call("apply_patch", { id: 1 }, servers)))).toEqual([
+			mcp,
+		]);
+	});
+
 	test("any other tool is gated, never skipped", () => {
 		expect(actions(call("deploy", { to: "prod" }))).toEqual([
 			{

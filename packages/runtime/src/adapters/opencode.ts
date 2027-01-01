@@ -111,7 +111,7 @@ const text = (value: unknown): string | undefined =>
 // ── fromOpencode ────────────────────────────────────────────────────────────
 
 type Action = Readonly<{ kind: string; input: Payload }>;
-type Mapped = readonly Action[] | Readonly<{ malformed: string }> | null;
+type Mapped = readonly Action[] | Readonly<{ malformed: string }>;
 
 const without = (tool: string, field: string): Mapped => ({
 	malformed: `${tool} without ${field}`,
@@ -135,11 +135,11 @@ function commandIn(
 const inToolName = (server: string): string =>
 	server.replace(/[^A-Za-z0-9_-]/g, "_");
 
-/** An MCP tool's server and own name; `opencode`'s when it has no server. */
+/** The MCP server a tool belongs to and its own name there, if one fits. */
 function mcpNames(
 	tool: string,
 	payload: Payload,
-): Readonly<{ server: string; tool: string }> {
+): Readonly<{ server: string; tool: string }> | undefined {
 	const server = text(payload.mcp_server);
 	if (server !== undefined) {
 		return { server, tool: text(payload.mcp_tool) ?? tool };
@@ -151,16 +151,16 @@ function mcpNames(
 		.filter((s) => tool.startsWith(`${inToolName(s)}_`))
 		.sort((a, b) => b.length - a.length);
 	return named === undefined
-		? { server: HOST, tool }
+		? undefined
 		: { server: named, tool: tool.slice(inToolName(named).length + 1) };
 }
 
-function mapTool(
+/** What one of OpenCode's own tools does; undefined for any other. */
+function mapBuiltin(
 	tool: string,
 	input: Payload,
 	cwd: string | undefined,
-	payload: Payload,
-): Mapped {
+): Mapped | undefined {
 	const path = text(input.path) ?? text(input.filePath);
 	switch (tool) {
 		case "bash":
@@ -236,14 +236,39 @@ function mapTool(
 						},
 					];
 		}
-		default: {
-			// A server's tool can be named like an ignored one (`plan`, `exit`).
-			const names = mcpNames(tool, payload);
-			return names.server === HOST && IGNORED_TOOLS.has(tool)
-				? null
-				: [{ kind: "mcp", input: { ...names, arguments: input } }];
-		}
+		default:
+			return undefined;
 	}
+}
+
+/**
+ * The actions of one call; null for a tool that is not gated. A server's tool
+ * can share a name with one of OpenCode's own (`apply` with `patch`). OpenCode
+ * 2 says which it is. OpenCode 1 does not, so the call is judged as both.
+ */
+function mapTool(
+	tool: string,
+	input: Payload,
+	cwd: string | undefined,
+	payload: Payload,
+): Mapped | null {
+	const names = mcpNames(tool, payload);
+	const mcp = (own: Readonly<{ server: string; tool: string }>): Action => ({
+		kind: "mcp",
+		input: { ...own, arguments: input },
+	});
+	if (names !== undefined && text(payload.mcp_server) !== undefined) {
+		return [mcp(names)];
+	}
+	const builtin = mapBuiltin(tool, input, cwd);
+	if (names !== undefined) {
+		// Arguments its own tool can't run on are the server's.
+		return builtin === undefined || "malformed" in builtin
+			? [mcp(names)]
+			: [...builtin, mcp(names)];
+	}
+	if (builtin !== undefined) return builtin;
+	return IGNORED_TOOLS.has(tool) ? null : [mcp({ server: HOST, tool })];
 }
 
 /**
