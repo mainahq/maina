@@ -17,9 +17,18 @@ type Manager = Readonly<{
 	installs: readonly string[];
 	/** Flags that install exactly what the committed lockfile pins. */
 	locked?: readonly string[];
+	/** Options before the subcommand that take the next word as a value. */
+	values?: readonly string[];
 }>;
 
-const SYSTEM: Manager = { installs: ["install", "reinstall", "upgrade"] };
+const SYSTEM: Manager = {
+	installs: ["install", "reinstall", "upgrade"],
+	values: [
+		...["-o", "--option", "-c", "--config", "-t", "--target-release"],
+		...["--enablerepo", "--disablerepo", "--repo", "--installroot"],
+		...["--releasever", "--setopt"],
+	],
+};
 
 /**
  * Installs that only follow the lockfile (`npm ci`, `--frozen-lockfile`,
@@ -32,38 +41,90 @@ const MANAGERS: Readonly<Record<string, Manager>> = {
 			...["install", "i", "in", "ins", "inst", "add"],
 			...["install-test", "it", "update", "up", "upgrade"],
 		],
+		values: [
+			...["--prefix", "-C", "--workspace", "-w", "--registry", "--cache"],
+			...["--userconfig", "--globalconfig", "--loglevel", "--location"],
+			...["--omit", "--include", "--tag", "--otp", "--script-shell"],
+		],
 	},
 	pnpm: {
 		installs: ["install", "i", "add", "update", "up", "upgrade"],
 		locked: ["--frozen-lockfile"],
+		values: [
+			...["-C", "--dir", "--filter", "-F", "--filter-prod", "--registry"],
+			...["--reporter", "--loglevel", "--store-dir"],
+			"--workspace-concurrency",
+		],
 	},
 	yarn: {
 		installs: ["install", "add", "up", "upgrade"],
 		locked: ["--frozen-lockfile", "--immutable"],
+		values: [
+			...["--cwd", "--registry", "--cache-folder", "--modules-folder"],
+			...["--global-folder", "--link-folder", "--mutex", "--use-yarnrc"],
+			...["--network-timeout", "--network-concurrency"],
+		],
 	},
 	bun: {
 		installs: ["install", "i", "add", "a", "update"],
 		locked: ["--frozen-lockfile"],
+		values: [
+			...["--cwd", "--config", "-c", "--registry", "--cache-dir"],
+			...["--filter", "--backend", "--env-file"],
+		],
 	},
-	deno: { installs: ["install", "i", "add"], locked: ["--frozen"] },
-	pip: { installs: ["install"] },
+	deno: {
+		installs: ["install", "i", "add"],
+		locked: ["--frozen"],
+		values: ["-L", "--log-level", "--config", "-c"],
+	},
+	pip: {
+		installs: ["install"],
+		values: [
+			...["--python", "--log", "--proxy", "--timeout", "--retries"],
+			...["--cache-dir", "--cert", "--client-cert", "--trusted-host"],
+			...["--exists-action", "--keyring-provider"],
+		],
+	},
 	pipx: { installs: ["install", "upgrade", "inject"] },
-	pipenv: { installs: ["install", "update"], locked: ["--deploy"] },
-	poetry: { installs: ["add", "update"] },
-	uv: { installs: ["add"] },
+	pipenv: {
+		installs: ["install", "update"],
+		locked: ["--deploy"],
+		values: ["--python", "--pypi-mirror"],
+	},
+	poetry: {
+		installs: ["add", "update"],
+		values: ["-C", "--directory", "-P", "--project"],
+	},
+	uv: {
+		installs: ["add"],
+		values: [
+			...["--directory", "--project", "--config-file", "--cache-dir"],
+			...["--python", "-p", "--color"],
+		],
+	},
 	conda: { installs: ["install", "update", "upgrade"] },
-	cargo: { installs: ["add", "install", "binstall"] },
-	go: { installs: ["get", "install"] },
-	gem: { installs: ["install", "update"] },
+	cargo: {
+		installs: ["add", "install", "binstall"],
+		values: ["-C", "--config", "--color", "-Z"],
+	},
+	go: { installs: ["get", "install"], values: ["-C"] },
+	gem: { installs: ["install", "update"], values: ["--config-file"] },
 	bundle: {
 		installs: ["install", "add", "update"],
 		locked: ["--frozen", "--deployment"],
 	},
-	composer: { installs: ["require", "update"] },
+	composer: {
+		installs: ["require", "update"],
+		values: ["-d", "--working-dir"],
+	},
 	brew: SYSTEM,
 	apt: SYSTEM,
 	dnf: SYSTEM,
-	apk: { installs: ["add", "upgrade"] },
+	apk: {
+		installs: ["add", "upgrade"],
+		values: ["-X", "--repository", "-p", "--root", "--arch", "--wait"],
+	},
 	choco: SYSTEM,
 	winget: SYSTEM,
 };
@@ -92,82 +153,101 @@ export function installsPackages(
 	const name = ALIASES[manager] ?? manager;
 	const spec = Object.hasOwn(MANAGERS, name) ? MANAGERS[name] : undefined;
 	if (spec === undefined) return false;
-	const end = words.indexOf("--");
-	const literals = (end < 0 ? words : words.slice(0, end)).filter(
-		(w): w is string => w !== null,
-	);
-	if (literals.includes("--help") || literals.includes("-h")) return false;
-	if (spec.locked?.some((flag) => literals.includes(flag))) return false;
-	// `yarn` on its own installs; `yarn --version` does not.
-	if (name === "yarn" && words.length === 0) return true;
-	const group = subcommand(literals, GROUPS[name] ?? []);
-	if (group !== undefined) {
-		return subcommand(group.rest, ["install", "add", "upgrade"]) !== undefined;
-	}
-	const workspace = name === "yarn" && subcommand(literals, ["workspace"]);
-	if (workspace) return installsPackages("yarn", workspace.rest.slice(1));
-	const found = subcommand(literals, spec.installs);
-	if (found === undefined) return false;
+	const own = beforeEnd(words);
+	if (own.some((w) => w === "--help" || w === "-h")) return false;
+	if (spec.locked?.some((flag) => own.includes(flag))) return false;
+	const { sub, rest } = subcommand(own, spec.values);
+	// `yarn` on its own installs, options or not; `yarn --version` does not.
+	if (sub === undefined)
+		return name === "yarn" && !own.some((w) => w === "--version" || w === "-v");
+	if (name === "yarn" && sub === "workspace")
+		return rest.length > 1 && installsPackages("yarn", rest.slice(1));
+	if (GROUPS[name]?.includes(sub))
+		return ["install", "add", "upgrade"].includes(
+			subcommand(rest, spec.values).sub ?? "",
+		);
+	if (!spec.installs.includes(sub)) return false;
 	// Building and installing this repo's own code brings nothing in.
-	if (name === "go" && found.sub === "install")
-		return found.rest.some((w) => w.includes("@"));
-	return !(name === "cargo" && found.rest.includes("--path"));
+	if (name === "go" && sub === "install")
+		return rest.some((w) => w?.includes("@"));
+	return !(name === "cargo" && rest.includes("--path"));
+}
+
+/** The words before `--`, where a command reads its own options. */
+function beforeEnd(words: readonly Word[]): readonly Word[] {
+	const end = words.indexOf("--");
+	return end < 0 ? words : words.slice(0, end);
 }
 
 /**
- * The first of `subs` with only options and their values before it, so
- * `pnpm --filter web add zod` is an `add` and `bun test add` is not.
+ * The first word that is neither an option nor the value of one in `values`
+ * (nor cargo's `+toolchain`), and the words after it: `add` in `pnpm
+ * --filter web add zod`, `run` in `npm --silent run install`. A word the
+ * gate cannot resolve is passed over, as it may be an option or nothing.
  */
 function subcommand(
-	words: readonly string[],
-	subs: readonly string[],
-): Readonly<{ sub: string; rest: readonly string[] }> | undefined {
+	words: readonly Word[],
+	values: readonly string[] = [],
+): Readonly<{ sub: string | undefined; rest: readonly Word[] }> {
 	const at = words.findIndex(
-		(w, i) => subs.includes(w) && onlyOptions(words.slice(0, i)),
+		(w, i) =>
+			w !== null &&
+			!/^[-+]/.test(w) &&
+			!(i > 0 && values.includes(words[i - 1] ?? "")),
 	);
-	const sub = words[at];
-	return sub === undefined ? undefined : { sub, rest: words.slice(at + 1) };
-}
-
-/** Every token is a flag, or the value right after a value-taking flag. */
-export function onlyOptions(tokens: readonly string[]): boolean {
-	return tokens.every((t, i) => {
-		const prev = tokens[i - 1] ?? "";
-		return t.startsWith("-") || (prev.startsWith("-") && !prev.includes("="));
-	});
+	return at < 0
+		? { sub: undefined, rest: [] }
+		: { sub: words[at] ?? undefined, rest: words.slice(at + 1) };
 }
 
 // ── Permissions (`fs.permissions`) ──────────────────────────────────────────
 
-/** A mode that lets every user write: `777`, `o+w`, `a=rw`. */
-const WORLD_WRITABLE =
-	/^[0-7]{0,2}[0-7]{2}[2367]$|(^|,)[ugoa]*[oa][ugoa]*[+=][rxXst]*w/;
-
 /**
  * Whether a `chmod`, `chown` or `chgrp` is a broad change: a whole tree at
- * once, or a mode that lets everyone write. `chmod +x build.sh` is not.
+ * once, or a mode that lets everyone write, or one the gate cannot read.
+ * `chmod +x build.sh` is not, and neither is an owner that looks like a mode.
  */
-export function broadensPermissions(words: readonly Word[]): boolean {
-	return words.some(
-		(w) =>
-			w !== null &&
-			(w === "--recursive" ||
-				/^-[a-zA-Z]*R/.test(w) ||
-				(!w.startsWith("-") && WORLD_WRITABLE.test(w))),
+export function broadensPermissions(
+	command: string,
+	words: readonly Word[],
+): boolean {
+	const own = beforeEnd(words);
+	if (own.some((w) => w !== null && /^(-[a-zA-Z]*R|--rec)/.test(w)))
+		return true;
+	if (command !== "chmod" || own.some((w) => w?.startsWith("--ref")))
+		return false;
+	const mode = words.find(
+		(w) => w === null || !w.startsWith("-") || /^-[rwxXstugo]+$/.test(w),
 	);
+	return mode === null || (mode !== undefined && worldWritable(mode));
+}
+
+/**
+ * `777`, `2`, `o+w`, `a=rw`, `o=u`. Without a letter for who (`+w`) the
+ * umask decides, which keeps others out unless it was set not to.
+ */
+function worldWritable(mode: string): boolean {
+	if (/^[0-7]+$/.test(mode)) return /[2367]$/.test(mode);
+	return mode
+		.split(",")
+		.some((clause) => /^[ugoa]*[oa].*[+=]([rxXst]*w|[ug])/.test(clause));
 }
 
 // ── Processes (`process.stop`) ──────────────────────────────────────────────
 
-/** Forms that only look: `kill -0 PID` and the signal list. */
-const LOOKS: ReadonlySet<string> = new Set([
-	"-0",
-	"-l",
-	"-L",
-	"--list",
-	"--table",
-	"--help",
-]);
+/** Each command's forms that only look: signal 0, and the signal list. */
+const LOOKS: Readonly<Record<string, RegExp>> = {
+	kill: /^(-0|-l|-L|--list.*|--table|--help)$/,
+	pkill: /^(-0|--signal=0|--help|-V|--version)$/,
+	killall: /^(-0|--signal=0|-l|--list|--help|-V|--version)$/,
+};
+
+/** Options that take a signal as the next word. `pkill -s` takes a session. */
+const SIGNAL: Readonly<Record<string, RegExp>> = {
+	kill: /^(-s|-n|--signal)$/,
+	pkill: /^--signal$/,
+	killall: /^(-s|--signal)$/,
+};
 
 /**
  * Whether `kill`, `pkill` or `killall` stops something other than the
@@ -175,18 +255,24 @@ const LOOKS: ReadonlySet<string> = new Set([
  * still does: `… | xargs kill` passes them in.
  */
 export function stopsProcess(
+	command: string,
 	args: readonly Readonly<{ text: Word; raw: string }>[],
 ): boolean {
-	if (args.some((a) => a.text !== null && LOOKS.has(a.text))) return false;
-	const signal = args.findIndex((a) => a.text === "-s" || a.text === "-n");
-	if (signal >= 0 && args[signal + 1]?.text === "0") return false;
-	const targets = args.filter(
-		(a, i) => !a.text?.startsWith("-") && (signal < 0 || i !== signal + 1),
-	);
-	const own = targets.filter(
-		(a) => /^%/.test(a.text ?? "") || /^"?\$!"?$/.test(a.raw),
-	);
-	return targets.length === 0 || own.length < targets.length;
+	const end = args.findIndex((a) => a.text === "--");
+	const own = end < 0 ? args : args.slice(0, end);
+	if (own.some((a) => LOOKS[command]?.test(a.text ?? ""))) return false;
+	const signal = own.findIndex((a) => SIGNAL[command]?.test(a.text ?? ""));
+	if (signal >= 0 && own[signal + 1]?.text === "0") return false;
+	if (command !== "kill") return true;
+	const targets = [
+		...own.filter(
+			(a, i) => !a.text?.startsWith("-") && (signal < 0 || i !== signal + 1),
+		),
+		...(end < 0 ? [] : args.slice(end + 1)),
+	];
+	const isOwnJob = (a: (typeof args)[number]) =>
+		/^%/.test(a.text ?? "") || /^"?\$!"?$/.test(a.raw);
+	return targets.length === 0 || !targets.every(isOwnJob);
 }
 
 // ── CI workflows (`ci.write`) ───────────────────────────────────────────────
@@ -206,3 +292,11 @@ const CI_PATH = new RegExp(
 /** Whether a write to `path` changes what CI runs. */
 export const isCiWorkflow = (path: string): boolean =>
 	CI_PATH.test(path.replaceAll("\\", "/"));
+
+/** A dir that holds CI workflows: taking or replacing it whole changes CI. */
+const CI_TREE =
+	/(^|\/)\.(github(\/(workflows|actions))?|circleci|buildkite|woodpecker)$/i;
+
+/** Whether `path` is a directory that holds what CI runs. */
+export const holdsCiWorkflows = (path: string): boolean =>
+	CI_TREE.test(path.replaceAll("\\", "/").replace(/\/(\.\/?)*$/, ""));

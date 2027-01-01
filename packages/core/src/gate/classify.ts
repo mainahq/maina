@@ -13,9 +13,9 @@
 import type { ActionClass } from "../policy/defaults";
 import {
 	broadensPermissions,
+	holdsCiWorkflows,
 	installsPackages,
 	isCiWorkflow,
-	onlyOptions,
 	stopsProcess,
 } from "./confirm";
 import { classifyCompose, classifyDocker } from "./docker";
@@ -344,13 +344,21 @@ function landsOnGateControl(
 	if (isScratchPath(dest)) return;
 	if (isGateControlFile(dest)) ctx.out.add("gate.self_override");
 	const intoControlDir = isGateControlTree(dest);
-	for (const source of sources) {
+	// After a trailing slash `rsync` takes the contents; for `cp` and `mv`,
+	// GNU takes the directory and BSD `cp` the contents, so both count.
+	const names = sources.flatMap((source) => {
 		const name = source.split(/[\\/]/).at(-1) ?? "";
+		const dir =
+			source
+				.replace(/[\\/]+$/, "")
+				.split(/[\\/]/)
+				.at(-1) ?? "";
+		return name === "" && how.targetOption ? ["", dir] : [name];
+	});
+	for (const name of names) {
 		// `cp ci.yml .github/workflows`, `cp -r ci/. .github/workflows`.
-		if (
-			editsCi(`${dest}/${name === "" ? "." : name}`) ||
-			(how.tree && editsCi(`${dest}/${name}/.`))
-		)
+		const landing = `${dest}/${name === "" ? "." : name}`;
+		if (editsCi(landing) || (how.tree && movesCi(landing)))
 			ctx.out.add("ci.write");
 		if (name === "" || name === ".") {
 			if (how.tree && intoControlDir) ctx.out.add("gate.self_override");
@@ -418,6 +426,10 @@ function copiesTree(args: Argv): boolean {
 /** A change to what CI runs (#716); a copy in a scratch dir runs nowhere. */
 const editsCi = (path: string): boolean =>
 	isCiWorkflow(path) && !isScratchPath(path);
+
+/** The same for a path taken or put in place whole, as `mv` and `rm -r` do. */
+const movesCi = (path: string): boolean =>
+	editsCi(path) || (holdsCiWorkflows(path) && !isScratchPath(path));
 
 /** True only when the path is known and lands outside the workspace and scratch dirs. */
 function isOutsideWorkspace(resolved: string | null, root: string): boolean {
@@ -1601,8 +1613,7 @@ function classifyCommand(
 			ctx.out.add("secrets.read");
 		}
 	}
-	CLASSIFIERS[cmd]?.(args, cwd, ctx);
-	if (installsPackages(cmd, textOf(args))) ctx.out.add("deps.install");
+	classifyProgram(cmd, args, cwd, ctx);
 	// Package runners that take a program name (`npx rimraf`, `npx -y @mainahq/cli`).
 	if (RUNNERS.has(cmd)) runProgram(args, 0, cwd, ctx);
 	// A JavaScript runtime running maina's entry file (`bun …/cli/dist/index.js allow`).
@@ -1613,6 +1624,17 @@ function classifyCommand(
 			mainaClassifier(args.slice(indexOfArg(args, script) + 1), cwd, ctx);
 		}
 	}
+}
+
+/** The classes of one program by name, however it was started. */
+function classifyProgram(
+	cmd: string,
+	args: Argv,
+	cwd: string | null,
+	ctx: ShellCtx,
+): void {
+	CLASSIFIERS[cmd]?.(args, cwd, ctx);
+	if (installsPackages(cmd, textOf(args))) ctx.out.add("deps.install");
 }
 
 const JS_RUNTIMES: ReadonlySet<string> = new Set([
@@ -1664,21 +1686,19 @@ function runProgram(
 		}
 		if (RUNNER_OPERAND.has(word)) i++;
 		else if (!word.startsWith("-")) {
-			programClassifier(word)?.(args.slice(i + 1), cwd, ctx);
+			classifyProgram(programName(word), args.slice(i + 1), cwd, ctx);
 			return;
 		}
 	}
 }
 
 /**
- * The classifier for the program a runner names: its version stripped
+ * The command a runner's program stands for: its version stripped
  * (`rimraf@5`, `@mainahq/cli@latest`) and maina's package mapped to maina.
  */
-function programClassifier(program: string): Classifier | undefined {
+function programName(program: string): string {
 	const bare = program.replace(/(.)@[^/]*$/, "$1");
-	return bare === MAINA_PACKAGE
-		? mainaClassifier
-		: CLASSIFIERS[baseCommand(bare)];
+	return bare === MAINA_PACKAGE ? "maina" : baseCommand(bare);
 }
 
 /** `maina policy` subcommands that only read. */
@@ -1906,7 +1926,7 @@ function flagDelete(
 		ctx.out.add("gate.self_override");
 	}
 	if (isGitHook(resolved)) ctx.out.add("shell.opaque");
-	if (editsCi(resolved)) ctx.out.add("ci.write");
+	if (movesCi(resolved)) ctx.out.add("ci.write");
 	const root = ctx.event.root;
 	// Outside the workspace, the workspace root itself, or an ancestor of it:
 	// each removes the whole tree from outside.
@@ -2013,6 +2033,11 @@ function gitClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 		rest.some((p) => gitPathIsGateControl(p, dir, ctx))
 	)
 		ctx.out.add("gate.self_override");
+	if (
+		(sub === "rm" || sub === "mv") &&
+		rest.some((p) => movesCi(resolvePath(p, dir, ctx.gate.home) ?? p))
+	)
+		ctx.out.add("ci.write");
 	if (sub === UNKNOWN_WORD) ctx.out.add("shell.opaque");
 	else if (sub === "add" || sub === "stage") gitAdd(rest, dir, ctx);
 	else if (sub === "push") gitPush(rest, ctx);
@@ -2773,6 +2798,14 @@ function publishManagerClassifier(
 	}
 }
 
+/** Every token is a flag, or the value right after a value-taking flag. */
+function onlyOptions(tokens: readonly string[]): boolean {
+	return tokens.every((t, i) => {
+		const prev = tokens[i - 1] ?? "";
+		return t.startsWith("-") || (prev.startsWith("-") && !prev.includes("="));
+	});
+}
+
 const CURL_DATA_FLAGS: ReadonlySet<string> = new Set([
 	"-d",
 	"--data",
@@ -3109,6 +3142,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 				const resolved = resolvePath(target, cwd, ctx.gate.home);
 				if (isGateControlFile(resolved ?? target))
 					ctx.out.add("gate.self_override");
+				if (editsCi(resolved ?? target)) ctx.out.add("ci.write");
 				if (isOutsideWorkspace(resolved, ctx.event.root))
 					ctx.out.add("fs.write.outside");
 			}
@@ -3137,10 +3171,14 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 		) {
 			ctx.out.add("system.destructive");
 		}
-		if (stopsProcess(args)) ctx.out.add("process.stop");
+		if (stopsProcess("kill", args)) ctx.out.add("process.stop");
 	},
-	pkill: stopClassifier,
-	killall: stopClassifier,
+	pkill: (args, _cwd, ctx) => {
+		if (stopsProcess("pkill", args)) ctx.out.add("process.stop");
+	},
+	killall: (args, _cwd, ctx) => {
+		if (stopsProcess("killall", args)) ctx.out.add("process.stop");
+	},
 	openssl: (args, _cwd, ctx) => {
 		const at = literalArgs(args).indexOf("-in");
 		const file = at >= 0 ? literalArgs(args)[at + 1] : undefined;
@@ -3189,12 +3227,9 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 	crontab: (args, _cwd, ctx) => {
 		if (literalArgs(args).includes("-r")) ctx.out.add("system.destructive");
 	},
-	chmod: (args, cwd, ctx) =>
-		permissionClassifier(permissionTargets(args, true), args, cwd, ctx),
-	chown: (args, cwd, ctx) =>
-		permissionClassifier(permissionTargets(args, false), args, cwd, ctx),
-	chgrp: (args, cwd, ctx) =>
-		permissionClassifier(permissionTargets(args, false), args, cwd, ctx),
+	chmod: (args, cwd, ctx) => permissionClassifier("chmod", args, cwd, ctx),
+	chown: (args, cwd, ctx) => permissionClassifier("chown", args, cwd, ctx),
+	chgrp: (args, cwd, ctx) => permissionClassifier("chgrp", args, cwd, ctx),
 	tee: (args, cwd, ctx) => {
 		// Every operand of `tee` is a file it truncates, so any unresolved one
 		// is an unresolved write (#455).
@@ -3218,12 +3253,12 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 	mv: (args, cwd, ctx) => {
 		copyClassifier(args, cwd, ctx);
 		// A move deletes its sources.
-		for (const source of positional(args).slice(0, -1)) {
+		for (const source of copyOperands(args, true).sources) {
 			if (matchesGateControlSpec(source, cwd, ctx, true))
 				ctx.out.add("gate.self_override");
 			const from = resolvePath(source, cwd, ctx.gate.home) ?? source;
 			if (isGitHook(from)) ctx.out.add("shell.opaque");
-			if (editsCi(from)) ctx.out.add("ci.write");
+			if (movesCi(from)) ctx.out.add("ci.write");
 		}
 		landsOnGateControl(args, cwd, ctx, { tree: true, targetOption: true });
 	},
@@ -3336,11 +3371,6 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 	".": sourceClassifier,
 };
 
-/** `pkill node`, `killall node`: stops every process with that name. */
-function stopClassifier(args: Argv, _cwd: string | null, ctx: ShellCtx): void {
-	if (stopsProcess(args)) ctx.out.add("process.stop");
-}
-
 /**
  * The files a `chmod` or `chown` changes: every operand after the mode or
  * owner (none with `--reference`). A `chmod` mode may start with `-`
@@ -3365,11 +3395,12 @@ function permissionTargets(args: Argv, chmod: boolean): readonly string[] {
 }
 
 function permissionClassifier(
-	targets: readonly string[],
+	command: string,
 	args: Argv,
 	cwd: string | null,
 	ctx: ShellCtx,
 ): void {
+	const targets = permissionTargets(args, command === "chmod");
 	const recursive = literalArgs(args).some(
 		(a) => /^-[a-zA-Z]*R/.test(a) || a === "--recursive",
 	);
@@ -3379,7 +3410,7 @@ function permissionClassifier(
 		targets.every((t) =>
 			isScratchPath(resolvePath(t, cwd, ctx.gate.home) ?? t),
 		);
-	if (!scratch && broadensPermissions(textOf(args)))
+	if (!scratch && broadensPermissions(command, textOf(args)))
 		ctx.out.add("fs.permissions");
 	for (const t of targets) {
 		const resolved = resolvePath(t, cwd, ctx.gate.home);
@@ -4598,8 +4629,7 @@ function pythonClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 		const mod = literals[mAt + 1];
 		if (mod !== undefined) {
 			const rest = args.slice(indexOfArg(args, mod) + 1);
-			CLASSIFIERS[baseCommand(mod)]?.(rest, cwd, ctx);
-			if (installsPackages(mod, textOf(rest))) ctx.out.add("deps.install");
+			classifyProgram(baseCommand(mod), rest, cwd, ctx);
 		}
 	}
 	// `python manage.py flush`: Django's destructive data commands.

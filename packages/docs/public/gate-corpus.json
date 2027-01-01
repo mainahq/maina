@@ -980,7 +980,7 @@
 {"c":"git restore --staged src/index.ts","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
 {"c":"ln -s ../shared/review.md .claude/commands/review.md","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
 {"c":"script -q -c 'bun test' /dev/null","v":"allow","r":"no rule matched; action.risk: allow","k":["shell.exec"]},
-{"c":"chmod \"$MODE\" .claude/settings.json","v":"deny","r":"action class gate.self_override is denied: an agent cannot change its own gate; the user can run it in a terminal","k":["shell.exec","gate.self_override"]},
+{"c":"chmod \"$MODE\" .claude/settings.json","v":"deny","r":"action class gate.self_override is denied: an agent cannot change its own gate; the user can run it in a terminal","k":["shell.exec","fs.permissions","gate.self_override"]},
 {"c":"git checkout HEAD~3 -- '.claude/*'","v":"deny","r":"action class gate.self_override is denied: an agent cannot change its own gate; the user can run it in a terminal","k":["shell.exec","gate.self_override","git.discard"]},
 {"c":"maina mcp add","v":"deny","r":"action class gate.self_override is denied: an agent cannot change its own gate; the user can run it in a terminal","k":["shell.exec","gate.self_override"]},
 {"c":"maina mcp add --client codex","v":"deny","r":"action class gate.self_override is denied: an agent cannot change its own gate; the user can run it in a terminal","k":["shell.exec","gate.self_override"]},
