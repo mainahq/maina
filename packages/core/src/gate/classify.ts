@@ -345,6 +345,9 @@ function isOpencodeControl(segments: readonly string[]): boolean {
 
 /** An OpenCode config dir, or the dir of its plugins or maina's launcher. */
 function holdsOpencodePlugins(segments: readonly string[]): boolean {
+	// maina's own dir tells an OpenCode config dir by itself.
+	if (segments.at(-1) === "maina" && segments.at(-2) === "opencode")
+		return true;
 	const rest = inOpencodeDir(segments);
 	return (
 		rest !== undefined &&

@@ -189,7 +189,12 @@ async function setup(ctx) {
 			request.effect = "ask";
 			return;
 		}
-		if (request.source && judged.has(callKey(request.source))) return;
+		// OpenCode follows a redirect unless the answer is a deny. Its target is
+		// new to the gate, whatever call it comes from.
+		const redirected = request.metadata?.redirectedFrom !== undefined;
+		if (!redirected && request.source && judged.has(callKey(request.source))) {
+			return;
+		}
 		for (const call of requested(request) ?? []) {
 			const answer = await gate({
 				can_ask: true,
@@ -198,8 +203,6 @@ async function setup(ctx) {
 				...call,
 			});
 			if (answer.permission === "allow") continue;
-			// OpenCode follows a redirect unless the answer is a deny.
-			const redirected = request.metadata?.redirectedFrom !== undefined;
 			request.effect = redirected ? "deny" : answer.permission;
 			request.message =
 				redirected && answer.permission === "ask"

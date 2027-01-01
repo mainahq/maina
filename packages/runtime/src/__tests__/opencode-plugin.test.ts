@@ -220,6 +220,12 @@ cat "${dir}/answer"
 			},
 		};
 		const { run } = await v2();
+		// From a fetch the user approved, too: its target was never judged.
+		await run("execute.before", {
+			tool: "webfetch",
+			...(recorded.source as Json),
+			input: { url: "https://example.com/start" },
+		});
 		await run("evaluate", request);
 		expect(request).toMatchObject({
 			effect: "deny",
