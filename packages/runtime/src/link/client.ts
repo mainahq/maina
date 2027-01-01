@@ -12,7 +12,10 @@
  *   or the next, fails `revoked` without touching the network, and
  *   `maina cloud status` shows it until the device enrols again.
  *
- * Later tasks (uplink, policy pull, approvals) send through `send`.
+ * The uplink, the policy pull, the approvals and the control channel send
+ * through `send`. A POST names the message it carries, which fixes both its
+ * endpoint and its body's type, and a body the published schema refuses
+ * stays here (#628).
  */
 
 import type { HttpPort, Result } from "@mainahq/core";
@@ -24,7 +27,12 @@ import {
 	linkCall,
 	refusal,
 } from "./http";
-import { LINK_CODES } from "./protocol/wire";
+import {
+	LINK_CODES,
+	type LinkEndpoints,
+	parseWire,
+	type WireTypes,
+} from "./protocol/wire";
 import {
 	type AccessToken,
 	type LinkPorts,
@@ -32,16 +40,29 @@ import {
 	revokedFailure,
 } from "./token";
 
-type LinkRequest = Readonly<{
-	method: "GET" | "POST";
-	/** An endpoint path from the enrolment, e.g. `/link/v1/events`. */
+/** The messages a device posts, each to its own endpoint of the enrolment. */
+const POST_ENDPOINT = {
+	envelope: "events",
+	"approval-ask": "approvals",
+} as const satisfies Partial<Record<keyof WireTypes, keyof LinkEndpoints>>;
+
+type PostMessage = keyof typeof POST_ENDPOINT;
+
+/** `{ message, body }` for each message, so a body fits its own endpoint only. */
+type LinkPost = {
+	[M in PostMessage]: Readonly<{
+		method: "POST";
+		message: M;
+		body: WireTypes[M];
+		/** How long the HTTP call may take; the Link default when absent. */
+		timeoutMs?: number;
+	}>;
+}[PostMessage];
+
+type LinkGet = Readonly<{
+	method: "GET";
+	/** An endpoint path from the enrolment, e.g. `/link/v1/policy`. */
 	path: string;
-	/**
-	 * A message the caller has already built and checked with `parseWire`
-	 * (the uplink, policy and approval tasks add their kinds there). A body
-	 * that cannot be serialised is refused as `invalid_body`, never thrown.
-	 */
-	body?: unknown;
 	/**
 	 * Extra request headers, such as the policy pull's `If-None-Match`. The
 	 * client's own `Authorization` always wins over one set here.
@@ -58,6 +79,8 @@ type LinkRequest = Readonly<{
 	/** Gives the call up early, such as a long poll nobody waits for any more. */
 	signal?: AbortSignal;
 }>;
+
+type LinkRequest = LinkGet | LinkPost;
 
 type LinkResponse = Readonly<{ status: number; data: unknown }>;
 
@@ -107,6 +130,15 @@ const abortable = (
 		? http
 		: { request: (request) => http.request({ ...request, signal }) };
 
+/** `value` as its JSON says it, or undefined when it has none. */
+function asJson(value: unknown): unknown {
+	try {
+		return JSON.parse(JSON.stringify(value));
+	} catch {
+		return undefined;
+	}
+}
+
 export function createLinkClient(ports: LinkPorts): LinkClient {
 	let token: AccessToken | null = null;
 	let stopped: LinkFailure | null = null;
@@ -134,23 +166,27 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 	}
 
 	async function call(
-		base: string,
+		url: string,
 		request: LinkRequest,
+		body: unknown,
 		renew: boolean,
 	): Promise<Result<LinkAnswer, LinkFailure>> {
-		const http = abortable(ports.http, request.signal);
+		const http = abortable(
+			ports.http,
+			request.method === "GET" ? request.signal : undefined,
+		);
 		const t = await currentToken(http, renew);
 		if (!t.ok) return t;
 		return linkCall(
 			http,
 			request.method,
-			`${base}${request.path}${queryString(request.query) ?? ""}`,
-			request.body,
+			url,
+			body,
 			{
 				...Object.fromEntries(
-					Object.entries(request.headers ?? {}).filter(
-						([name]) => name.toLowerCase() !== "authorization",
-					),
+					Object.entries(
+						request.method === "GET" ? (request.headers ?? {}) : {},
+					).filter(([name]) => name.toLowerCase() !== "authorization"),
 				),
 				Authorization: `Bearer ${t.value.token}`,
 			},
@@ -161,15 +197,6 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 	return {
 		send: async (request) => {
 			if (stopped !== null) return { ok: false, error: stopped };
-			if (
-				!LINK_PATH.test(request.path) ||
-				queryString(request.query) === null
-			) {
-				return {
-					ok: false,
-					error: { kind: "invalid_path", path: request.path },
-				};
-			}
 			const read = ports.store.readState();
 			if (!read.ok) return read;
 			if (read.value === null) {
@@ -183,14 +210,29 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 			}
 			const base = checkBaseUrl(read.value.baseUrl);
 			if (!base.ok) return base;
+			const post = request.method === "POST";
+			const path = post
+				? read.value.enrolment.endpoints[POST_ENDPOINT[request.message]]
+				: request.path;
+			const query = queryString(post ? undefined : request.query);
+			if (!LINK_PATH.test(path) || query === null) {
+				return { ok: false, error: { kind: "invalid_path", path } };
+			}
+			// What is checked is what is sent: a copy the caller cannot change
+			// while a token is bought, in the shape its JSON will have.
+			const body = post
+				? parseWire(request.message, asJson(request.body))
+				: ({ ok: true, value: undefined } as const);
+			if (!body.ok) return body;
+			const url = `${base.value}${path}${query}`;
 
-			let answer = await call(base.value, request, false);
+			let answer = await call(url, request, body.value, false);
 			if (
 				answer.ok &&
 				answer.value.status === 401 &&
 				STALE_TOKEN.has(answer.value.envelope.error ?? "")
 			) {
-				answer = await call(base.value, request, true);
+				answer = await call(url, request, body.value, true);
 			}
 			if (!answer.ok) return stop(answer);
 			if (answer.value.envelope.error === LINK_CODES.device_revoked) {

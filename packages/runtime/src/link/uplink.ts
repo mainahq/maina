@@ -236,13 +236,11 @@ export function createUplink(
 		if (!input.ok) return fail(input.error);
 		const sig = ports.crypto.sign(key.value, input.value);
 		if (!sig.ok) return fail(sig.error);
-		const envelope = parseWire("envelope", { ...unsigned, sig: sig.value });
-		if (!envelope.ok) return fail(envelope.error);
 
 		const sent = await client.send({
 			method: "POST",
-			path: state.enrolment.endpoints.events,
-			body: envelope.value,
+			message: "envelope",
+			body: { ...unsigned, sig: sig.value },
 		});
 		if (!sent.ok) {
 			if (sent.error.kind === "revoked") open = null;
