@@ -90,8 +90,8 @@ type RemoteControl = Readonly<{
 	register: (runId: string, handle: RunControlHandle) => () => void;
 	/** Verifies and applies one message; never throws. */
 	receive: (raw: unknown) => ControlOutcome;
-	/** One long poll; resolves to the milliseconds until the next. */
-	poll: () => Promise<number>;
+	/** One long poll, given up on `signal`; resolves to the milliseconds until the next. */
+	poll: (signal?: AbortSignal) => Promise<number>;
 }>;
 
 /** The cloud's control long poll (cloud Task 8.3); v1 enrolments name no endpoint for it. */
@@ -260,7 +260,7 @@ export function createRemoteControl(
 			};
 		},
 		receive,
-		poll: async () => {
+		poll: async (signal) => {
 			if (runs.size === 0) return idleMs;
 			const read = ports.store.readState();
 			if (!read.ok || read.value === null || read.value.revokedAt !== null) {
@@ -274,6 +274,7 @@ export function createRemoteControl(
 					...(cursor === null ? {} : { after: cursor }),
 				},
 				timeoutMs: (waitSeconds + 5) * 1000,
+				...(signal === undefined ? {} : { signal }),
 			});
 			if (!sent.ok) return failed();
 			const data = sent.value.data;

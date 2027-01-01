@@ -371,12 +371,10 @@ export function createRemoteApprovals(ports: ApprovalsPorts): Readonly<{
 		if (!input.ok) return { ok: false, error: unavailable(route) };
 		const sig = ports.crypto.sign(key.value, input.value);
 		if (!sig.ok) return { ok: false, error: unavailable(route) };
-		const body = parseWire("approval-ask", { ...unsigned, sig: sig.value });
-		if (!body.ok) return { ok: false, error: unavailable(route) };
 		const sent = await client.send({
 			method: "POST",
-			path: state.enrolment.endpoints.approvals,
-			body: body.value,
+			message: "approval-ask",
+			body: { ...unsigned, sig: sig.value },
 			timeoutMs: Math.max(1, Math.ceil(w.deadline - now())),
 		});
 		if (!sent.ok || !isRecord(sent.value.data)) {
