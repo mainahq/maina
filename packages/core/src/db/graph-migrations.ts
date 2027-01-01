@@ -69,16 +69,26 @@ const GRAPH_MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX idx_graph_deps_path ON graph_deps(path)",
 		],
 	},
+	{
+		// `graph_deps` keys changed: one per module looked for, and one per
+		// symbol looked up (#725). The store is emptied and no longer counts as
+		// indexed, so the next sync resolves every file again. The parses in
+		// `graph_blobs` are kept, so that sync parses nothing twice.
+		version: 2,
+		statements: [
+			"DELETE FROM graph_files",
+			"DELETE FROM graph_nodes",
+			"DELETE FROM graph_edges",
+			"DELETE FROM graph_deps",
+			"DELETE FROM graph_meta WHERE key = 'indexed'",
+		],
+	},
 ];
 
 /** The schema version the current code expects. */
 export const GRAPH_SCHEMA_VERSION = GRAPH_MIGRATIONS.at(-1)?.version ?? 0;
 
 function currentVersion(db: DbPort): Result<number, DbError> {
-	const created = db.run(
-		"CREATE TABLE IF NOT EXISTS graph_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-	);
-	if (!created.ok) return created;
 	const rows = db.all(
 		"SELECT value FROM graph_meta WHERE key = 'schema_version'",
 	);
@@ -114,12 +124,24 @@ function currentVersion(db: DbPort): Result<number, DbError> {
  * a failure leaves the store at the last complete version.
  */
 export function migrateGraphStore(db: DbPort): Result<void, DbError> {
+	const created = db.run(
+		"CREATE TABLE IF NOT EXISTS graph_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+	);
+	if (!created.ok) return created;
 	const version = currentVersion(db);
 	if (!version.ok) return version;
 	for (const step of GRAPH_MIGRATIONS) {
 		if (step.version <= version.value) continue;
 		const began = db.run("BEGIN IMMEDIATE");
 		if (!began.ok) return began;
+		// Read again under the lock: another process may have applied the step
+		// since, and rebuilt the store it emptied.
+		const held = currentVersion(db);
+		if (!held.ok || step.version <= held.value) {
+			db.run("ROLLBACK");
+			if (!held.ok) return held;
+			continue;
+		}
 		for (const sql of [
 			...step.statements,
 			`INSERT OR REPLACE INTO graph_meta (key, value) VALUES ('schema_version', '${step.version}')`,

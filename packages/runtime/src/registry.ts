@@ -11,13 +11,14 @@
  * boot (so a pid reused after a reboot never blocks a start).
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	chmodSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmdirSync,
 	rmSync,
 	statSync,
@@ -195,6 +196,27 @@ const readHolder = (path: string): Holder | null => {
 	}
 };
 
+/**
+ * Whether something other than a dir, such as a link to one, may be at
+ * `path`. False once nothing is there; one that cannot be read may be one.
+ */
+const maybeNoDir = (path: string): boolean => {
+	try {
+		return !lstatSync(path).isDirectory();
+	} catch (err) {
+		return errorCode(err) !== "ENOENT";
+	}
+};
+
+/** The names in `dir`; none when it cannot be read. */
+const readNames = (dir: string): readonly string[] => {
+	try {
+		return readdirSync(dir);
+	} catch {
+		return [];
+	}
+};
+
 const ageMs = (path: string, now: number): number => {
 	try {
 		return now - statSync(path).mtimeMs;
@@ -204,6 +226,13 @@ const ageMs = (path: string, now: number): number => {
 };
 
 type HoldCheck = (holder: Holder, now: number) => boolean;
+
+/** Wall-clock time of the last boot, in ms. */
+const bootTime = (now: number): number => now - uptime() * 1000;
+
+/** A pid file is live while its process runs and it post-dates the last boot. */
+const pidFileHeld: HoldCheck = (holder, now) =>
+	processAlive(holder.pid) && holder.at >= bootTime(now) - 1000;
 
 type HeldError = Readonly<{ kind: "held"; pid: number }>;
 type Claim = Result<null, HeldError | RegistryError>;
@@ -251,8 +280,89 @@ function inspectClaim(
 		: { state: "stale" };
 }
 
-/** A takeover marker older than this was left by a claimant that crashed. */
-const TAKEOVER_STALE_MS = 5000;
+const TAKEOVER_SUFFIX = ".takeover";
+
+/** A takeover token: `<pid>-<uuid>` of the claimant that made it. */
+const TAKEOVER_TOKEN = /^(\d+)-[0-9a-f-]+$/;
+
+/**
+ * Whether `path`, a token or a dir named after one, is a crashed claimant's:
+ * like a stale pid file, its process is gone or it is from before the boot.
+ * Anything that is no token, or cannot be read right now, is not.
+ */
+function tokenStale(path: string, token: string, now: number): boolean {
+	const pid = Number(TAKEOVER_TOKEN.exec(token)?.[1]);
+	if (Number.isNaN(pid)) return false;
+	try {
+		return !pidFileHeld({ pid, at: lstatSync(path).mtimeMs }, now);
+	} catch {
+		return false;
+	}
+}
+
+/** Removes `dir` when it is empty; anything else leaves it. */
+function removeEmptyDir(dir: string): void {
+	try {
+		rmdirSync(dir);
+	} catch {
+		// Not empty (someone else's now) or already gone.
+	}
+}
+
+/**
+ * Moves `staged`, a dir holding one claimant's token, to `marker`; false when
+ * another claimant's is there. A rename replaces an empty dir at most, so of
+ * several claimants one gets it.
+ */
+function moveIntoPlace(staged: string, marker: string): boolean {
+	try {
+		renameSync(staged, marker);
+		return true;
+	} catch (err) {
+		if (errorCode(err) === "ENOENT") throw err;
+		return false;
+	}
+}
+
+/**
+ * Runs `body` while this process alone holds `path`'s takeover marker
+ * (`<path>.takeover`); null, without running it, while another one does.
+ * Throws when the marker cannot be made.
+ *
+ * The marker is a dir holding its owner's token, a name used only once. A
+ * marker whose owner crashed is broken, and a marker released, by removing
+ * that token by name, so nobody can remove a marker that changed hands since
+ * they looked. A live owner keeps it however long it takes: one paused in
+ * `body` still finds itself alone when it goes on.
+ */
+function underTakeover<T>(path: string, now: number, body: () => T): T | null {
+	const marker = `${path}${TAKEOVER_SUFFIX}`;
+	const token = `${process.pid}-${randomUUID()}`;
+	const staged = `${marker}.${token}`;
+	mkdirSync(staged, { mode: 0o700 });
+	try {
+		writeFileSync(join(staged, token), "", { mode: 0o600 });
+		if (!moveIntoPlace(staged, marker)) {
+			// Never through a link: only a marker's own tokens are removed.
+			if (maybeNoDir(marker)) return null;
+			for (const other of readNames(marker)) {
+				if (!tokenStale(join(marker, other), other, now)) continue;
+				rmSync(join(marker, other), { force: true });
+			}
+			// Windows renames onto no dir at all, not even an empty one.
+			removeEmptyDir(marker);
+			if (!moveIntoPlace(staged, marker)) return null;
+		}
+		try {
+			return body();
+		} finally {
+			rmSync(join(marker, token), { force: true });
+			removeEmptyDir(marker);
+		}
+	} finally {
+		rmSync(staged, { recursive: true, force: true });
+	}
+}
 
 /**
  * Creates `path` exclusively with `{ pid, at }`. When it already exists and
@@ -274,26 +384,15 @@ function claimExclusive(
 		if (writeClaim(path, pid, now)) return CLAIMED;
 		const seen = inspectClaim(path, now, isHeld);
 		if (seen.state === "held") return heldBy(seen.pid);
-		const marker = `${path}.takeover`;
-		if (ageMs(marker, now) >= TAKEOVER_STALE_MS) {
-			rmSync(marker, { recursive: true, force: true });
-		}
-		try {
-			mkdirSync(marker);
-		} catch (err) {
-			if (errorCode(err) === "EEXIST") return heldBy(0);
-			throw err;
-		}
-		try {
+		const taken = underTakeover(path, now, (): Claim => {
 			const current = inspectClaim(path, now, isHeld);
 			if (current.state === "held") return heldBy(current.pid);
 			if (current.state === "stale") rmSync(path, { force: true });
 			return writeClaim(path, pid, now)
 				? CLAIMED
 				: heldBy(readHolder(path)?.pid ?? 0);
-		} finally {
-			rmSync(marker, { recursive: true, force: true });
-		}
+		});
+		return taken ?? heldBy(0);
 	} catch (err) {
 		return { ok: false, error: { kind: "io_error", message: message(err) } };
 	}
@@ -311,13 +410,6 @@ function releaseExclusive(path: string, pid: number): void {
 export type ClaimError =
 	| Readonly<{ kind: "already_running"; pid: number }>
 	| RegistryError;
-
-/** Wall-clock time of the last boot, in ms. */
-const bootTime = (now: number): number => now - uptime() * 1000;
-
-/** A pid file is live while its process runs and it post-dates the last boot. */
-const pidFileHeld: HoldCheck = (holder, now) =>
-	processAlive(holder.pid) && holder.at >= bootTime(now) - 1000;
 
 /** Claims the endpoint for the runtime process `pid`. */
 export function claimPidFile(
@@ -384,13 +476,18 @@ export function releaseSpawnLock(endpoint: Endpoint, pid: number): void {
  * dir. Each runtime serving from one marks its socket with an owner file
  * (`<socket>.owner`, `{ pid, at }` like the pid file). On a clean exit the
  * runtime removes its marker, and the dir once empty; a start sweeps the
- * dirs whose runtimes are gone (a crash, a SIGKILL).
+ * dirs whose runtimes are gone (a crash, a SIGKILL). An owner file is
+ * written, and swept with its socket, only under its takeover marker, so a
+ * sweep never removes the socket of a runtime that marked it meanwhile (#643).
  */
 
 /** How old an empty socket dir must be before a sweep removes it. */
 const EMPTY_SOCKET_DIR_GRACE_MS = 10_000;
 
 const OWNER_SUFFIX = ".owner";
+
+/** A takeover marker of an owner file that was not in place yet. */
+const STAGED_TAKEOVER = /\.owner\.takeover\.(\d+-[0-9a-f-]+)$/;
 
 const ownerFile = (endpoint: Endpoint): string =>
 	`${endpoint.address}${OWNER_SUFFIX}`;
@@ -403,17 +500,30 @@ function fallbackSocketDir(endpoint: Endpoint): string | null {
 	return SOCKET_DIR_NAME.test(basename(dir)) ? dir : null;
 }
 
-/** Removes `dir` when it is empty; anything else leaves it. */
-function removeEmptyDir(dir: string): void {
-	try {
-		rmdirSync(dir);
-	} catch {
-		// Not empty (another runtime's socket) or already gone.
-	}
-}
-
 /** How many times a mark remakes a socket dir removed under it. */
 const MARK_ATTEMPTS = 3;
+
+/** How often a mark looks again while a sweep holds its owner file. */
+const MARK_POLL_MS = 5;
+
+/** How long a mark waits for such a sweep before the start fails. */
+const MARK_WAIT_MS = 5000;
+
+/**
+ * Writes the owner file, waiting for a sweep that is looking at it. Such a
+ * sweep is done at once; one that is paused fails the mark in the end.
+ */
+function writeOwner(path: string, pid: number, now: number): void {
+	for (let waited = 0; ; waited += MARK_POLL_MS) {
+		const written = underTakeover(path, now + waited, () => {
+			writeFileSync(path, JSON.stringify({ pid, at: now }), { mode: 0o600 });
+			return true;
+		});
+		if (written) return;
+		if (waited >= MARK_WAIT_MS) throw new Error(`${path} is locked`);
+		Bun.sleepSync(MARK_POLL_MS);
+	}
+}
 
 /**
  * Marks the endpoint's fallback socket dir as served by `pid`, which holds
@@ -434,9 +544,7 @@ export function markSocketOwner(
 		const dirs = ensureEndpointDirs(endpoint, process.platform);
 		if (!dirs.ok) return dirs;
 		try {
-			writeFileSync(ownerFile(endpoint), JSON.stringify({ pid, at: now }), {
-				mode: 0o600,
-			});
+			writeOwner(ownerFile(endpoint), pid, now);
 			return { ok: true, value: undefined };
 		} catch (err) {
 			failure = { kind: "io_error", message: message(err) };
@@ -468,14 +576,36 @@ function sweepSocketDir(dir: string, now: number): void {
 	const uid = process.getuid?.();
 	if (uid !== undefined && stat.uid !== uid) return;
 	const settled = now - stat.mtimeMs >= EMPTY_SOCKET_DIR_GRACE_MS;
+	// A takeover marker counts too: one whose claimant crashed goes with it.
+	const names = readdirSync(dir);
+	for (const name of names) {
+		const token = STAGED_TAKEOVER.exec(name)?.[1];
+		if (token === undefined || !tokenStale(join(dir, name), token, now)) {
+			continue;
+		}
+		rmSync(join(dir, name), { recursive: true, force: true });
+	}
+	const owners = new Set(
+		names
+			.map((name) =>
+				name.endsWith(TAKEOVER_SUFFIX)
+					? name.slice(0, -TAKEOVER_SUFFIX.length)
+					: name,
+			)
+			.filter((name) => name.endsWith(OWNER_SUFFIX)),
+	);
 	let swept = false;
-	for (const name of readdirSync(dir)) {
-		if (!name.endsWith(OWNER_SUFFIX)) continue;
-		const marker = join(dir, name);
-		if (inspectClaim(marker, now, pidFileHeld).state === "held") continue;
-		rmSync(marker.slice(0, -OWNER_SUFFIX.length), { force: true });
-		rmSync(marker, { force: true });
-		swept = true;
+	for (const name of owners) {
+		const owner = join(dir, name);
+		const cleared = underTakeover(owner, now, () => {
+			const { state } = inspectClaim(owner, now, pidFileHeld);
+			if (state === "stale") {
+				rmSync(owner.slice(0, -OWNER_SUFFIX.length), { force: true });
+				rmSync(owner, { force: true });
+			}
+			return state !== "held";
+		});
+		swept ||= cleared === true;
 	}
 	if ((swept || settled) && readdirSync(dir).length === 0) {
 		removeEmptyDir(dir);

@@ -167,6 +167,17 @@ export type RunLifecycleEvent =
 			verdict: Verdict;
 	  }>
 	| Readonly<{
+			/**
+			 * A review of the run ended. The board reads a failed one of a run
+			 * that goes on as its revision question.
+			 */
+			type: "receipt";
+			runId: string;
+			/** `sha256:` hash of the review as the run's receipt holds it. */
+			receiptHash: string;
+			passed: boolean;
+	  }>
+	| Readonly<{
 			type: "run.finished";
 			runId: string;
 			outcome: RunOutcome;

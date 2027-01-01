@@ -24,7 +24,10 @@
  * bound; only when none are left do the oldest other events go. Every drop
  * writes a gap marker naming its seqs, its reason and its event types, so
  * nothing audit-relevant disappears silently: the marker stays in the
- * outbox status and the cloud sees the same seqs as a gap.
+ * outbox status and the cloud sees the same seqs as a gap. A line that no
+ * longer opens (corrupted on disk) is dropped on the next open with such a
+ * marker too (#629); only a last line torn by a crash is not, as its event
+ * was never confirmed and its seq is used again.
  */
 
 import { randomBytes } from "node:crypto";
@@ -128,7 +131,13 @@ export type Outbox = Readonly<{
 // ── Journal records (the plaintext inside each sealed line) ────────────────
 
 type JournalRecord =
-	| Readonly<{ r: "event"; event: LinkEvent; queuedAt: number }>
+	| Readonly<{
+			r: "event";
+			event: LinkEvent;
+			queuedAt: number;
+			/** Every seq past this one and before the event's was queued too. */
+			after?: number;
+	  }>
 	| Readonly<{ r: "delivered"; ranges: readonly SeqRange[] }>
 	| Readonly<{ r: "gap"; gap: GapMarker }>
 	| Readonly<{ r: "floor"; seq: number }>;
@@ -167,6 +176,8 @@ function headerLine(deviceId: string): string {
 type Loaded = {
 	entries: Entry[];
 	lastSeq: number;
+	/** The last floor written: past it, seqs were queued one by one. */
+	floor: number;
 	gaps: GapMarker[];
 	lines: number;
 	/** A torn or unreadable line was skipped: rewrite before appending. */
@@ -180,11 +191,44 @@ function unreadable(
 	return { ok: false, error: { kind: "outbox_unreadable", reason, message } };
 }
 
+/**
+ * The seqs that were queued but whose lines are gone, going by the `after`
+ * of the events that are left; null when they are more than `lines`, which
+ * no lost line explains.
+ */
+function lostSeqs(
+	events: readonly Readonly<{ seq: number; after: number }>[],
+	lines: number,
+): readonly number[] | null {
+	const sorted = events.toSorted((a, b) => a.seq - b.seq);
+	// How far back the events from each one on vouch, that one included.
+	const vouched: number[] = [];
+	let reach = Number.POSITIVE_INFINITY;
+	for (const { after } of sorted.toReversed()) {
+		reach = Math.min(reach, after);
+		vouched.push(reach);
+	}
+	vouched.reverse();
+	const lost: number[] = [];
+	let previous = 0;
+	for (const [i, { seq }] of sorted.entries()) {
+		const from = Math.max(previous, vouched[i] ?? seq) + 1;
+		if (lost.length + seq - from > lines) return null;
+		for (let missing = from; missing < seq; missing++) lost.push(missing);
+		previous = seq;
+	}
+	return lost;
+}
+
+const within = (seq: number, ranges: readonly SeqRange[]): boolean =>
+	ranges.some(([a, b]) => seq >= a && seq <= b);
+
 function load(
 	text: string,
 	header: string,
 	deviceId: string,
 	key: Buffer,
+	now: Date,
 ): Result<Loaded, OutboxError> {
 	const lines = text.split("\n");
 	const first = lines[0] ?? "";
@@ -207,18 +251,24 @@ function load(
 	const state: Loaded = {
 		entries: [],
 		lastSeq: 0,
+		floor: 0,
 		gaps: [],
 		lines: 0,
 		damaged: !text.endsWith("\n"),
 	};
 	let sealed = 0;
 	let opened = 0;
-	for (const line of lines.slice(1)) {
+	let corrupt = 0;
+	const events: { seq: number; after: number }[] = [];
+	const settled: SeqRange[] = [];
+	for (const [i, line] of lines.slice(1).entries()) {
 		if (line === "") continue;
 		sealed++;
 		const record = openRecord(key, aad, line) as JournalRecord | undefined;
 		if (!isRecord(record)) {
 			state.damaged = true;
+			// Without its newline the last line is a torn append.
+			if (i < lines.length - 2) corrupt++;
 			continue;
 		}
 		opened++;
@@ -231,16 +281,25 @@ function load(
 					bytes: line.length + 1,
 				});
 				state.lastSeq = Math.max(state.lastSeq, record.event.seq);
+				state.floor = Math.max(state.floor, record.after ?? 0);
+				events.push({
+					seq: record.event.seq,
+					// A rewritten event, or an older version's, says nothing.
+					after: record.after ?? record.event.seq - 1,
+				});
 				break;
 			case "delivered":
 				state.entries = removeRanges(state.entries, record.ranges);
+				settled.push(...record.ranges);
 				break;
 			case "gap":
 				state.entries = removeRanges(state.entries, record.gap.ranges);
+				settled.push(...record.gap.ranges);
 				state.gaps.push(record.gap);
 				break;
 			case "floor":
 				state.lastSeq = Math.max(state.lastSeq, record.seq);
+				state.floor = Math.max(state.floor, record.seq);
 				break;
 			default: {
 				// A record kind this version does not know: rewritten away.
@@ -251,6 +310,16 @@ function load(
 	}
 	if (sealed > 0 && opened === 0) {
 		return unreadable("wrong_key", "no record opens under this device key");
+	}
+	if (corrupt > 0) {
+		const lost = lostSeqs(events, corrupt) ?? [];
+		state.gaps.push({
+			ranges: toRanges(lost.filter((seq) => !within(seq, settled))),
+			reason: "corrupt",
+			count: corrupt,
+			types: {},
+			at: now.toISOString(),
+		});
 	}
 	state.entries.sort((a, b) => a.event.seq - b.event.seq);
 	state.gaps = keepMarkers(state.gaps);
@@ -275,12 +344,13 @@ export function openOutbox(
 	let state: Loaded = {
 		entries: [],
 		lastSeq: 0,
+		floor: 0,
 		gaps: [],
 		lines: 0,
 		damaged: true,
 	};
 	if (read.value !== null) {
-		const loaded = load(read.value, header, deviceId, key.value);
+		const loaded = load(read.value, header, deviceId, key.value, clock());
 		if (!loaded.ok) return loaded;
 		state = loaded.value;
 	}
@@ -305,6 +375,7 @@ export function openOutbox(
 			value: {
 				...next,
 				entries,
+				floor: next.lastSeq,
 				lines: lines.length - 1,
 				damaged: false,
 			},
@@ -384,6 +455,7 @@ export function openOutbox(
 					r: "event",
 					event: event.value,
 					queuedAt: now.getTime(),
+					after: state.floor,
 				});
 			} catch (e) {
 				return { ok: false, error: cryptoFailure(e) };
@@ -438,14 +510,14 @@ export function openOutbox(
 				records.push(sealRecord({ r: "gap", gap }));
 			}
 			const lastSeq = Math.max(state.lastSeq, r.floor);
-			if (lastSeq > state.lastSeq) {
-				records.push(sealRecord({ r: "floor", seq: lastSeq }));
-			}
+			const raised = lastSeq > state.lastSeq;
+			if (raised) records.push(sealRecord({ r: "floor", seq: lastSeq }));
 			const leaving = new Set([...r.delivered, ...r.rejected]);
 			const next: Loaded = {
 				...state,
 				entries: state.entries.filter((e) => !leaving.has(e.event.seq)),
 				lastSeq,
+				floor: raised ? lastSeq : state.floor,
 				gaps: keepMarkers([...state.gaps, ...markers]),
 			};
 			const committed = commit(next, records);
