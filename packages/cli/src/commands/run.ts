@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { intro, log, outro } from "@clack/prompts";
+import { intro, log, outro, spinner } from "@clack/prompts";
 import {
 	DEFAULT_REGISTRY,
 	type EnvPort,
@@ -112,10 +112,16 @@ type RunError = Readonly<{
 	hint?: string;
 }>;
 
+type OnRevisionWait = NonNullable<
+	Parameters<typeof createRunControl>[0]["onWait"]
+>;
+
 type ControlInput = Readonly<{
 	runId: string;
 	source: RunSource;
 	agent: string;
+	/** Told while the run waits for the board (`createRunControl`). */
+	onWait?: OnRevisionWait;
 }>;
 
 /** A run the run board sees and steers, and how to let go of it. */
@@ -140,6 +146,8 @@ export type RunActionDeps = Readonly<{
 	 * not enrolled) runs it off the board.
 	 */
 	openControl?: (input: ControlInput) => OpenedControl | undefined;
+	/** Shows that the run waits for the board's answer to a failed review. */
+	onRevisionWait?: OnRevisionWait;
 }>;
 
 type RunActionResult =
@@ -220,7 +228,14 @@ export async function runAction(
 	}
 
 	const { worktree, ports, release } = prepared.value;
-	const opened = deps.openControl?.({ runId, source, agent: options.agent });
+	const opened = deps.openControl?.({
+		runId,
+		source,
+		agent: options.agent,
+		...(deps.onRevisionWait === undefined
+			? {}
+			: { onWait: deps.onRevisionWait }),
+	});
 	// The sandbox is torn down once the agent is done, however the run ended,
 	// and the run leaves the board once its last event is handed over.
 	const receipt = await runWithRevision(
@@ -511,6 +526,46 @@ export async function loadRunPolicy(
  * revision question before the local rule (one revision) stands.
  */
 const REVISION_WAIT_MS = 2 * 60_000;
+
+const REVISION_ANSWERS: Readonly<
+	Record<Parameters<ReturnType<OnRevisionWait>>[0], string>
+> = {
+	grant: "The run board granted the revision.",
+	stop: "The run board stopped the run.",
+	local: "No answer from the run board, so the agent revises its work.",
+};
+
+/** `1:05` for 65 seconds, rounded up: 0:00 is over. */
+const clockTime = (ms: number): string => {
+	const s = Math.max(0, Math.ceil(ms / 1_000));
+	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+type WaitSpinner = Pick<
+	ReturnType<typeof spinner>,
+	"start" | "message" | "stop"
+>;
+
+/** A spinner that counts down while a run waits for the board's answer. */
+export function revisionCountdown(
+	makeSpinner: () => WaitSpinner = spinner,
+	now: () => number = Date.now,
+	tickMs = 1_000,
+): OnRevisionWait {
+	return (waitMs) => {
+		const until = now() + waitMs;
+		const text = (): string =>
+			`The review failed. Waiting for an answer on the run board, ${clockTime(until - now())} left`;
+		const line = makeSpinner();
+		line.start(text());
+		const timer = setInterval(() => line.message(text()), tickMs);
+		return (answer) => {
+			clearInterval(timer);
+			line.stop(REVISION_ANSWERS[answer]);
+		};
+	};
+}
+
 /** How long the end of a run waits to hand its last events to the runtime. */
 const EVENTS_FLUSH_MS = 5_000;
 
@@ -541,7 +596,7 @@ function openRunControl(input: ControlInput): OpenedControl | undefined {
 }
 
 /** Built when the command runs: reading `process.stdin` has side effects. */
-const defaultDeps = (): RunActionDeps => ({
+const defaultDeps = (json: boolean): RunActionDeps => ({
 	interactiveTerminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
 	env: processEnv,
 	repoRoot: (cwd) => run(["git", "rev-parse", "--show-toplevel"], cwd),
@@ -550,6 +605,7 @@ const defaultDeps = (): RunActionDeps => ({
 	prepare: prepareRun,
 	writeFile: nodeFs.writeFile,
 	openControl: openRunControl,
+	...(json ? {} : { onRevisionWait: revisionCountdown() }),
 });
 
 // ── Commander command ────────────────────────────────────────────────────────
@@ -592,7 +648,7 @@ export function runCommand(): Command {
 					...(context === undefined ? {} : { context }),
 					pr: flags.pr === true,
 				},
-				defaultDeps(),
+				defaultDeps(flags.json === true),
 			);
 			if (!result.ok) {
 				if (flags.json) {

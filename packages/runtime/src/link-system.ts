@@ -13,7 +13,7 @@
  * to the resident runtime, the outbox's one writer.
  */
 
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import cliPackage from "@mainahq/cli/package.json" with { type: "json" };
@@ -104,11 +104,20 @@ function readText(path: string): string | null {
 	}
 }
 
+function listDir(path: string): readonly string[] {
+	try {
+		return readdirSync(path);
+	} catch {
+		return [];
+	}
+}
+
 export function systemInventoryPorts(runtimeVersion: string): InventoryPorts {
 	const codexHome = processEnv.get("CODEX_HOME");
 	return {
 		agents: () => agentInventory(systemInventoryProbe),
 		readText,
+		listDir,
 		home: homedir(),
 		...(codexHome === undefined || codexHome === "" ? {} : { codexHome }),
 		runtimeVersion,

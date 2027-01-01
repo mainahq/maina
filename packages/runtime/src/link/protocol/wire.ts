@@ -108,7 +108,7 @@ export type OrgKey = Readonly<{
 	notAfter?: string;
 }>;
 
-type LinkEndpoints = Readonly<{
+export type LinkEndpoints = Readonly<{
 	tokenExchange: string;
 	events: string;
 	policy: string;
@@ -306,7 +306,7 @@ export type ApprovalResolution = Readonly<{
 	sig: string;
 }>;
 
-type WireTypes = {
+export type WireTypes = {
 	"enrol-start": EnrolStart;
 	"enrol-start-result": EnrolStartResult;
 	"enrol-complete": EnrolComplete;

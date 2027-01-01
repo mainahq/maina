@@ -231,24 +231,25 @@ type LoopOptions = Readonly<{
  * #590), waiting the milliseconds each run resolves to before the next.
  * Runs never overlap. The timers are unref'd and the loop never touches the
  * idle clock, so background work neither keeps a runtime alive nor holds
- * up a gate request beyond its own event-loop turns. `stop` ends it, a run
- * in flight included.
+ * up a gate request beyond its own event-loop turns. `stop` ends it and
+ * aborts the signal the task was given, so a run in flight can give up what
+ * it waits for instead of keeping the process alive (#651).
  */
 export function startLoop(
-	task: () => Promise<number>,
+	task: (signal: AbortSignal) => Promise<number>,
 	options: LoopOptions = {},
 ): BackgroundLoop {
-	let stopped = false;
+	const stopping = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const schedule = (ms: number): void => {
-		if (stopped) return;
+		if (stopping.signal.aborted) return;
 		timer = setTimeout(run, Math.max(0, ms));
 		timer.unref?.();
 	};
 	async function run(): Promise<void> {
 		let delay: number;
 		try {
-			delay = await task();
+			delay = await task(stopping.signal);
 		} catch (error) {
 			options.onError?.(error);
 			delay = options.errorDelayMs ?? 60_000;
@@ -258,8 +259,8 @@ export function startLoop(
 	schedule(options.initialDelayMs ?? 0);
 	return {
 		stop: () => {
-			stopped = true;
 			clearTimeout(timer);
+			stopping.abort();
 		},
 	};
 }
