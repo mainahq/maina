@@ -325,7 +325,8 @@ export function readManagedLayer(
 /**
  * `readManagedLayer` for the gate, which asks per event: the held file is
  * read each time (a new bundle applies at the next event) but verified only
- * when its text changes.
+ * when its text changes, or the device it is held for: another enrolment has
+ * other keys to verify it with.
  */
 export function managedLayerReader(
 	ports: ReadPorts,
@@ -333,6 +334,7 @@ export function managedLayerReader(
 	let cached:
 		| Readonly<{
 				text: string | null;
+				device: string;
 				result: Result<ManagedLayer | undefined, readonly PolicyError[]>;
 		  }>
 		| undefined;
@@ -341,8 +343,13 @@ export function managedLayerReader(
 		if (!text.ok) {
 			return { ok: false, error: policyError(describeStoreError(text.error)) };
 		}
-		if (cached === undefined || cached.text !== text.value) {
-			cached = { text: text.value, result: readManagedLayer(ports) };
+		const state = ports.store.readState();
+		if (!state.ok) {
+			return { ok: false, error: policyError(describeStoreError(state.error)) };
+		}
+		const device = JSON.stringify(state.value);
+		if (cached?.text !== text.value || cached.device !== device) {
+			cached = { text: text.value, device, result: readManagedLayer(ports) };
 		}
 		const { result } = cached;
 		if (!result.ok || result.value === undefined) return result;

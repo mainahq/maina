@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { currentSpendTask } from "@mainahq/core";
+import { currentSpendTask, parseManagedLayer } from "@mainahq/core";
 import type { McpRuntime } from "../runtime";
 import { guard, systemRuntime } from "../system-runtime";
 import { call, connect, expectEnvelope } from "./fixtures";
@@ -44,6 +44,38 @@ describe("systemRuntime works from an explicit root, not the process cwd", () =>
 		const client = await connect(runtime);
 		const result = await call(client, "status", { root: repo });
 		expectEnvelope(result, "status", repo);
+	});
+
+	test("decide holds the user's policy to the org's managed one (#636)", async () => {
+		const ask = {
+			root: repo,
+			type: "action.risk",
+			state: { trusted: { actionClass: "deps.install" }, untrusted: {} },
+			questions: [
+				{ kind: "choice", id: "verdict", options: ["allow", "ask", "deny"] },
+			],
+		};
+		const layer = parseManagedLayer({
+			policy: {
+				version: 1,
+				action_classes: { "deps.install": { verdict: "deny" } },
+			},
+			version: 4,
+			etag: `sha256:${"c".repeat(64)}`,
+			signature: "signed",
+			keyId: "key_policy_1",
+			issuedAt: "2026-09-28T08:00:00.000Z",
+			budgetDirectives: [],
+		});
+		const answer = async (options: { managed?: () => typeof layer }) => {
+			const client = await connect(
+				systemRuntime({ cwd: elsewhere, env: {}, ...options }),
+			);
+			const result = await call(client, "decide", ask);
+			return JSON.stringify(result.structuredContent?.data);
+		};
+		expect(await answer({ managed: () => layer })).toContain('"deny"');
+		expect(await answer({})).not.toBe(await answer({ managed: () => layer }));
 	});
 
 	test("spec_check", async () => {

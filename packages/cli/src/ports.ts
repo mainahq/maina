@@ -114,7 +114,7 @@ export const fetchNetwork: NetworkPort = {
  * value (core decides what a 403 means); only transport failures are errors.
  */
 export const fetchHttp: HttpPort = {
-	request: async ({ method, url, headers, body, timeoutMs }) => {
+	request: async ({ method, url, headers, body, timeoutMs, signal }) => {
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), timeoutMs);
 		try {
@@ -122,7 +122,9 @@ export const fetchHttp: HttpPort = {
 				method,
 				headers: { ...headers },
 				...(body === undefined ? {} : { body }),
-				signal: controller.signal,
+				signal: signal
+					? AbortSignal.any([controller.signal, signal])
+					: controller.signal,
 			});
 			return {
 				ok: true,

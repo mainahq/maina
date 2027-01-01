@@ -136,6 +136,34 @@ describe("run.event", () => {
 		});
 	});
 
+	test("a review of a run is queued as the run's receipt (#650)", async () => {
+		const { runtime, inputs } = withRuns();
+		const review = {
+			type: "receipt",
+			runId: "run-m1abc-1f2e3d4c",
+			receiptHash: `sha256:${"a".repeat(64)}`,
+			passed: false,
+		};
+		const answer = await send(runtime, "run.event", review);
+		expect(answer.ok && answer.result).toEqual({ queued: true });
+		expect(asWireEvent(inputs[0] as (typeof inputs)[0])).toMatchObject({
+			type: "receipt",
+			runId: review.runId,
+			data: { receiptHash: review.receiptHash, passed: false },
+		});
+		for (const bad of [
+			{ ...review, receiptHash: "lint failed in src/a.ts" },
+			{ ...review, passed: "no" },
+		]) {
+			const refused = await send(runtime, "run.event", bad);
+			expect(refused.ok && refused.result).toEqual({
+				queued: false,
+				reason: "invalid",
+			});
+		}
+		expect(inputs).toHaveLength(1);
+	});
+
 	test("the run event client delivers a worker's events in order", async () => {
 		const { sink, inputs } = capturingSink();
 		const runs = createPluginRuns({

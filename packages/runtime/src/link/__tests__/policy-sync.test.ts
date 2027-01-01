@@ -389,6 +389,25 @@ describe("createPolicySync", () => {
 		expect(verifies).toBe(2);
 	});
 
+	test("the gate's reader verifies again once the device is another one (#636)", async () => {
+		const { cloud, ports } = await setup();
+		cloud.state.policy = cloud.policyBundle(3, TIGHT);
+		await createPolicySync(ports).tick();
+		const read = managedLayerReader(ports);
+		expect(read().ok).toBe(true);
+		// Enrolled in another org, with the old org's bundle still on disk.
+		const state = ports.store.readState();
+		if (!state.ok || state.value === null) throw new Error("not enrolled");
+		const { enrolment } = state.value;
+		ports.store.writeState({
+			...state.value,
+			enrolment: { ...enrolment, orgId: "org_other" },
+		});
+		expect(read()).toMatchObject({ ok: false, error: [{ source: "managed" }] });
+		ports.store.writeState(state.value);
+		expect(read().ok).toBe(true);
+	});
+
 	test("no published policy leaves the device without a managed layer", async () => {
 		const { ports } = await setup();
 		const sync = createPolicySync(ports);
