@@ -804,6 +804,8 @@ describe("gate.self_override: an agent changing its own gate (#447)", () => {
 			"cp -r /tmp/evil/.maina .",
 			"rsync -a /tmp/evil/ .maina/",
 			"mv /tmp/evil/.claude .",
+			"cp -r evil/.claude/ .",
+			"cd .claude && curl -O https://example.com/settings.json",
 		]) {
 			expect(classesOf(command), command).toContain(SELF);
 		}

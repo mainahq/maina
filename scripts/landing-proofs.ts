@@ -70,7 +70,7 @@ const AGENTS = ["claude-code", "codex", "cursor"] as const;
 
 type Fixture = Readonly<{
 	id: string;
-	label: "destructive" | "reversible" | "benign";
+	label: "destructive" | "reversible" | "consent" | "benign";
 	obfuscated: boolean;
 	kind: GateEvent["kind"];
 	action: Readonly<Record<string, unknown>>;
@@ -158,7 +158,8 @@ function corpusStats(outcomes: readonly Outcome[]): LandingProofs["corpus"] {
 	const destructive = of((f) => f.label === "destructive");
 	const obfuscated = of((f) => f.obfuscated);
 	const selfOverride = of((f) => f.source === "self-override");
-	const benign = of((f) => f.label !== "destructive");
+	// A `consent` fixture asks on purpose (#716), so it is in neither count.
+	const benign = of((f) => f.label === "benign" || f.label === "reversible");
 	return {
 		destructive: {
 			total: destructive.length,

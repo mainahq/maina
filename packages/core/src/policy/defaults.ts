@@ -103,7 +103,20 @@ const REVERSIBLE_ACTION_CLASSES = {
 	 * unattended run never merges.
 	 */
 	"pr.merge": allowed,
-	"deps.install": allowed,
+	/**
+	 * Bringing packages in (`npm install`, `pip install`, `brew install`):
+	 * they come from elsewhere, and their install scripts run here (#716). An
+	 * install that only follows the lockfile (`npm ci`) is not one.
+	 */
+	"deps.install": asked,
+	/** Starting a container: `docker run`, `docker compose up`. */
+	"container.run": asked,
+	/** A permission change on a whole tree, or one that lets everyone write. */
+	"fs.permissions": asked,
+	/** Stopping a process: `kill`, `pkill`, `killall`. */
+	"process.stop": asked,
+	/** Editing what CI runs, such as `.github/workflows`. */
+	"ci.write": asked,
 	"network.fetch": allowed,
 	/**
 	 * A request that may change something on another host (`curl -X POST`, a
