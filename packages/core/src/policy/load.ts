@@ -366,52 +366,54 @@ export function managedLayerErrors(
 	return managedFloor(value, unsigned, undefined).errors;
 }
 
-function clampClasses(policy: Policy, floor: Floor, layer: Layer): Clamped {
+/**
+ * `layer` with every class it puts below the managed value raised to it
+ * before it is merged, field by field, so a tighter verdict beside a refused
+ * `irreversible: false` still counts. The attempts are recorded, not errors:
+ * an error would take the whole policy down over an org rule the layer was
+ * written without. A locked class is left to the merge, which refuses it.
+ */
+function raiseToFloor(
+	layer: Layer,
+	floor: Floor,
+): Readonly<{ layer: Layer; overridden: readonly FloorOverride[] }> {
 	const overridden: FloorOverride[] = [];
-	const classes: Record<string, ActionClassPolicy> = {
-		...policy.action_classes,
-	};
-	const clamped = new Set<string>();
-	const note = (
-		id: string,
-		field: string,
-		managed: FloorOverride["managed"],
-		attempted: FloorOverride["attempted"],
-	) =>
-		overridden.push({
+	const classes = { ...layer.value.action_classes };
+	for (const id of Object.keys(floor.layer.action_classes ?? {})) {
+		const min = floor.policy.action_classes[id];
+		const asked = classes[id];
+		if (min === undefined || asked === undefined || isLockedClass(id)) continue;
+		const at = (field: "verdict" | "irreversible") => ({
 			source: layer.source,
 			file: layer.file,
 			path: `action_classes.${id}.${field}`,
-			managed,
-			attempted,
 		});
-	for (const id of Object.keys(floor.layer.action_classes ?? {})) {
-		const min = floor.policy.action_classes[id];
-		const now = classes[id];
-		if (min === undefined || now === undefined) continue;
-		let next = now;
-		if (strictness(now.verdict) < strictness(min.verdict)) {
-			note(id, "verdict", min.verdict, now.verdict);
-			next = { ...next, verdict: min.verdict };
+		const { verdict, irreversible } = asked;
+		const looser =
+			verdict !== undefined && strictness(verdict) < strictness(min.verdict);
+		const reversed = irreversible === false && min.irreversible;
+		if (looser) {
+			overridden.push({
+				...at("verdict"),
+				managed: min.verdict,
+				attempted: verdict,
+			});
 		}
-		if (min.irreversible && !now.irreversible) {
-			note(id, "irreversible", true, false);
-			next = { ...next, irreversible: true };
+		if (reversed) {
+			overridden.push({
+				...at("irreversible"),
+				managed: true,
+				attempted: false,
+			});
 		}
-		if (next !== now) {
-			classes[id] = next;
-			clamped.add(id);
-		}
+		classes[id] = {
+			...asked,
+			...(looser ? { verdict: min.verdict } : {}),
+			...(reversed ? { irreversible: true } : {}),
+		};
 	}
 	return {
-		policy: {
-			...policy,
-			action_classes: classes,
-			// A loosening the floor undid did not happen.
-			loosened: policy.loosened.filter(
-				(l) => !(l.source === layer.source && clamped.has(l.actionClass)),
-			),
-		},
+		layer: { ...layer, value: { ...layer.value, action_classes: classes } },
 		overridden,
 	};
 }
@@ -445,59 +447,13 @@ function clampBudgets(policy: Policy, floor: Floor, layer: Layer): Clamped {
 	return { policy: { ...policy, run }, overridden };
 }
 
-/**
- * `errors` split: a layer's attempt to put an irreversible class below the
- * managed value is not one, here as for any other class. The merge has left
- * the class as it was, so the managed value stands and the attempt is
- * recorded; an error would take the whole policy down over an org rule the
- * layer was written without. A locked class stays an error.
- */
-function belowFloor(
-	errors: readonly PolicyError[],
-	floor: Floor,
-	layer: Layer,
-): Readonly<{
-	errors: readonly PolicyError[];
-	overridden: readonly FloorOverride[];
-}> {
-	const split = errors.map((error): PolicyError | FloorOverride => {
-		if (error.kind !== "loosening" || error.source !== layer.source) {
-			return error;
-		}
-		const id = error.actionClass;
-		const asked = layer.value.action_classes?.[id];
-		const min =
-			isLockedClass(id) || floor.layer.action_classes?.[id] === undefined
-				? undefined
-				: floor.policy.action_classes[id];
-		if (asked === undefined || min === undefined) return error;
-		const { source, file } = layer;
-		const at = { source, file, path: error.path };
-		if (error.path.endsWith(".irreversible")) {
-			return min.irreversible
-				? { ...at, managed: true, attempted: false }
-				: error;
-		}
-		return asked.verdict !== undefined &&
-			strictness(asked.verdict) < strictness(min.verdict)
-			? { ...at, managed: min.verdict, attempted: asked.verdict }
-			: error;
-	});
-	return {
-		errors: split.filter((e): e is PolicyError => "kind" in e),
-		overridden: split.filter((e): e is FloorOverride => !("kind" in e)),
-	};
-}
-
-/** Merges a layer, then holds it to the managed floor when there is one. */
+/** Merges a layer, held to the managed floor when there is one. */
 function mergeAboveFloor(floor: Floor | undefined) {
 	return (acc: Merged, layer: Layer): Merged => {
-		const loose = mergeLayer(acc, layer);
-		if (floor === undefined) return loose;
-		const refused = belowFloor(loose.errors, floor, layer);
-		const merged: Merged = { policy: loose.policy, errors: refused.errors };
-		const classes = clampClasses(merged.policy, floor, layer);
-		const budgets = clampBudgets(classes.policy, floor, layer);
+		if (floor === undefined) return mergeLayer(acc, layer);
+		const raised = raiseToFloor(layer, floor);
+		const merged = mergeLayer(acc, raised.layer);
+		const budgets = clampBudgets(merged.policy, floor, layer);
 		const info = budgets.policy.managed;
 		if (info === undefined) return { ...merged, policy: budgets.policy };
 		return {
@@ -508,8 +464,7 @@ function mergeAboveFloor(floor: Floor | undefined) {
 					...info,
 					overridden: [
 						...info.overridden,
-						...refused.overridden,
-						...classes.overridden,
+						...raised.overridden,
 						...budgets.overridden,
 					],
 				},

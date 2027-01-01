@@ -235,6 +235,33 @@ describe("loadPolicy with a managed layer", () => {
 		]);
 	});
 
+	test("a tighter verdict beside a refused irreversible: false still counts", async () => {
+		const layer = managed({
+			version: 1,
+			action_classes: {
+				"network.fetch": { verdict: "ask", irreversible: true },
+			},
+		});
+		const policy = await loadPolicy(
+			ports({
+				action_classes: {
+					"network.fetch": { verdict: "deny", irreversible: false },
+				},
+			}),
+			ROOT,
+			undefined,
+			layer,
+		);
+		if (!policy.ok) throw new Error(JSON.stringify(policy.error));
+		expect(policy.value.action_classes["network.fetch"]).toEqual({
+			verdict: "deny",
+			irreversible: true,
+		});
+		expect(policy.value.managed?.overridden.map((o) => o.path)).toEqual([
+			"action_classes.network.fetch.irreversible",
+		]);
+	});
+
 	test("a repo layer that loosens what the user tightened is still an error", async () => {
 		const layer = managed({
 			version: 1,

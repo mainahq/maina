@@ -126,6 +126,22 @@ describe("outrankedAllowRules", () => {
 		expect(irreversible.map((o) => o.verdict)).toEqual(["ask"]);
 	});
 
+	test("lists a rule the gate asks about because the org allows an irreversible class", async () => {
+		const found = await outranked(
+			{ "network.fetch": { verdict: "allow", irreversible: true } },
+			[{ match: "https://docs.example/*", kind: "network" }],
+		);
+		expect(named(found)).toEqual(["https://docs.example/*"]);
+	});
+
+	test("doesn't list a rule that never matched because another one did", async () => {
+		const found = await outranked({ "network.fetch": ASK }, [
+			{ match: "docs.example", kind: "network", exact: true },
+			{ match: "https://docs.example", kind: "network", exact: true },
+		]);
+		expect(named(found)).toEqual(["https://docs.example"]);
+	});
+
 	test("a rule an irreversible class beats anyway isn't the org's doing", async () => {
 		const found = await outranked({ "git.push.force": ASK }, [
 			{ match: "git push --force origin topic" },

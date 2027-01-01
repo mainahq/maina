@@ -12,6 +12,7 @@ import {
 	type Policy,
 	type RulePolicy,
 } from "../policy/schema";
+import { trustPolicy } from "./evaluate";
 import type { GateContext, GateEvent, GateEventKind } from "./events";
 import { evaluateRules } from "./rules";
 
@@ -98,13 +99,19 @@ export function outrankedAllowRules(
 	root: string,
 	ctx: GateContext,
 ): readonly OutrankedRule[] {
-	return unmanaged.rules.allow.flatMap((rule): OutrankedRule[] => {
+	// As the gate reads them: no org stands behind an irreversible allow.
+	const held = trustPolicy(policy, []).policy;
+	const own = trustPolicy(unmanaged, []).policy;
+	return own.rules.allow.flatMap((rule): OutrankedRule[] => {
+		// On its own, so that another rule's allow is not put down to this one.
+		const alone = { ...own, rules: { ...own.rules, allow: [rule] } };
 		for (const kind of kindsOf(rule)) {
 			const event = exampleOf(rule, kind, root);
-			if (evaluateRules(event, unmanaged, ctx).kind !== "allow") continue;
-			const held = evaluateRules(event, policy, ctx);
-			if (held.kind === "ask" || held.kind === "deny") {
-				return [{ rule, verdict: held.kind, reason: held.reason }];
+			const before = evaluateRules(event, alone, ctx);
+			if (before.kind !== "allow" || before.source !== "rule") continue;
+			const now = evaluateRules(event, held, ctx);
+			if (now.kind === "ask" || now.kind === "deny") {
+				return [{ rule, verdict: now.kind, reason: now.reason }];
 			}
 		}
 		return [];
