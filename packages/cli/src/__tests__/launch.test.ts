@@ -70,7 +70,8 @@ describe("handOver without execve (Node before 22.15)", () => {
 	const launch = join(import.meta.dir, "..", "launch.ts");
 	const child = [
 		'for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { console.log(s); process.exit(7); });',
-		"setInterval(() => {}, 1000);",
+		// Ends by itself, so a failed test leaves no process behind.
+		"setTimeout(() => {}, 10_000);",
 		'console.log("ready");',
 	].join("\n");
 	const parent = [
@@ -96,4 +97,43 @@ describe("handOver without execve (Node before 22.15)", () => {
 			},
 		);
 	}
+
+	test.skipIf(process.platform === "win32")(
+		"passes on a signal that arrives before the spawn event",
+		async () => {
+			// The parent is busy from the moment the child exists, so the signal
+			// is there before any event of the child is.
+			const busy = parent.replace(
+				/await (handOver\(.*\));$/,
+				"const done = $1; Bun.sleepSync(1000); await done;",
+			);
+			const proc = Bun.spawn([process.execPath, "-e", busy], {
+				stdout: "pipe",
+			});
+			const reader = proc.stdout.getReader();
+			const read = async (): Promise<string> =>
+				new TextDecoder().decode((await reader.read()).value);
+			expect(await read()).toBe("ready\n");
+			proc.kill("SIGTERM");
+			expect(await proc.exited).toBe(7);
+			expect(await read()).toBe("SIGTERM\n");
+		},
+	);
+
+	test("leaves no signal listener behind when the command cannot start", async () => {
+		const failed = [
+			`import { handOver } from ${JSON.stringify(launch)};`,
+			"process.execve = undefined;",
+			'const started = await handOver("/nowhere/bun", []);',
+			'const left = ["SIGINT", "SIGTERM", "SIGHUP"].map((s) => process.listenerCount(s));',
+			"console.log(JSON.stringify({ started, left }));",
+		].join("\n");
+		const proc = Bun.spawn([process.execPath, "-e", failed], {
+			stdout: "pipe",
+		});
+		expect(JSON.parse(await new Response(proc.stdout).text())).toEqual({
+			started: false,
+			left: [0, 0, 0],
+		});
+	});
 });
