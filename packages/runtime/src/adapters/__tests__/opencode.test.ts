@@ -149,8 +149,17 @@ describe("fromOpencode", () => {
 			expect(actions(call(tool, { patchText }))).toEqual([
 				{ kind: "file.write", path: "a.ts", content: "one" },
 				{ kind: "file.write", path: "b.ts" },
+				{ kind: "shell", command: "rm -- b.ts" },
 			]);
 		}
+		// A move removes its source.
+		const move =
+			"*** Begin Patch\n*** Update File: my a.ts\n*** Move to: b.ts\n*** End Patch";
+		expect(actions(call("patch", { patchText: move }))).toEqual([
+			{ kind: "file.write", path: "my a.ts" },
+			{ kind: "shell", command: "rm -- 'my a.ts'" },
+			{ kind: "file.write", path: "b.ts" },
+		]);
 		// OpenCode trims a header's path, and version 1 needs no space before it.
 		for (const header of ["Add File:   a.ts", "Add File:a.ts"]) {
 			expect(

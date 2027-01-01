@@ -192,7 +192,18 @@ function mapBuiltin(
 			const files = patchFiles(text(input.patchText) ?? "");
 			return files.length === 0
 				? { malformed: `${tool} names no file` }
-				: files.map((file) => ({ kind: "file.write", input: file }));
+				: files.flatMap(({ removed, ...file }) => [
+						{ kind: "file.write", input: file },
+						// Also a delete, which a policy can treat unlike a write.
+						...(removed
+							? [
+									{
+										kind: "shell",
+										input: { command: `rm -- ${shellQuote(file.path)}` },
+									},
+								]
+							: []),
+					]);
 		}
 		case "read":
 			return path === undefined
