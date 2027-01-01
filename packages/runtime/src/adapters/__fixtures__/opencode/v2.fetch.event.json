@@ -1,0 +1,19 @@
+{
+	"version": 2,
+	"hook": "evaluate",
+	"directory": "/repo",
+	"event": {
+		"sessionID": "ses_d2d140d28ffei6Gk0rpYcOslBh",
+		"agent": "build",
+		"action": "webfetch",
+		"resources": [
+			"https://example.com/a"
+		],
+		"effect": "allow",
+		"source": {
+			"type": "tool",
+			"messageID": "msg_2d2e7776f00156VNPlelWZdH8C",
+			"id": "call_1"
+		}
+	}
+}

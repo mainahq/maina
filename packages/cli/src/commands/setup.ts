@@ -39,6 +39,13 @@ import { processEnv } from "../env";
 import { nodeHostFs } from "../hosts/apply";
 import { buildMainaEntry } from "../hosts/entry";
 import { hostPathContext, runSetupHosts } from "../hosts/index";
+import {
+	type FetchManifest,
+	fetchManifest,
+	hasOpencode,
+	installOpencode,
+	opencodeDir,
+} from "../hosts/opencode";
 import { EXIT_CONFIG_ERROR, EXIT_PASSED } from "../json";
 import { applyOps, snapshotFiles } from "../onboarding/apply";
 import { detectInstalledAgents } from "../onboarding/detect-agents";
@@ -247,6 +254,8 @@ export interface SetupActionDeps {
 	confirm?: (opts: { message: string; initial?: boolean }) => Promise<boolean>;
 	/** Override installed-agent detection (defaults to filesystem + PATH check). */
 	detectAgents?: (opts: { cwd: string; home: string }) => Promise<AgentKind[]>;
+	/** Override where the OpenCode plugin's runtime manifest comes from. */
+	fetchRuntimeManifest?: FetchManifest;
 	/** Override the wiki seed step. Default: real `seedWiki` from `./setup-wiki`. */
 	seedWiki?: (opts: {
 		cwd: string;
@@ -955,6 +964,22 @@ export async function setupAction(
 				result.agentFilesWarnings.push(`skip ${r.configPath}: ${r.error}`);
 			} else if (r.action === "created" || r.action === "updated") {
 				result.hostConfigsWritten.push(r.configPath);
+			}
+		}
+		// OpenCode's gate (#664): no marketplace installs its plugin.
+		if (hasOpencode(options.globalHosts.home)) {
+			const installed = await installOpencode({
+				dir: opencodeDir(options.globalHosts.home),
+				version: CLI_VERSION,
+				fs: nodeHostFs(),
+				fetchManifest: baseDeps.fetchRuntimeManifest ?? fetchManifest,
+			});
+			if (installed.ok) {
+				result.hostConfigsWritten.push(...installed.value);
+			} else {
+				result.agentFilesWarnings.push(
+					`OpenCode has no gate yet: ${installed.error}`,
+				);
 			}
 		}
 	}

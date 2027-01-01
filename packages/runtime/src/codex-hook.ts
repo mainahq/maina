@@ -79,7 +79,7 @@ function strictest(decisions: readonly GateDecision[]): GateDecision {
 }
 
 /** Each event through the gate, in order, until one denies. */
-async function evaluateAll(
+export async function evaluateAll(
 	ports: ClaudeHookPorts,
 	events: readonly GateEvent[],
 ): Promise<GateDecision> {

@@ -62,8 +62,8 @@ export const IRREVERSIBLE_ACTION_CLASSES = [
  * a `maina mcp add|remove` that may write Codex's config, `maina doctor
  * --fix`, or a write, move, delete, `chmod`, `git checkout`/`restore` or
  * symlink of a maina policy file or a host hook config (`.claude/settings*.json`,
- * `.cursor/hooks.json`, `.codex/hooks.json`, `.codex/config.toml`), from the
- * shell or an MCP tool. A human overrides from a terminal instead.
+ * `.cursor/hooks.json`, `.codex/hooks.json`, `.codex/config.toml`,
+ * `opencode.json` and OpenCode's plugins), from the shell or an MCP tool. A human overrides from a terminal instead.
  */
 export const DENIED_ACTION_CLASSES = LOCKED_ACTION_CLASSES;
 

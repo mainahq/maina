@@ -1,0 +1,10 @@
+{
+	"hook_event_name": "toolBefore",
+	"can_ask": true,
+	"session_id": "ses_d2d140d28ffei6Gk0rpYcOslBh",
+	"cwd": "/repo",
+	"tool_name": "webfetch",
+	"tool_input": {
+		"url": "https://example.com/a"
+	}
+}

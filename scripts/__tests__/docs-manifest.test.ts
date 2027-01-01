@@ -26,6 +26,7 @@ import { CLAUDE_HOOK_MAP } from "../../packages/runtime/src/adapters/claude-code
 import { CODEX_HOOK_MAP } from "../../packages/runtime/src/adapters/codex";
 import { CURSOR_HOOK_MAP } from "../../packages/runtime/src/adapters/cursor";
 import { nativeEvents } from "../../packages/runtime/src/adapters/hook-map";
+import { OPENCODE_HOOK_MAP } from "../../packages/runtime/src/adapters/opencode";
 import {
 	checkHandWrittenDocs,
 	collectFacts,
@@ -112,7 +113,12 @@ describe("generateDocs", () => {
 		]) {
 			expect(text).toContain(`\`${event}\``);
 		}
-		for (const map of [CLAUDE_HOOK_MAP, CODEX_HOOK_MAP, CURSOR_HOOK_MAP]) {
+		for (const map of [
+			CLAUDE_HOOK_MAP,
+			CODEX_HOOK_MAP,
+			CURSOR_HOOK_MAP,
+			OPENCODE_HOOK_MAP,
+		]) {
 			for (const native of nativeEvents(map)) {
 				expect(text).toContain(`\`${native}\``);
 			}

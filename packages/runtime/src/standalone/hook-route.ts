@@ -1,7 +1,7 @@
 /**
  * Hook routing (mainahq/maina#475). Pure: no I/O.
  *
- * `maina hook [--host <claude|codex|cursor>] <event>` answers one host hook.
+ * `maina hook [--host <claude|codex|cursor|opencode>] <event>` answers one host hook.
  * Claude Code and Codex share their event names (PreToolUse, ...) but not
  * their answers: Codex runs a tool whose PreToolUse hook asks. So the host
  * a hook was registered for picks the adapter, and every generated
@@ -17,6 +17,7 @@
 import { CLAUDE_HOOK_EVENTS } from "../adapters/claude-code";
 import { CODEX_HOOK_EVENTS } from "../adapters/codex";
 import { CURSOR_HOOK_EVENTS } from "../adapters/cursor";
+import { OPENCODE_HOOK_EVENTS } from "../adapters/opencode";
 import type { HookHost } from "./hook-fallback";
 
 /** Each host's events, from its adapter. */
@@ -24,6 +25,7 @@ const HOST_EVENTS: Readonly<Record<HookHost, ReadonlySet<string>>> = {
 	claude: CLAUDE_HOOK_EVENTS,
 	codex: CODEX_HOOK_EVENTS,
 	cursor: CURSOR_HOOK_EVENTS,
+	opencode: OPENCODE_HOOK_EVENTS,
 };
 
 const isHost = (value: string): value is HookHost =>

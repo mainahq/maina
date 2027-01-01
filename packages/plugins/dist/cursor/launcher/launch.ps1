@@ -1,6 +1,6 @@
 # maina launcher for Windows (v1 task 2.3; ADR 0045). PowerShell 5.1+, no modules.
 #
-#   launch.ps1 mcp | hook [--host <claude|codex|cursor>] <event> | cli [args...]
+#   launch.ps1 mcp | hook [--host <claude|codex|cursor|opencode>] <event> | cli [args...]
 #
 # Same contract as launch.sh: runs the runtime pinned by manifest.json from
 # $env:PLUGIN_DATA (or $env:CLAUDE_PLUGIN_DATA, or ~/.maina)\runtime\<version>,
@@ -34,12 +34,12 @@ switch -CaseSensitive ($mode) {
 		}
 		if ($rest.Count -gt $i) { $event = $rest[$i] }
 		# An unknown host fails closed below, like any hook maina cannot answer.
-		if ($hookHost -cin 'claude', 'codex', 'cursor') { $badHost = $false } else { $hookHost = '' }
+		if ($hookHost -cin 'claude', 'codex', 'cursor', 'opencode') { $badHost = $false } else { $hookHost = '' }
 	}
 	default { $mode = '' }
 }
 if ($mode -eq '' -or ($mode -eq 'hook' -and $event -cnotmatch '^[A-Za-z]+$')) {
-	Say 'usage: launch.ps1 mcp | hook [--host <claude|codex|cursor>] <event> | cli [args...]'
+	Say 'usage: launch.ps1 mcp | hook [--host <claude|codex|cursor|opencode>] <event> | cli [args...]'
 	exit 64
 }
 
@@ -77,6 +77,7 @@ function Invoke-FailClosed([string]$cause) {
 			$line = '{"permission":"deny","user_message":"' + $deny + '","agent_message":"maina could not check this action, so it blocked it; ask the user to confirm it."}'
 			$code = 2
 		}
+		'toolBefore' { $line = '{"permission":"ask","message":"' + $ask + '"}' }
 		'sessionStart' { $line = '{"additional_context":"' + $ctx + '"}' }
 	}
 	Out-Line $line

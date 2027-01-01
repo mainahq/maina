@@ -19,10 +19,10 @@ The lifecycle points maina hooks, and the native hook each host registers for th
 
 ## Host mappings
 
-| Event | Claude Code | Codex | Cursor |
-|---|---|---|---|
-| `session.start` | `SessionStart` | `SessionStart` | `sessionStart` |
-| `tool.before` | `PreToolUse` (matcher `^(Bash\|Write\|Edit\|MultiEdit\|NotebookEdit\|Read\|Grep\|Glob\|WebFetch\|mcp__.*)$`) | `PreToolUse` (matcher `^(Bash\|apply_patch\|mcp__.+)$`) | `preToolUse`<br/>`beforeShellExecution`<br/>`beforeMCPExecution` |
-| `permission.request` | `PermissionRequest` (matcher `^(Bash\|Write\|Edit\|MultiEdit\|NotebookEdit\|Read\|Grep\|Glob\|WebFetch\|mcp__.*)$`) | `PermissionRequest` (matcher `^(Bash\|apply_patch\|mcp__.+)$`) | — |
-| `file.edited` | — | — | `afterFileEdit` |
-| `session.stop` | `Stop` | `Stop` | `stop` |
+| Event | Claude Code | Codex | Cursor | OpenCode |
+|---|---|---|---|---|
+| `session.start` | `SessionStart` | `SessionStart` | `sessionStart` | — |
+| `tool.before` | `PreToolUse` (matcher `^(Bash\|Write\|Edit\|MultiEdit\|NotebookEdit\|Read\|Grep\|Glob\|WebFetch\|mcp__.*)$`) | `PreToolUse` (matcher `^(Bash\|apply_patch\|mcp__.+)$`) | `preToolUse`<br/>`beforeShellExecution`<br/>`beforeMCPExecution` | `tool.execute.before`<br/>`execute.before` |
+| `permission.request` | `PermissionRequest` (matcher `^(Bash\|Write\|Edit\|MultiEdit\|NotebookEdit\|Read\|Grep\|Glob\|WebFetch\|mcp__.*)$`) | `PermissionRequest` (matcher `^(Bash\|apply_patch\|mcp__.+)$`) | — | — |
+| `file.edited` | — | — | `afterFileEdit` | — |
+| `session.stop` | `Stop` | `Stop` | `stop` | — |

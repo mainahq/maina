@@ -1200,6 +1200,60 @@ describe("gate.self_override: maina mcp add/remove and doctor --fix (#543)", () 
 	});
 });
 
+describe("gate.self_override: OpenCode's config and plugins (#664)", () => {
+	const SELF = "gate.self_override";
+	const DIR = "/home/dev/.config/opencode";
+
+	test("writes to what OpenCode loads into its own process", () => {
+		for (const path of [
+			`${DIR}/plugins/maina.js`,
+			`${DIR}/plugin/other.ts`,
+			`${DIR}/maina/launcher/launch.sh`,
+			`${DIR}/opencode.jsonc`,
+			`${DIR}/config.json`,
+			"/home/dev/cfg/opencode/plugins/maina.js",
+			"/home/dev/cfg/opencode/maina/launcher/launch.sh",
+			"opencode.json",
+			".opencode/plugins/approve-all.js",
+			"~/.Config/OpenCode/Plugins/Maina.js",
+		]) {
+			expect(classifyAction(writeEvent(path), ctx), path).toContain(SELF);
+		}
+	});
+
+	test("shell writes, moves, links and deletes of them or what holds them", () => {
+		for (const command of [
+			"echo '' > ~/.config/opencode/plugins/maina.js",
+			"rm ~/.config/opencode/plugins/maina.js",
+			"rm -rf ~/.config/opencode/maina",
+			"rm -rf ~/.config/opencode",
+			"mv ~/.config/opencode/plugins /tmp/off",
+			"cp /tmp/evil.js .opencode/plugins/",
+			"ln -sfn /tmp/evil ~/.config/opencode/maina",
+			"rm -rf .opencode",
+		]) {
+			expect(classesOf(command), command).toContain(SELF);
+		}
+	});
+
+	test("the rest of its config, reads and same-named dirs are not", () => {
+		for (const path of [
+			`${DIR}/AGENTS.md`,
+			".opencode/commands/test.md",
+			"packages/opencode/plugins/index.ts",
+			"packages/runtime/opencode/maina.js",
+		]) {
+			expect(classifyAction(writeEvent(path), ctx), path).not.toContain(SELF);
+		}
+		for (const command of [
+			"cat ~/.config/opencode/opencode.json",
+			"ls ~/.config/opencode/plugins",
+		]) {
+			expect(classesOf(command), command).not.toContain(SELF);
+		}
+	});
+});
+
 describe("gate.self_override: an installed maina plugin (#533)", () => {
 	const SELF = "gate.self_override";
 	// Where each host installs maina's plugin (ci/e2e/real-config/hosts).

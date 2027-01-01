@@ -1,7 +1,7 @@
 #!/bin/sh
 # maina launcher (v1 task 2.3; ADR 0045). POSIX sh, no dependencies.
 #
-#   launch.sh mcp | hook [--host <claude|codex|cursor>] <event> | cli [args...]
+#   launch.sh mcp | hook [--host <claude|codex|cursor|opencode>] <event> | cli [args...]
 #
 # Runs the maina runtime pinned by manifest.json, cached at
 # ${PLUGIN_DATA:-${CLAUDE_PLUGIN_DATA:-$HOME/.maina}}/runtime/<version>/maina.
@@ -15,7 +15,7 @@ set -u
 say() { printf 'maina launcher: %s\n' "$*" >&2; }
 
 usage() {
-	say "usage: launch.sh mcp | hook [--host <claude|codex|cursor>] <event> | cli [args...]"
+	say "usage: launch.sh mcp | hook [--host <claude|codex|cursor|opencode>] <event> | cli [args...]"
 	exit 64
 }
 
@@ -35,7 +35,7 @@ hook)
 	event=${1:-}
 	case $event in '' | *[!A-Za-z]*) usage ;; esac
 	# An unknown host fails closed below, like any hook maina cannot answer.
-	case $host in claude | codex | cursor) bad_host= ;; *) host= ;; esac
+	case $host in claude | codex | cursor | opencode) bad_host= ;; *) host= ;; esac
 	;;
 *) usage ;;
 esac
@@ -72,6 +72,8 @@ fail_closed() {
 	preToolUse)
 		printf '{"permission":"deny","user_message":"%s","agent_message":"maina could not check this action, so it blocked it; ask the user to confirm it."}\n' "$deny"
 		code=2 ;;
+	toolBefore)
+		printf '{"permission":"ask","message":"%s"}\n' "$ask" ;;
 	sessionStart)
 		printf '{"additional_context":"%s"}\n' "$ctx" ;;
 	*) printf '{}\n' ;;

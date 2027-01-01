@@ -100,4 +100,13 @@ describe("doctor JSON output", () => {
 			}
 		}
 	});
+
+	test("reports the OpenCode adapter where OpenCode is installed (#664)", async () => {
+		const none = await doctorAction({ cwd, home, json: true });
+		expect(none.opencode).toBeNull();
+		const dir = join(home, ".config", "opencode");
+		mkdirSync(dir, { recursive: true });
+		const missing = await doctorAction({ cwd, home, json: true });
+		expect(missing.opencode).toMatchObject({ dir, gate: "missing" });
+	});
 });

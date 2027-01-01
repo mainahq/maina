@@ -214,6 +214,46 @@ describe("setupAction — single onboarding flow", () => {
 		}
 	});
 
+	test("puts maina's gate in an installed OpenCode, or says why not (#664)", async () => {
+		const home = mkdtempSync(join(tmpdir(), "maina-setup-home-"));
+		const dir = join(home, ".config", "opencode");
+		mkdirSync(dir, { recursive: true });
+		const plugin = join(dir, "plugins", "maina.js");
+		try {
+			const offline = await run({
+				globalHosts: { home },
+				deps: {
+					...deps(),
+					fetchRuntimeManifest: async () => ({ ok: false, error: "offline" }),
+				},
+			});
+			expect(offline.bailed).toBe(false);
+			expect(offline.agentFilesWarnings.join("\n")).toContain(
+				"OpenCode has no gate yet",
+			);
+			expect(existsSync(plugin)).toBe(false);
+
+			const fetchRuntimeManifest = async (version: string) => ({
+				ok: true as const,
+				value: JSON.stringify({ version, artifacts: { "linux-x64": {} } }),
+			});
+			// Plugin mode never writes outside the repo's .maina/.
+			await run({
+				globalHosts: { home },
+				plugin: true,
+				deps: { ...deps(), fetchRuntimeManifest },
+			});
+			expect(existsSync(plugin)).toBe(false);
+			const result = await run({
+				globalHosts: { home },
+				deps: { ...deps(), fetchRuntimeManifest },
+			});
+			expect(result.hostConfigsWritten).toContain(plugin);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
 	test("without a home, setup leaves global host configs alone", async () => {
 		const result = await run();
 		expect(result.hostConfigsWritten).toEqual([]);

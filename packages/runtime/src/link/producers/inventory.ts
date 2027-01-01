@@ -12,7 +12,7 @@
  * A Maina plugin carries Maina's hooks (#630). Claude Code and Codex name
  * the plugins they have enabled in their config. Cursor's docs name no such
  * file, so there a Maina plugin on disk counts, by its own manifest and
- * hooks file.
+ * hooks file, as Maina's one-file plugin does for OpenCode.
  *
  * The pinned v1 schema has no field yet for the OS, the policy version and
  * hash, per-server hashes or sandbox availability, so they are not sent;
@@ -82,6 +82,8 @@ type AgentConfig = Readonly<{
 		/** The plugin's manifest, in its dir. */
 		manifest: string;
 	}>;
+	/** Maina's plugin, where the agent loads one from a single file. */
+	pluginFile?: string;
 }>;
 
 function agentConfigs(
@@ -149,9 +151,9 @@ function agentConfigs(
 					path: join(home, ".config", "opencode", "opencode.json"),
 					format: "json",
 					mcpKey: "mcp",
-					hooks: true,
 				},
 			],
+			pluginFile: join(home, ".config", "opencode", "plugins", "maina.js"),
 		},
 	};
 }
@@ -162,6 +164,8 @@ function agentConfigs(
 const MAINA_HOOK = /\bmaina\b.*\shook\b/;
 /** A Maina plugin's hook command: the launcher in it running `hook`. */
 const MAINA_PLUGIN_HOOK = /(^|[\s/])launcher\/launch\.sh"?\s+hook\b/;
+/** What Maina's OpenCode plugin starts with (`packages/runtime/opencode`). */
+const MAINA_PLUGIN_FILE = "// The maina plugin for OpenCode";
 /** A Maina plugin id (`maina@mainahq`). */
 const MAINA_PLUGIN = /^maina(@|$)/;
 
@@ -349,9 +353,12 @@ export async function collectInventory(
 			const text = ports.readText(file.path);
 			return text === null ? NOTHING : readConfig(file, text);
 		});
+		const inFile =
+			config.pluginFile !== undefined &&
+			ports.readText(config.pluginFile)?.startsWith(MAINA_PLUGIN_FILE) === true;
 		const plugins =
 			config.pluginDirs === undefined
-				? 0
+				? Number(inFile)
 				: installedPlugins(config.pluginDirs, ports);
 		const hooks = plugins > 0 || facts.some((f) => f.hooks);
 		return [

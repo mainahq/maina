@@ -1,0 +1,27 @@
+{
+	"version": 1,
+	"hook": "tool.execute.before",
+	"directory": "/repo",
+	"config": {
+		"mcp": {
+			"my_srv": {
+				"type": "local",
+				"command": [
+					"bun",
+					"server.ts"
+				]
+			}
+		}
+	},
+	"input": {
+		"tool": "bash",
+		"sessionID": "ses_d2d121d6affeSUwqqIEED5ampk",
+		"callID": "call_1"
+	},
+	"output": {
+		"args": {
+			"command": "rm -rf /",
+			"description": "Delete everything"
+		}
+	}
+}

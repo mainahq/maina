@@ -155,7 +155,7 @@ type Mapped = readonly Action[] | Readonly<{ malformed: string }> | null;
 const SHELL_SAFE = /^[A-Za-z0-9_@%+=:,./-]+$/;
 
 /** One argv word as a shell reads it back. */
-const shellQuote = (word: string): string =>
+export const shellQuote = (word: string): string =>
 	SHELL_SAFE.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 
 /** Codex sends the command as a string; an argv array is quoted back. */
@@ -188,7 +188,7 @@ const withContent = (path: string, added: readonly string[]): PatchFile =>
  * (with its `+` lines as content), deleted or moved file. A move writes
  * both the file it removes and its destination.
  */
-function patchFiles(patch: string): readonly PatchFile[] {
+export function patchFiles(patch: string): readonly PatchFile[] {
 	const blocks: PatchBlock[] = [];
 	for (const line of patch.split(/\r?\n/)) {
 		const header = PATCH_FILE.exec(line);

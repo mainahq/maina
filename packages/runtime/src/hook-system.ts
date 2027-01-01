@@ -1,6 +1,7 @@
 /**
- * The real Claude Code, Cursor and Codex hooks (FR-GATE-7): `runClaudeHook`,
- * `runCursorHook` and `runCodexHook` over the machine.
+ * The real Claude Code, Cursor, Codex and OpenCode hooks (FR-GATE-7):
+ * `runClaudeHook`, `runCursorHook`, `runCodexHook` and `runOpencodeHook` over
+ * the machine.
  *
  * - The gate is the fail-closed hook client (ADR 0044): it asks the resident
  *   runtime, spawning one when none answers, and falls back to the
@@ -23,9 +24,10 @@
  *   opens the session's run on the run board, and the session's stop and
  *   gated tool calls, which already reach the runtime, become its events.
  *
- * `runClaudeHookProcess`, `runCursorHookProcess` and `runCodexHookProcess`
- * are the whole hook process: stdin in, the host's answer out. The
- * standalone runtime's `hook` mode runs the one for the hook's host.
+ * `runClaudeHookProcess`, `runCursorHookProcess`, `runCodexHookProcess` and
+ * `runOpencodeHookProcess` are the whole hook process: stdin in, the host's
+ * answer out. The standalone runtime's `hook` mode runs the one for the
+ * hook's host.
  */
 
 import { closeSync, constants, existsSync, openSync, writeSync } from "node:fs";
@@ -58,6 +60,7 @@ import {
 	notify,
 	notifyEventOf,
 } from "./notify/notify";
+import { runOpencodeHook } from "./opencode-hook";
 import { userEndpoint } from "./registry";
 import { retentionEventsOf } from "./retention";
 import { gitProbe, resolveRoot } from "./root";
@@ -247,4 +250,21 @@ export async function runCodexHookProcess(hookEvent: string): Promise<number> {
 	if (run.output.stderr !== "") process.stderr.write(run.output.stderr);
 	await recordRun(run.event, notified, "codex");
 	return run.output.exitCode;
+}
+
+/**
+ * One hook process for maina's OpenCode plugin (mainahq/maina#664): the same
+ * gate, answered to the plugin. No notification: OpenCode draws the whole
+ * terminal, and shows maina's question itself.
+ */
+export async function runOpencodeHookProcess(
+	hookEvent: string,
+): Promise<number> {
+	const { output } = await runOpencodeHook(
+		await Bun.stdin.text(),
+		systemClaudeHookPorts(),
+		hookEvent,
+	);
+	process.stdout.write(output.stdout);
+	return output.exitCode;
 }

@@ -5,7 +5,7 @@
  * executable that `launcher/launch.sh` and `launcher/launch.ps1` run:
  *
  *   maina mcp                 the MCP server over stdio
- *   maina hook [--host <claude|codex|cursor>] <event>
+ *   maina hook [--host <claude|codex|cursor|opencode>] <event>
  *                             one host hook (native event name, JSON on
  *                             stdin), answered by that host's adapter
  *                             (`hook-route.ts`)
@@ -114,6 +114,7 @@ switch (mode) {
 				claude: hooks.runClaudeHookProcess,
 				codex: hooks.runCodexHookProcess,
 				cursor: hooks.runCursorHookProcess,
+				opencode: hooks.runOpencodeHookProcess,
 			}[route.host];
 			process.exitCode = await run(route.event);
 		} catch {
@@ -155,7 +156,7 @@ switch (mode) {
 	}
 	default:
 		process.stderr.write(
-			"usage: maina mcp | hook [--host <claude|codex|cursor>] <event> | cli [args...] | statusline [...] | model status|pull|verify | runtime-daemon ... | model-selftest <dir> --target <target>\n",
+			"usage: maina mcp | hook [--host <claude|codex|cursor|opencode>] <event> | cli [args...] | statusline [...] | model status|pull|verify | runtime-daemon ... | model-selftest <dir> --target <target>\n",
 		);
 		process.exit(64);
 }
