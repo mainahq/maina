@@ -33,7 +33,7 @@ import { defined, readJsonFile } from "../config/schema";
 import type { Result } from "../db/index";
 import type { CorePorts } from "../ports/index";
 import { DEFAULT_POLICY } from "./defaults";
-import { applyExceptions } from "./exceptions";
+import { activeExceptions, applyExceptions } from "./exceptions";
 import type { ManagedLayer } from "./managed";
 import {
 	type ActionClassPolicy,
@@ -58,6 +58,7 @@ import {
 	type Verdict,
 } from "./schema";
 
+/** One layer as read, ready to merge. */
 type Layer = Readonly<{
 	source: PolicySource;
 	file: string | undefined;
@@ -67,6 +68,12 @@ type Layer = Readonly<{
 	 * budget (and it carries no `explicitly_allow`).
 	 */
 	unsigned?: boolean;
+}>;
+
+/** The managed layer and the user and repo layers over it, in order. */
+export type PolicyLayers = Readonly<{
+	managed: ManagedLayer;
+	above: readonly Layer[];
 }>;
 
 type Merged = Readonly<{ policy: Policy; errors: readonly PolicyError[] }>;
@@ -438,11 +445,57 @@ function clampBudgets(policy: Policy, floor: Floor, layer: Layer): Clamped {
 	return { policy: { ...policy, run }, overridden };
 }
 
+/**
+ * `errors` split: a layer's attempt to put an irreversible class below the
+ * managed value is not one, here as for any other class. The merge has left
+ * the class as it was, so the managed value stands and the attempt is
+ * recorded; an error would take the whole policy down over an org rule the
+ * layer was written without. A locked class stays an error.
+ */
+function belowFloor(
+	errors: readonly PolicyError[],
+	floor: Floor,
+	layer: Layer,
+): Readonly<{
+	errors: readonly PolicyError[];
+	overridden: readonly FloorOverride[];
+}> {
+	const split = errors.map((error): PolicyError | FloorOverride => {
+		if (error.kind !== "loosening" || error.source !== layer.source) {
+			return error;
+		}
+		const id = error.actionClass;
+		const asked = layer.value.action_classes?.[id];
+		const min =
+			isLockedClass(id) || floor.layer.action_classes?.[id] === undefined
+				? undefined
+				: floor.policy.action_classes[id];
+		if (asked === undefined || min === undefined) return error;
+		const { source, file } = layer;
+		const at = { source, file, path: error.path };
+		if (error.path.endsWith(".irreversible")) {
+			return min.irreversible
+				? { ...at, managed: true, attempted: false }
+				: error;
+		}
+		return asked.verdict !== undefined &&
+			strictness(asked.verdict) < strictness(min.verdict)
+			? { ...at, managed: min.verdict, attempted: asked.verdict }
+			: error;
+	});
+	return {
+		errors: split.filter((e): e is PolicyError => "kind" in e),
+		overridden: split.filter((e): e is FloorOverride => !("kind" in e)),
+	};
+}
+
 /** Merges a layer, then holds it to the managed floor when there is one. */
 function mergeAboveFloor(floor: Floor | undefined) {
 	return (acc: Merged, layer: Layer): Merged => {
-		const merged = mergeLayer(acc, layer);
-		if (floor === undefined) return merged;
+		const loose = mergeLayer(acc, layer);
+		if (floor === undefined) return loose;
+		const refused = belowFloor(loose.errors, floor, layer);
+		const merged: Merged = { policy: loose.policy, errors: refused.errors };
 		const classes = clampClasses(merged.policy, floor, layer);
 		const budgets = clampBudgets(classes.policy, floor, layer);
 		const info = budgets.policy.managed;
@@ -455,12 +508,61 @@ function mergeAboveFloor(floor: Floor | undefined) {
 					...info,
 					overridden: [
 						...info.overridden,
+						...refused.overridden,
 						...classes.overridden,
 						...budgets.overridden,
 					],
 				},
 			},
 		};
+	};
+}
+
+/** The defaults, the managed layer when there is one, then `above`. */
+function mergeLayers(
+	managed: ManagedLayer | undefined,
+	above: readonly Layer[],
+): Merged {
+	if (managed === undefined) {
+		return above.reduce(mergeAboveFloor(undefined), {
+			policy: DEFAULT_POLICY,
+			errors: [],
+		});
+	}
+	const { value, exceptions, ...meta } = managed;
+	const unsigned = managed.signature === "unsigned";
+	const info = {
+		...meta,
+		overridden: [],
+		...(exceptions.length === 0 ? {} : { mergedFrom: { managed, above } }),
+	};
+	const floor = managedFloor(value, unsigned, info, exceptions);
+	return above.reduce(mergeAboveFloor(floor), {
+		policy: floor.policy,
+		errors: floor.errors,
+	});
+}
+
+/**
+ * `policy` without the exceptions that ended by `now`, for a policy held for
+ * longer than one event. Its layers are merged again with what still runs,
+ * so each class gets exactly what loading the policy now would give it. An
+ * error here can only be a layer that no longer may loosen a class; the
+ * merge has already kept the stricter value.
+ */
+export function endExceptions(policy: Policy, now: Date): Policy {
+	const from = policy.managed?.mergedFrom;
+	if (from === undefined) return policy;
+	const held = from.managed.exceptions;
+	const exceptions = activeExceptions(held, now);
+	if (exceptions.length === held.length) return policy;
+	const merged = mergeLayers({ ...from.managed, exceptions }, from.above);
+	const { action_classes, loosened, managed } = merged.policy;
+	return {
+		...policy,
+		action_classes,
+		loosened,
+		...(managed === undefined ? {} : { managed }),
 	};
 }
 
@@ -552,28 +654,9 @@ export async function loadPolicy(
 		...(repo.ok && repo.value ? [repo.value] : []),
 	];
 
-	const floor =
-		managed === undefined
-			? undefined
-			: managedFloor(
-					managed.value,
-					managed.signature === "unsigned",
-					{
-						version: managed.version,
-						etag: managed.etag,
-						signature: managed.signature,
-						keyId: managed.keyId,
-						issuedAt: managed.issuedAt,
-						budgetDirectives: managed.budgetDirectives,
-						overridden: [],
-					},
-					managed.exceptions,
-				);
-	const merged = layers.reduce(mergeAboveFloor(floor), {
-		policy: floor?.policy ?? DEFAULT_POLICY,
-		errors: [...invalid, ...(floor?.errors ?? [])],
-	});
-	return merged.errors.length > 0
-		? { ok: false, error: merged.errors }
-		: { ok: true, value: merged.policy };
+	const { policy, errors } = mergeLayers(managed, layers);
+	const all = [...invalid, ...errors];
+	return all.length > 0
+		? { ok: false, error: all }
+		: { ok: true, value: policy };
 }

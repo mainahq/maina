@@ -215,6 +215,42 @@ describe("loadPolicy with a managed layer", () => {
 		]);
 	});
 
+	test("a layer that states an irreversible class's default under an org deny keeps the policy valid", async () => {
+		const layer = managed({
+			version: 1,
+			action_classes: { deploy: { verdict: "deny" } },
+		});
+		const repo = { action_classes: { deploy: { verdict: "ask" } } };
+		const policy = await loadPolicy(ports(repo), ROOT, undefined, layer);
+		if (!policy.ok) throw new Error(JSON.stringify(policy.error));
+		expect(policy.value.action_classes.deploy?.verdict).toBe("deny");
+		expect(policy.value.managed?.overridden).toEqual([
+			{
+				source: "repo",
+				file: POLICY_PATH,
+				path: "action_classes.deploy.verdict",
+				managed: "deny",
+				attempted: "ask",
+			},
+		]);
+	});
+
+	test("a repo layer that loosens what the user tightened is still an error", async () => {
+		const layer = managed({
+			version: 1,
+			action_classes: { deploy: { verdict: "ask" } },
+		});
+		const policy = await loadPolicy(
+			ports({ action_classes: { deploy: { verdict: "ask" } } }),
+			ROOT,
+			{ action_classes: { deploy: { verdict: "deny" } } },
+			layer,
+		);
+		expect(policy.ok ? [] : policy.error.map((e) => e.path)).toEqual([
+			"action_classes.deploy.verdict",
+		]);
+	});
+
 	test("a repo layer is held to the same floor", async () => {
 		const layer = managed({
 			version: 1,

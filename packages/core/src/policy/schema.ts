@@ -14,6 +14,7 @@ import {
 	toSchemaIssues,
 } from "../config/schema";
 import type { Result } from "../db/index";
+import type { PolicyLayers } from "./load";
 
 // ── Catalogs ────────────────────────────────────────────────────────────────
 
@@ -321,6 +322,12 @@ export type ManagedPolicyInfo = Readonly<{
 	budgetDirectives: readonly ManagedBudgetDirective[];
 	/** The approved exceptions in force when the policy was loaded. */
 	exceptions: readonly AppliedException[];
+	/**
+	 * The layers the policy was merged from, kept only while an exception is
+	 * in force: once it ends they are merged again without it
+	 * (`endExceptions`).
+	 */
+	mergedFrom?: PolicyLayers;
 	/**
 	 * The action classes the managed layer holds at `ask`. An allow rule from
 	 * any layer cannot turn them into an allow (`evaluateRules`), or a user or

@@ -197,7 +197,7 @@ describe("checkManagedPolicy", () => {
 			"org exception exc_2: deploy is ask instead of deny until 2026-09-29T09:00:00.000Z",
 		]);
 		expect(report.warnings).toEqual([
-			`allow rule "npm install *" still asks: deps.install is held at ask by the org's managed policy`,
+			`allow rule "npm install *" doesn't allow (ask): deps.install is held at ask by the org's managed policy`,
 		]);
 	});
 });

@@ -691,16 +691,24 @@ export async function checkManagedPolicy(
 				`${o.source} policy ${o.path}: ${String(o.attempted)} loosens the managed ${String(o.managed)}; the managed rule wins`,
 		),
 	);
-	if (effective !== undefined) {
+	const unmanaged = user.ok
+		? await loadPolicy({ fs: readOnlyFs }, input.root, user.value)
+		: undefined;
+	if (effective !== undefined && unmanaged?.ok) {
 		const shell = await loadShellParser();
-		const outranked = outrankedAllowRules(effective, input.root, {
-			shell: shell.ok ? shell.value : null,
-			home: input.home,
-		});
+		const outranked = outrankedAllowRules(
+			effective,
+			unmanaged.value,
+			input.root,
+			{
+				shell: shell.ok ? shell.value : null,
+				home: input.home,
+			},
+		);
 		warnings.push(
 			...outranked.map(
 				(o) =>
-					`allow rule ${JSON.stringify(o.rule.match)} still asks: ${o.reason}`,
+					`allow rule ${JSON.stringify(o.rule.match)} doesn't allow (${o.verdict}): ${o.reason}`,
 			),
 		);
 	}

@@ -11,8 +11,8 @@
  * - The user and repo layers come after the floor, so what they tightened
  *   stays.
  * - It ends at `expiresAt`, offline too. `activeExceptions` drops an ended
- *   one before the policy is merged; `endExceptions` does it for a policy
- *   already merged, such as a run's snapshot.
+ *   one before the policy is merged; `endExceptions` (`load.ts`) does it for
+ *   a policy already merged, such as a run's snapshot.
  */
 
 import {
@@ -78,37 +78,4 @@ export function applyExceptions(
 		),
 	]);
 	return { classes: Object.fromEntries(lifted), applied };
-}
-
-/**
- * `policy` without the exceptions that ended by `now`: each of their classes
- * goes back to the org's verdict, or to what an exception still running
- * gives it, unless a later layer is stricter already.
- */
-export function endExceptions(policy: Policy, now: Date): Policy {
-	const managed = policy.managed;
-	// A policy snapshot read back from JSON may predate exceptions.
-	const held = managed?.exceptions ?? [];
-	const running = activeExceptions(held, now);
-	if (managed === undefined || running.length === held.length) return policy;
-	const classes: Record<string, ActionClassPolicy> = {
-		...policy.action_classes,
-	};
-	const asks = new Set(managed.askFloor);
-	for (const { actionClass: id, before } of held) {
-		const spec = classes[id];
-		if (spec === undefined) continue;
-		const floor = lift(
-			{ ...spec, verdict: before },
-			running.filter((e) => e.actionClass === id),
-		);
-		const verdict = stricter(spec.verdict, floor.verdict);
-		classes[id] = { ...spec, verdict };
-		if (verdict === "ask") asks.add(id);
-	}
-	return {
-		...policy,
-		action_classes: classes,
-		managed: { ...managed, exceptions: running, askFloor: [...asks] },
-	};
 }

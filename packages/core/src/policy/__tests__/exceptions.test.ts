@@ -7,8 +7,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { createMemoryFs } from "../../ports/testing";
-import { activeExceptions, endExceptions } from "../exceptions";
-import { loadPolicy } from "../load";
+import { activeExceptions } from "../exceptions";
+import { endExceptions, loadPolicy } from "../load";
 import { type ManagedLayerInput, parseManagedLayer } from "../managed";
 import type { ManagedException, Policy } from "../schema";
 
@@ -240,6 +240,45 @@ describe("endExceptions, for a policy held longer than an exception", () => {
 			AFTER,
 		);
 		expect(verdictOf(policy, "deps.install")).toBe("deny");
+	});
+
+	test("gives each class exactly what loading the layers then would", async () => {
+		const layers = [
+			{ "deps.install": { verdict: "allow" } },
+			{ "deps.install": { verdict: "ask" } },
+			{ deploy: { verdict: "ask" } },
+			{},
+		];
+		for (const classes of [{}, { "deps.install": { verdict: "ask" } }]) {
+			for (const user of layers) {
+				for (const repo of layers) {
+					const setup = {
+						classes: { ...classes, deploy: { verdict: "deny" } },
+						user: { action_classes: user },
+						repo: { action_classes: repo },
+					};
+					const held = await load({
+						...setup,
+						exceptions: [
+							exception("deps.install", "allow"),
+							exception("deploy", "ask"),
+						],
+					});
+					expect(endExceptions(held, AFTER)).toEqual(
+						await load({ ...setup, exceptions: [] }),
+					);
+				}
+			}
+		}
+	});
+
+	test("survives the JSON a run keeps its policy in", async () => {
+		const held = await load({
+			classes: { "deps.install": { verdict: "deny" } },
+			exceptions: [exception("deps.install", "allow")],
+		});
+		const read: Policy = JSON.parse(JSON.stringify(held));
+		expect(verdictOf(endExceptions(read, AFTER), "deps.install")).toBe("deny");
 	});
 
 	test("a policy without a managed layer is returned as it is", async () => {
