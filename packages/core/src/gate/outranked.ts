@@ -12,7 +12,7 @@ import {
 	type Policy,
 	type RulePolicy,
 } from "../policy/schema";
-import { trustPolicy } from "./evaluate";
+import { trustPolicy, withPolicyBranches } from "./evaluate";
 import type { GateContext, GateEvent, GateEventKind } from "./events";
 import { evaluateRules } from "./rules";
 
@@ -107,9 +107,13 @@ export function outrankedAllowRules(
 		const alone = { ...own, rules: { ...own.rules, allow: [rule] } };
 		for (const kind of kindsOf(rule)) {
 			const event = exampleOf(rule, kind, root);
-			const before = evaluateRules(event, alone, ctx);
+			const before = evaluateRules(
+				event,
+				alone,
+				withPolicyBranches(ctx, alone),
+			);
 			if (before.kind !== "allow" || before.source !== "rule") continue;
-			const now = evaluateRules(event, held, ctx);
+			const now = evaluateRules(event, held, withPolicyBranches(ctx, held));
 			if (now.kind === "ask" || now.kind === "deny") {
 				return [{ rule, verdict: now.kind, reason: now.reason }];
 			}

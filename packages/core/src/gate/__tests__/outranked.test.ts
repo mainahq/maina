@@ -18,9 +18,10 @@ const ctx = { shell: shell.ok ? shell.value : null, home: "/home/dev" };
 async function outranked(
 	classes: Record<string, unknown>,
 	allow: readonly unknown[],
+	org: Record<string, unknown> = {},
 ) {
 	const managed = parseManagedLayer({
-		policy: { version: 1, action_classes: classes },
+		policy: { version: 1, action_classes: classes, ...org },
 		version: 7,
 		etag: `sha256:${"a".repeat(64)}`,
 		signature: "signed",
@@ -132,6 +133,15 @@ describe("outrankedAllowRules", () => {
 			[{ match: "https://docs.example/*", kind: "network" }],
 		);
 		expect(named(found)).toEqual(["https://docs.example/*"]);
+	});
+
+	test("lists a push to a branch only the org protects", async () => {
+		const push = [{ match: "git push origin release" }];
+		const found = await outranked({}, push, {
+			protected_branches: ["release"],
+		});
+		expect(named(found)).toEqual(["git push origin release"]);
+		expect(await outranked({}, push)).toEqual([]);
 	});
 
 	test("doesn't list a rule that never matched because another one did", async () => {

@@ -579,13 +579,13 @@ function directiveWarning(d: ManagedBudgetDirective): string {
 	return `org budget ${d.id} was reached (${d.scopeKind} ${d.scopeId}, ${usd(d.limitMicroUsd)} per ${d.period}), action ${d.action}: ${effect}`;
 }
 
-/** One line for an approved exception: what it changes here, and until when. */
+/** One line for an approved exception: its terms, and the verdict here now. */
 function describeException(
 	e: AppliedException,
 	action: ActionClassPolicy | undefined,
 ): string {
 	const now = action?.verdict ?? "unset";
-	return `org exception ${e.id}: ${e.actionClass} is ${now}${now === e.before ? "" : ` instead of ${e.before}`} until ${e.expiresAt}`;
+	return `org exception ${e.id} (${e.actionClass}: ${e.verdict}, ends ${e.expiresAt}): ${e.actionClass} is ${now} here now${now === e.before ? "" : ` instead of ${e.before}`}`;
 }
 
 /**

@@ -192,9 +192,9 @@ describe("checkManagedPolicy", () => {
 		const report = await check();
 		expect(report.exceptions.map((e) => e.id)).toEqual(["exc_1", "exc_2"]);
 		expect(report.notes).toEqual([
-			"org exception exc_1: container.run is allow instead of deny until 2026-09-29T09:00:00.000Z",
+			"org exception exc_1 (container.run: allow, ends 2026-09-29T09:00:00.000Z): container.run is allow here now instead of deny",
 			// An irreversible class is never lifted past your own prompt.
-			"org exception exc_2: deploy is ask instead of deny until 2026-09-29T09:00:00.000Z",
+			"org exception exc_2 (deploy: allow, ends 2026-09-29T09:00:00.000Z): deploy is ask here now instead of deny",
 		]);
 		expect(report.warnings).toEqual([
 			`allow rule "npm install *" doesn't allow (ask): deps.install is held at ask by the org's managed policy`,
