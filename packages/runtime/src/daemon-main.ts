@@ -34,7 +34,7 @@ import { createShadowRunner } from "./shadow";
 import { createStopVerify } from "./stop-verify";
 import { systemStopVerifyPorts } from "./stop-verify-system";
 
-/** How often the inventory is looked at again; only a change is sent. */
+/** How often the inventory is looked at again; a change, or a day, sends it. */
 const INVENTORY_INTERVAL_MS = 15 * 60_000;
 
 /** Defer first inventory subprocess scan past the cold hook budget. */
@@ -165,7 +165,7 @@ export async function runDaemon(argv: readonly string[]): Promise<number> {
 	// The outbox goes to the cloud in the background, off the gate path; an
 	// unenrolled device only reads its state each tick.
 	const loop = startLoop(uplink.tick, { onError: linkFailed("uplink") });
-	// The inventory on start (after cold hook budget), then whenever it changes (FR-INV-1).
+	// The inventory on start (after cold hook budget), then whenever it changes and once a day (FR-INV-1).
 	const inventory = createInventoryReporter(uplink);
 	const inventoryLoop = startLoop(
 		async () => {
