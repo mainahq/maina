@@ -215,13 +215,15 @@ export function createPolicySync(
 			{ crypto: ports.crypto, now },
 		);
 		if (!verified.ok) {
+			// Only a good bundle replaces a file that cannot be read.
+			if (!file.ok) return verified.error;
 			const data = sent.value.data;
 			const version =
 				isRecord(data) && typeof data.version === "number"
 					? { version: data.version }
 					: {};
 			const written = writeHeldFile(ports.store, {
-				...current,
+				...file.value,
 				lastRefusal: {
 					kind: verified.error.kind,
 					at: now.toISOString(),
