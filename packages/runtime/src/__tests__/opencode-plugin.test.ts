@@ -72,6 +72,7 @@ describe.skipIf(process.platform === "win32")("the OpenCode plugin", () => {
 			`[ "$*" = "hook --host opencode toolBefore" ] || exit 64
 cat >> "${dir}/log"; echo >> "${dir}/log"
 cat "${dir}/answer"
+[ ! -f "${dir}/fails" ]
 `,
 		);
 		plugin = (await import(join(dir, "plugins", "maina.js"))).default;
@@ -236,6 +237,16 @@ cat "${dir}/answer"
 		]) {
 			answers(stdout);
 			await expect(replay("v1.bash")).rejects.toThrow("maina blocked it");
+		}
+	});
+
+	test("an allow from a launcher that then failed is no allow", async () => {
+		answers('{"permission":"allow"}');
+		writeFileSync(join(dir, "fails"), "");
+		try {
+			await expect(replay("v1.bash")).rejects.toThrow("the launcher failed");
+		} finally {
+			rmSync(join(dir, "fails"));
 		}
 	});
 

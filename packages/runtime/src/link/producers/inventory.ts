@@ -57,6 +57,8 @@ export type InventoryPorts = Readonly<{
 	home: string;
 	/** `$CODEX_HOME`; defaults to `<home>/.codex`. */
 	codexHome?: string;
+	/** OpenCode's config dir; defaults to `<home>/.config/opencode`. */
+	opencodeDir?: string;
 	runtimeVersion: string;
 }>;
 
@@ -89,6 +91,7 @@ type AgentConfig = Readonly<{
 function agentConfigs(
 	home: string,
 	codexHome: string,
+	opencodeDir: string,
 ): Readonly<Record<string, AgentConfig>> {
 	return {
 		claude: {
@@ -148,12 +151,12 @@ function agentConfigs(
 			label: "opencode",
 			files: [
 				{
-					path: join(home, ".config", "opencode", "opencode.json"),
+					path: join(opencodeDir, "opencode.json"),
 					format: "json",
 					mcpKey: "mcp",
 				},
 			],
-			pluginFile: join(home, ".config", "opencode", "plugins", "maina.js"),
+			pluginFile: join(opencodeDir, "plugins", "maina.js"),
 		},
 	};
 }
@@ -338,6 +341,7 @@ export async function collectInventory(
 	const configs = agentConfigs(
 		ports.home,
 		ports.codexHome ?? join(ports.home, ".codex"),
+		ports.opencodeDir ?? join(ports.home, ".config", "opencode"),
 	);
 	let installed: readonly InstalledAgent[];
 	try {

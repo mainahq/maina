@@ -72,11 +72,23 @@ export function hasOpencode(
 	);
 }
 
-/** The runtime version a launcher manifest pins, when it can install one. */
+/** An artifact as the launchers read it: each field alone on its line. */
+const ARTIFACT =
+	/^ {4}"[a-z0-9-]+": \{\n {6}"url": "https:\/\/[^"\\]+",\n {6}"sha256": "[0-9a-f]{64}",\n {6}"signature": "[A-Za-z0-9+/=]+"\n {4}\}/gm;
+
+/**
+ * The runtime version a launcher manifest pins, when the launchers can
+ * install it: they read the layout the release writes, not any JSON.
+ */
 function pinnedVersion(manifest: string | null): string | undefined {
+	if (manifest === null) return undefined;
 	try {
-		const { version, artifacts } = JSON.parse(manifest ?? "");
-		return typeof version === "string" && Object.keys(artifacts).length > 0
+		const { version, artifacts } = JSON.parse(manifest);
+		const named = Object.keys(artifacts).length;
+		return typeof version === "string" &&
+			manifest.includes(`\n  "version": ${JSON.stringify(version)},\n`) &&
+			named > 0 &&
+			manifest.match(ARTIFACT)?.length === named
 			? version
 			: undefined;
 	} catch {

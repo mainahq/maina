@@ -299,6 +299,14 @@ describe("collectInventory: OpenCode", () => {
 			);
 			expect(agents).toMatchObject([{ agent: "opencode", hooks, plugins }]);
 		}
+		const dir = join(HOME, "cfg", "opencode");
+		const { agents } = await collectInventory({
+			...ports([{ name: "opencode" }], {
+				[join(dir, "plugins", "maina.js")]: plugin,
+			}),
+			opencodeDir: dir,
+		});
+		expect(agents).toMatchObject([{ hooks: "installed" }]);
 	});
 });
 

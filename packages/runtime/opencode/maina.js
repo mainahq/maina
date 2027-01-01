@@ -103,7 +103,11 @@ function gate(payload) {
 			stdout += chunk;
 		});
 		child.on("error", () => settle(unchecked("the launcher did not start")));
-		child.on("close", () => settle(parseAnswer(stdout)));
+		child.on("close", (code) =>
+			settle(
+				code === 0 ? parseAnswer(stdout) : unchecked("the launcher failed"),
+			),
+		);
 		// The launcher may answer without reading its input.
 		child.stdin.on("error", () => {});
 		child.stdin.end(

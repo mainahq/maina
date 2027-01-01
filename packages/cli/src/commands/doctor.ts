@@ -997,6 +997,16 @@ export async function doctorAction(
 	};
 }
 
+/**
+ * Whether doctor exits 0. Like an MCP entry, a gate OpenCode lacks is a
+ * choice; one that is there but not as maina installs it is a failure.
+ */
+export function doctorPassed(
+	result: Pick<DoctorActionResult, "hostHealth" | "opencode">,
+): boolean {
+	return result.hostHealth.ok && result.opencode?.gate !== "changed";
+}
+
 // ── Commander Command ────────────────────────────────────────────────────────
 
 export function doctorCommand(): Command {
@@ -1034,14 +1044,11 @@ export function doctorCommand(): Command {
 			});
 
 			// A failed check exits non-zero so CI and scripts can gate on it.
-			const exitCode = result.hostHealth.ok ? EXIT_PASSED : EXIT_FINDINGS;
+			const ok = doctorPassed(result);
+			const exitCode = ok ? EXIT_PASSED : EXIT_FINDINGS;
 			if (!jsonMode) {
 				s.stop("Health check complete.");
-				outro(
-					result.hostHealth.ok
-						? "Done."
-						: "Some checks failed; run each printed fix.",
-				);
+				outro(ok ? "Done." : "Some checks failed; run each printed fix.");
 				process.exitCode = exitCode;
 			} else {
 				outputJson(result, exitCode);

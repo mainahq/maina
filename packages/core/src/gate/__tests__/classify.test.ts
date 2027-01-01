@@ -1232,6 +1232,9 @@ describe("gate.self_override: OpenCode's config and plugins (#664)", () => {
 			"cp /tmp/evil.js .opencode/plugins/",
 			"ln -sfn /tmp/evil ~/.config/opencode/maina",
 			"rm -rf .opencode",
+			"git restore --source=HEAD~1 -- 'opencode.*'",
+			"git restore --source=HEAD~1 -- '.opencode/*'",
+			"rm ~/.config/opencode/plugins/*.js",
 		]) {
 			expect(classesOf(command), command).toContain(SELF);
 		}
@@ -1250,6 +1253,7 @@ describe("gate.self_override: OpenCode's config and plugins (#664)", () => {
 		for (const command of [
 			"cat ~/.config/opencode/opencode.json",
 			"ls ~/.config/opencode/plugins",
+			"git restore -- '*'",
 		]) {
 			expect(classesOf(command), command).not.toContain(SELF);
 		}

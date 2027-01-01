@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { renderManifest } from "../../../../runtime/build/standalone";
 import type { SetupTelemetryEvent } from "../../onboarding/setup/telemetry";
 import {
 	type SetupActionDeps,
@@ -235,7 +236,17 @@ describe("setupAction — single onboarding flow", () => {
 
 			const fetchRuntimeManifest = async (version: string) => ({
 				ok: true as const,
-				value: JSON.stringify({ version, artifacts: { "linux-x64": {} } }),
+				value: renderManifest({
+					schema: 1,
+					version,
+					artifacts: {
+						"linux-x64": {
+							url: "https://example.com/maina",
+							sha256: "a".repeat(64),
+							signature: "c2ln",
+						},
+					},
+				}),
 			});
 			// Plugin mode never writes outside the repo's .maina/.
 			await run({

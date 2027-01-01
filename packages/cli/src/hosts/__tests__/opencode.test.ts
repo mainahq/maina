@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { renderManifest } from "../../../../runtime/build/standalone";
 import { nodeHostFs } from "../apply";
 import {
 	type FetchManifest,
@@ -36,7 +37,17 @@ afterEach(() => {
 });
 
 const manifest = (version: string) =>
-	JSON.stringify({ schema: 1, version, artifacts: { "linux-x64": {} } });
+	renderManifest({
+		schema: 1,
+		version,
+		artifacts: {
+			"linux-x64": {
+				url: `https://example.com/maina-${version}-linux-x64`,
+				sha256: "a".repeat(64),
+				signature: "c2ln",
+			},
+		},
+	});
 const release: FetchManifest = async (version) => ({
 	ok: true,
 	value: manifest(version),
@@ -91,11 +102,13 @@ describe("installOpencode", () => {
 			async () => ({ ok: false, error: "HTTP 404" }) as const,
 			async () => ({ ok: true, value: "<html>" }) as const,
 			async () => ({ ok: true, value: manifest("1.0.0") }) as const,
-			async () =>
-				({
-					ok: true,
-					value: '{"version":"2.0.0","artifacts":{}}',
-				}) as const,
+			...[
+				'{"version":"2.0.0","artifacts":{}}',
+				'{"version":"2.0.0","artifacts":{"linux-x64":{}}}',
+				// The launchers cannot read a manifest on one line.
+				JSON.stringify(JSON.parse(manifest("2.0.0"))),
+				manifest("2.0.0").replace("c2ln", ""),
+			].map((value) => async () => ({ ok: true, value }) as const),
 		]) {
 			const home = temp();
 			expect((await install(home, broken)).ok).toBe(false);

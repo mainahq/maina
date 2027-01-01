@@ -11,7 +11,7 @@ import {
 	mock,
 	test,
 } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -59,7 +59,7 @@ afterAll(() => {
 	mock.restore();
 });
 
-const { doctorAction } = await import("../doctor");
+const { doctorAction, doctorPassed } = await import("../doctor");
 
 let savedHome: string | undefined;
 let home: string;
@@ -108,5 +108,11 @@ describe("doctor JSON output", () => {
 		mkdirSync(dir, { recursive: true });
 		const missing = await doctorAction({ cwd, home, json: true });
 		expect(missing.opencode).toMatchObject({ dir, gate: "missing" });
+		expect(doctorPassed(missing)).toBe(missing.hostHealth.ok);
+		mkdirSync(join(dir, "plugins"));
+		writeFileSync(join(dir, "plugins", "maina.js"), "");
+		const changed = await doctorAction({ cwd, home, json: true });
+		expect(changed.opencode?.gate).toBe("changed");
+		expect(doctorPassed(changed)).toBe(false);
 	});
 });

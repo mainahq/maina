@@ -2526,6 +2526,10 @@ const GATE_CONTROL_NAMES = [
 	"settings.local.json",
 	"hooks.json",
 	"config.toml",
+	"opencode.json",
+	"opencode.jsonc",
+	"config.json",
+	"maina.js",
 ] as const;
 
 /**
@@ -2541,7 +2545,12 @@ function globMatchesGateControl(path: string): boolean {
 	if (!/[*?[]/.test(glob)) return false;
 	const tokens = globTokens(glob.toLowerCase());
 	return GATE_CONTROL_NAMES.some(
-		(name) => globMatches(tokens, name) && isGateControlFile(`${dir}${name}`),
+		(name) =>
+			globMatches(tokens, name) &&
+			isGateControlFile(`${dir}${name}`) &&
+			// It counts in every directory, so only a glob that starts to name it
+			// does: `*` would make each one a control file.
+			(!name.startsWith("opencode.") || /^o/i.test(glob)),
 	);
 }
 
