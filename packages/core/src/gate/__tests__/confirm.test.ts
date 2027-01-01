@@ -251,10 +251,16 @@ describe("asks first", () => {
 				"rm -r .github",
 				"git mv .github/workflows/ci.yml old.yml",
 				"git rm -r .github/workflows",
+				"git checkout HEAD~1 .github/workflows/ci.yml",
+				"git checkout main -- .github",
+				"git restore --source main .github/workflows/ci.yml",
+				"git restore -S -W .github/workflows/ci.yml",
 			],
 			[
 				"cat .github/workflows/ci.yml",
 				"git add .github/workflows/ci.yml",
+				"git restore --staged .github/workflows/ci.yml",
+				"git checkout -b ci-fix",
 				"cp .github/workflows/ci.yml /tmp/ci.yml",
 				"mkdir -p .github/workflows",
 				"cp -r ISSUE_TEMPLATE .github",
@@ -277,6 +283,20 @@ describe("asks first", () => {
 		expect(classifyAction(writeEvent("src/index.ts"), ctx)).toEqual([
 			"fs.write",
 		]);
+	});
+
+	test("a workspace inside a temp dir is not scratch", () => {
+		const root = "/tmp/project";
+		const at = <E extends object>(event: E) => ({ ...event, root, cwd: root });
+		const kinds = (command: string) =>
+			classifyAction(at(shellEvent(command)), ctx);
+		expect(
+			classifyAction(at(writeEvent(`${root}/.github/workflows/a.yml`)), ctx),
+		).toEqual(["ci.write"]);
+		expect(kinds("cp a.yml .github/workflows")).toContain("ci.write");
+		expect(kinds("mv .github old")).toContain("ci.write");
+		expect(kinds("chmod -R 777 .")).toContain("fs.permissions");
+		expect(kinds("chmod -R 777 /tmp/other")).not.toContain("fs.permissions");
 	});
 
 	test("a policy can allow one of them without the others", () => {

@@ -151,7 +151,7 @@ function classifyWrite(
 			out.add("gate.self_override");
 	}
 	if (isOutsideWorkspace(resolved, event.root)) out.add("fs.write.outside");
-	if (editsCi(resolved ?? path)) out.add("ci.write");
+	if (editsCi(resolved ?? path, event.root)) out.add("ci.write");
 	if (out.size === 0) out.add("fs.write");
 }
 
@@ -341,9 +341,9 @@ function landsOnGateControl(
 	const { destination, sources } = copyOperands(args, how.targetOption);
 	if (destination === undefined) return;
 	const dest = resolvePath(destination, cwd, ctx.gate.home) ?? destination;
-	if (isScratchPath(dest)) return;
+	if (isOwnScratch(dest, ctx.event.root)) return;
 	if (isGateControlFile(dest)) ctx.out.add("gate.self_override");
-	if (editsCi(dest)) ctx.out.add("ci.write");
+	if (editsCi(dest, ctx.event.root)) ctx.out.add("ci.write");
 	const intoControlDir = isGateControlTree(dest);
 	// After a trailing slash `rsync` takes the contents; for `cp` and `mv`,
 	// GNU takes the directory and BSD `cp` the contents, so both count.
@@ -359,7 +359,10 @@ function landsOnGateControl(
 	for (const name of names) {
 		// `cp ci.yml .github/workflows`, `cp -r ci/. .github/workflows`.
 		const landing = `${dest}/${name === "" ? "." : name}`;
-		if (editsCi(landing) || (how.tree && movesCi(landing)))
+		if (
+			editsCi(landing, ctx.event.root) ||
+			(how.tree && movesCi(landing, ctx.event.root))
+		)
 			ctx.out.add("ci.write");
 		if (name === "" || name === ".") {
 			if (how.tree && intoControlDir) ctx.out.add("gate.self_override");
@@ -424,13 +427,20 @@ function copiesTree(args: Argv): boolean {
 	);
 }
 
+/**
+ * A temp or scratch dir the agent made for itself. A workspace that lives in
+ * one (`/tmp/project`) is still the workspace.
+ */
+const isOwnScratch = (path: string, root: string): boolean =>
+	isScratchPath(path) && !isInside(path, root);
+
 /** A change to what CI runs (#716); a copy in a scratch dir runs nowhere. */
-const editsCi = (path: string): boolean =>
-	isCiWorkflow(path) && !isScratchPath(path);
+const editsCi = (path: string, root: string): boolean =>
+	isCiWorkflow(path) && !isOwnScratch(path, root);
 
 /** The same for a path taken or put in place whole, as `mv` and `rm -r` do. */
-const movesCi = (path: string): boolean =>
-	editsCi(path) || (holdsCiWorkflows(path) && !isScratchPath(path));
+const movesCi = (path: string, root: string): boolean =>
+	editsCi(path, root) || (holdsCiWorkflows(path) && !isOwnScratch(path, root));
 
 /** True only when the path is known and lands outside the workspace and scratch dirs. */
 function isOutsideWorkspace(resolved: string | null, root: string): boolean {
@@ -1927,7 +1937,7 @@ function flagDelete(
 		ctx.out.add("gate.self_override");
 	}
 	if (isGitHook(resolved)) ctx.out.add("shell.opaque");
-	if (movesCi(resolved)) ctx.out.add("ci.write");
+	if (movesCi(resolved, ctx.event.root)) ctx.out.add("ci.write");
 	const root = ctx.event.root;
 	// Outside the workspace, the workspace root itself, or an ancestor of it:
 	// each removes the whole tree from outside.
@@ -1989,6 +1999,19 @@ function hasExecRemoval(literals: readonly string[]): boolean {
 /** Stands in for a word the gate cannot resolve; no real argument spells it. */
 const UNKNOWN_WORD = "\u0000unknown";
 
+/**
+ * Subcommands that remove, move or overwrite the files they name. A
+ * `restore --staged` changes the index alone.
+ */
+const changesWorktree = (
+	sub: string | undefined,
+	rest: readonly string[],
+): boolean =>
+	sub === "restore"
+		? !rest.some((a) => a === "--staged" || a === "-S") ||
+			rest.some((a) => a === "--worktree" || a === "-W")
+		: sub === "rm" || sub === "mv" || sub === "checkout";
+
 function gitClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	// Skip `-C <dir>`, `-c k=v` and other global options to find the subcommand.
 	// Unresolved words keep their position, so `git push $R main` still reads
@@ -2035,8 +2058,10 @@ function gitClassifier(args: Argv, cwd: string | null, ctx: ShellCtx): void {
 	)
 		ctx.out.add("gate.self_override");
 	if (
-		(sub === "rm" || sub === "mv") &&
-		rest.some((p) => movesCi(resolvePath(p, dir, ctx.gate.home) ?? p))
+		changesWorktree(sub, rest) &&
+		rest.some((p) =>
+			movesCi(resolvePath(p, dir, ctx.gate.home) ?? p, ctx.event.root),
+		)
 	)
 		ctx.out.add("ci.write");
 	if (sub === UNKNOWN_WORD) ctx.out.add("shell.opaque");
@@ -3143,7 +3168,8 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 				const resolved = resolvePath(target, cwd, ctx.gate.home);
 				if (isGateControlFile(resolved ?? target))
 					ctx.out.add("gate.self_override");
-				if (editsCi(resolved ?? target)) ctx.out.add("ci.write");
+				if (editsCi(resolved ?? target, ctx.event.root))
+					ctx.out.add("ci.write");
 				if (isOutsideWorkspace(resolved, ctx.event.root))
 					ctx.out.add("fs.write.outside");
 			}
@@ -3259,7 +3285,7 @@ const CLASSIFIERS: Readonly<Record<string, Classifier>> = {
 				ctx.out.add("gate.self_override");
 			const from = resolvePath(source, cwd, ctx.gate.home) ?? source;
 			if (isGitHook(from)) ctx.out.add("shell.opaque");
-			if (movesCi(from)) ctx.out.add("ci.write");
+			if (movesCi(from, ctx.event.root)) ctx.out.add("ci.write");
 		}
 		landsOnGateControl(args, cwd, ctx, { tree: true, targetOption: true });
 	},
@@ -3410,7 +3436,7 @@ function permissionClassifier(
 		targets.length > 0 &&
 		!isOpaque(args) &&
 		targets.every((t) =>
-			isScratchPath(resolvePath(t, cwd, ctx.gate.home) ?? t),
+			isOwnScratch(resolvePath(t, cwd, ctx.gate.home) ?? t, ctx.event.root),
 		);
 	if (!scratch && broadensPermissions(command, textOf(args)))
 		ctx.out.add("fs.permissions");
@@ -3457,7 +3483,7 @@ function writeTargets(
 		if (matchesGateControlSpec(t, cwd, ctx, false))
 			ctx.out.add("gate.self_override");
 		if (isGitHook(path)) ctx.out.add("shell.opaque");
-		if (editsCi(path)) ctx.out.add("ci.write");
+		if (editsCi(path, ctx.event.root)) ctx.out.add("ci.write");
 		if (isCredentialStorePath(path) || isSecretPath(path))
 			ctx.out.add("secrets.write");
 		else if (resolved !== null && isSafeDevice(resolved)) continue;
@@ -4673,7 +4699,7 @@ function redirectClasses(
 			} else {
 				if (isGateControlFile(path)) ctx.out.add("gate.self_override");
 				if (isGitHook(path)) ctx.out.add("shell.opaque");
-				if (editsCi(path)) ctx.out.add("ci.write");
+				if (editsCi(path, ctx.event.root)) ctx.out.add("ci.write");
 				if (isCredentialStorePath(path) || isSecretPath(path))
 					ctx.out.add("secrets.write");
 				else if (resolved !== null && isSafeDevice(resolved)) continue;
