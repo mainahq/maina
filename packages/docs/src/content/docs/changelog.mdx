@@ -142,6 +142,7 @@ Every change to the published packages, from the changesets: the pending ones un
 
   The fallback also has a real budget now on every OS. The runtime gets at most two thirds of a hook's budget, and the fallback starts loading the bash grammar as soon as the runtime has to be started or is slow to answer. So a runtime that does not answer in time still gets a decision from the rules: `rm -rf ~/.claude` is denied, not asked.
 - When a line of the queue for Maina Cloud is damaged on disk, the queue now records which event was lost and why, next to its other gaps. Before, the event disappeared without a local trace, and only the cloud saw that a number was missing.
+- On an enrolled machine, the inventory now counts Maina's hooks as installed for Codex and Cursor when they came with the Maina plugin, not only when they are in the user's own config.
 - When one Maina runtime cleans up after a crashed one, it can no longer remove the socket of a runtime that starts at that very moment.
 - `maina cloud enrol` now asks Maina Cloud for your org's data class and keeps it. `maina cloud status` and `maina cloud privacy` show that class. If the cloud sends none, the device stays at `metadata`. The vendored Link protocol is re-pinned to the cloud's current manifest. The refusal codes the runtime acts on now come from the protocol's published `refusal.schema.json`.
 - On an enrolled machine, a `maina run` whose first review fails now shows on the org's run board as waiting for a decision, and the terminal counts down while it waits.

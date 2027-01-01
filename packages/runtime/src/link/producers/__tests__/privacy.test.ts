@@ -247,6 +247,7 @@ describe("no raw value reaches a metadata event", () => {
 					path === join(home, ".claude.json")
 						? config
 						: null,
+				listDir: () => [raw.value],
 				home,
 				runtimeVersion: "2.0.0",
 			});
