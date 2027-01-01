@@ -11,6 +11,7 @@ import { join, sep } from "node:path";
 import {
 	collectInventory,
 	createInventoryReporter,
+	INVENTORY_RESEND_MS,
 	type InventoryFacts,
 	type InventoryPorts,
 	inventoryEvents,
@@ -350,6 +351,18 @@ describe("createInventoryReporter", () => {
 			"codex",
 			"codex",
 		]);
+	});
+
+	test("an unchanged agent is reported again after a day", () => {
+		const { sink } = capturingSink();
+		let now = Date.parse("2027-01-01T00:00:00.000Z");
+		const reporter = createInventoryReporter(sink, () => now);
+		expect(reporter.report(FACTS)).toEqual({ ok: true, value: 2 });
+		now += INVENTORY_RESEND_MS - 1;
+		expect(reporter.report(FACTS)).toEqual({ ok: true, value: 0 });
+		now += 1;
+		expect(reporter.report(FACTS)).toEqual({ ok: true, value: 2 });
+		expect(reporter.report(FACTS)).toEqual({ ok: true, value: 0 });
 	});
 
 	test("an event the sink did not queue (not enrolled) is reported again", () => {
