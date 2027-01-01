@@ -133,6 +133,7 @@ describe("run.event", () => {
 		expect(inputs).toHaveLength(1);
 		expect(asWireEvent(inputs[0] as (typeof inputs)[0]).data).toEqual({
 			agent: "claude",
+			source: "maina-run",
 		});
 	});
 
