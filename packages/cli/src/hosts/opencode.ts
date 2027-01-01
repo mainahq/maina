@@ -137,16 +137,21 @@ export async function installOpencode(
 	const { dir, version, fs } = options;
 	const at = (path: string) => join(dir, ...path.split("/"));
 
-	const existing = fs.read(at("plugins/maina.js"));
-	if (!existing.ok) return existing;
-	if (existing.value !== null && !existing.value.startsWith(MARKER)) {
+	const current = new Map<string, string | null>();
+	for (const path of [MANIFEST, ...FILES.map(([file]) => file)]) {
+		const read = fs.read(at(path));
+		// Unreadable is not missing: nothing is written over it.
+		if (!read.ok) return read;
+		current.set(path, read.value);
+	}
+	const existing = current.get("plugins/maina.js") ?? null;
+	if (existing !== null && !existing.startsWith(MARKER)) {
 		return {
 			ok: false,
 			error: `${at("plugins/maina.js")} is not maina's plugin, so it was left alone`,
 		};
 	}
-	const pinned = fs.read(at(MANIFEST));
-	let manifest = pinned.ok ? pinned.value : null;
+	let manifest = current.get(MANIFEST) ?? null;
 	if (pinnedVersion(manifest) !== version) {
 		const fetched = await options.fetchManifest(version);
 		if (!fetched.ok || pinnedVersion(fetched.value) !== version) {
@@ -162,8 +167,7 @@ export async function installOpencode(
 		[MANIFEST, manifest ?? ""] as const,
 		...FILES,
 	]) {
-		const current = fs.read(at(path));
-		if (current.ok && current.value === content) continue;
+		if (current.get(path) === content) continue;
 		const done = fs.write(at(path), content);
 		if (!done.ok) return done;
 		written.push(at(path));

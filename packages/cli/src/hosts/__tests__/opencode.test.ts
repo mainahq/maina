@@ -123,6 +123,24 @@ describe("installOpencode", () => {
 		expect((await install(home)).ok).toBe(false);
 		expect(readFileSync(path, "utf-8")).toBe("export default {}\n");
 	});
+
+	test("writes nothing when a file that is there cannot be read", async () => {
+		const home = temp();
+		const done = await installOpencode({
+			dir: opencodeDir(home),
+			version: "2.0.0",
+			fs: {
+				...fs,
+				read: (path) =>
+					path.endsWith("launch.sh")
+						? { ok: false, error: "EACCES" }
+						: fs.read(path),
+			},
+			fetchManifest: never,
+		});
+		expect(done.ok).toBe(false);
+		expect(existsSync(opencodeDir(home))).toBe(false);
+	});
 });
 
 describe("opencodeHealth", () => {
