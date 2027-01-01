@@ -18,6 +18,8 @@ export type HttpRequest = Readonly<{
 	body?: string;
 	/** Hard cap on the round trip; the adapter aborts past it. */
 	timeoutMs: number;
+	/** Gives the request up early; it then fails like any lost connection. */
+	signal?: AbortSignal;
 }>;
 
 /** Any HTTP status comes back as a value; only transport failures are errors. */

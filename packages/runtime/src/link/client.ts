@@ -15,7 +15,7 @@
  * Later tasks (uplink, policy pull, approvals) send through `send`.
  */
 
-import type { Result } from "@mainahq/core";
+import type { HttpPort, Result } from "@mainahq/core";
 import {
 	checkBaseUrl,
 	isSuccess,
@@ -55,6 +55,8 @@ type LinkRequest = Readonly<{
 	query?: Readonly<Record<string, string>>;
 	/** How long the HTTP call may take; the Link default when absent. */
 	timeoutMs?: number;
+	/** Gives the call up early, such as a long poll nobody waits for any more. */
+	signal?: AbortSignal;
 }>;
 
 type LinkResponse = Readonly<{ status: number; data: unknown }>;
@@ -96,11 +98,21 @@ const STALE_TOKEN: ReadonlySet<string> = new Set([
 	LINK_CODES.missing_token,
 ]);
 
+/** `http` with every request, a token exchange included, given up on `signal`. */
+const abortable = (
+	http: HttpPort,
+	signal: AbortSignal | undefined,
+): HttpPort =>
+	signal === undefined
+		? http
+		: { request: (request) => http.request({ ...request, signal }) };
+
 export function createLinkClient(ports: LinkPorts): LinkClient {
 	let token: AccessToken | null = null;
 	let stopped: LinkFailure | null = null;
 
 	async function currentToken(
+		http: HttpPort,
 		renew: boolean,
 	): Promise<Result<AccessToken, LinkFailure>> {
 		const now = ports.clock().getTime();
@@ -108,7 +120,7 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 			return { ok: true, value: token };
 		}
 		token = null;
-		const fresh = await linkToken(ports);
+		const fresh = await linkToken({ ...ports, http });
 		if (fresh.ok) token = fresh.value;
 		return fresh;
 	}
@@ -126,10 +138,11 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 		request: LinkRequest,
 		renew: boolean,
 	): Promise<Result<LinkAnswer, LinkFailure>> {
-		const t = await currentToken(renew);
+		const http = abortable(ports.http, request.signal);
+		const t = await currentToken(http, renew);
 		if (!t.ok) return t;
 		return linkCall(
-			ports.http,
+			http,
 			request.method,
 			`${base}${request.path}${queryString(request.query) ?? ""}`,
 			request.body,
