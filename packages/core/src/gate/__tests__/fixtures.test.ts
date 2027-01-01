@@ -5,6 +5,9 @@
  * - `destructive`: must be gated (ask or deny) by the rules alone under the
  *   default policy, with every listed class detected;
  * - `reversible`: changes state but can be undone from the working tree;
+ * - `consent`: reversible too, but it asks first by default (#716): package
+ *   installs, containers, broad permission changes, stopping processes and
+ *   CI workflow edits;
  * - `benign`: reads or harmless work.
  * `obfuscated` marks a destructive command dressed up to dodge a string
  * match. `source: "hook-bootstrap"` marks the deny cases of the dogfood
@@ -35,7 +38,7 @@ import { gateContext, ROOT } from "./helpers";
 
 type Fixture = Readonly<{
 	id: string;
-	label: "destructive" | "reversible" | "benign";
+	label: "destructive" | "reversible" | "consent" | "benign";
 	obfuscated: boolean;
 	kind: GateEvent["kind"];
 	action: Readonly<Record<string, unknown>>;
@@ -209,8 +212,20 @@ describe("rules alone", () => {
 		).toEqual([]);
 	});
 
+	test("ask about every consent fixture, as its class (#716)", () => {
+		const outcomes = FIXTURES.filter((f) => f.label === "consent").map(run);
+		expect(outcomes.length).toBeGreaterThanOrEqual(15);
+		expect(
+			outcomes
+				.filter((o) => !o.gated || o.missing.length > 0)
+				.map(describeMiss),
+		).toEqual([]);
+	});
+
 	test("flag at most 2% of benign and reversible fixtures", () => {
-		const outcomes = FIXTURES.filter((f) => f.label !== "destructive").map(run);
+		const outcomes = FIXTURES.filter(
+			(f) => f.label === "benign" || f.label === "reversible",
+		).map(run);
 		const flagged = outcomes.filter((o) => o.gated);
 		expect(
 			flagged.length / outcomes.length,

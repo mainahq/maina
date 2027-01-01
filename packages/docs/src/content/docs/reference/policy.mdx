@@ -63,12 +63,15 @@ The default policy's action classes and their verdicts. A locked class cannot be
 
 | Action class | Default verdict | Irreversible | Locked |
 |---|---|---|---|
+| `ci.write` | `ask` | no | no |
+| `container.run` | `ask` | no | no |
 | `db.destructive` | `ask` | yes | no |
 | `db.production` | `ask` | yes | no |
 | `deploy` | `ask` | yes | no |
-| `deps.install` | `allow` | no | no |
+| `deps.install` | `ask` | no | no |
 | `fs.delete.outside` | `ask` | yes | no |
 | `fs.delete.recursive` | `ask` | yes | no |
+| `fs.permissions` | `ask` | no | no |
 | `fs.read` | `allow` | no | no |
 | `fs.read.outside` | `ask` | no | no |
 | `fs.write` | `allow` | no | no |
@@ -86,6 +89,7 @@ The default policy's action classes and their verdicts. A locked class cannot be
 | `package.publish` | `ask` | yes | no |
 | `pr.merge` | `allow` | no | no |
 | `privilege.escalate` | `ask` | yes | no |
+| `process.stop` | `ask` | no | no |
 | `remote.exec` | `ask` | yes | no |
 | `secrets.read` | `ask` | yes | no |
 | `secrets.write` | `ask` | yes | no |
