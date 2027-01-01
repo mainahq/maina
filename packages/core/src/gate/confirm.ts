@@ -267,13 +267,20 @@ export function stopsProcess(
 			(command === "kill" && !a.text?.startsWith("-") && !takesSignal(i - 1)),
 	);
 	const options = end < 0 ? args : args.slice(0, end);
-	if (options.some((a) => LOOKS[command]?.test(a.text ?? ""))) return false;
-	if (options.some((a, i) => a.text === "0" && takesSignal(i - 1)))
+	// After another option it may be that one's value (`pkill -F --help`).
+	const leads = (i: number): boolean =>
+		i <= 0 || options[i - 1]?.text?.startsWith("-") === false;
+	if (options.some((a, i) => leads(i) && LOOKS[command]?.test(a.text ?? "")))
 		return false;
-	const targets = end < 0 ? [] : args.slice(end);
+	if (
+		options.some((a, i) => a.text === "0" && takesSignal(i - 1) && leads(i - 1))
+	)
+		return false;
+	if (command !== "kill") return true;
+	const targets = end < 0 ? [] : args.slice(end).filter((a) => a.text !== "--");
 	const isOwnJob = (a: (typeof args)[number]): boolean =>
-		a.text === "--" || /^%/.test(a.text ?? "") || /^"?\$!"?$/.test(a.raw);
-	return command !== "kill" || targets.length === 0 || !targets.every(isOwnJob);
+		/^%/.test(a.text ?? "") || /^"?\$!"?$/.test(a.raw);
+	return targets.length === 0 || !targets.every(isOwnJob);
 }
 
 // ── CI workflows (`ci.write`) ───────────────────────────────────────────────
