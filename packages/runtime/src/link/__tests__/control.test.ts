@@ -292,6 +292,25 @@ describe("poll", () => {
 		expect(wait?.url).toContain("timeout=");
 	});
 
+	test("every request of a poll, the token's too, can be given up on the signal", async () => {
+		const { ports, cloud } = await setup();
+		const seen: (AbortSignal | undefined)[] = [];
+		const control = createRemoteControl({
+			...ports,
+			http: {
+				request: (request) => {
+					seen.push(request.signal);
+					return cloud.http.request(request);
+				},
+			},
+		});
+		control.register(RUN_ID, recordingHandle().handle);
+		const { signal } = new AbortController();
+		await control.poll(signal);
+		expect(seen.length).toBeGreaterThanOrEqual(2);
+		expect(seen.every((s) => s === signal)).toBe(true);
+	});
+
 	test("nothing is polled with no run held here", async () => {
 		const { cloud, control } = await setup();
 		const wait = await control.poll();

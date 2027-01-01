@@ -18,7 +18,7 @@
  * stays here (#628).
  */
 
-import type { Result } from "@mainahq/core";
+import type { HttpPort, Result } from "@mainahq/core";
 import {
 	checkBaseUrl,
 	isSuccess,
@@ -76,6 +76,8 @@ type LinkGet = Readonly<{
 	query?: Readonly<Record<string, string>>;
 	/** How long the HTTP call may take; the Link default when absent. */
 	timeoutMs?: number;
+	/** Gives the call up early, such as a long poll nobody waits for any more. */
+	signal?: AbortSignal;
 }>;
 
 type LinkRequest = LinkGet | LinkPost;
@@ -119,6 +121,15 @@ const STALE_TOKEN: ReadonlySet<string> = new Set([
 	LINK_CODES.missing_token,
 ]);
 
+/** `http` with every request, a token exchange included, given up on `signal`. */
+const abortable = (
+	http: HttpPort,
+	signal: AbortSignal | undefined,
+): HttpPort =>
+	signal === undefined
+		? http
+		: { request: (request) => http.request({ ...request, signal }) };
+
 /** `value` as its JSON says it, or undefined when it has none. */
 function asJson(value: unknown): unknown {
 	try {
@@ -133,6 +144,7 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 	let stopped: LinkFailure | null = null;
 
 	async function currentToken(
+		http: HttpPort,
 		renew: boolean,
 	): Promise<Result<AccessToken, LinkFailure>> {
 		const now = ports.clock().getTime();
@@ -140,7 +152,7 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 			return { ok: true, value: token };
 		}
 		token = null;
-		const fresh = await linkToken(ports);
+		const fresh = await linkToken({ ...ports, http });
 		if (fresh.ok) token = fresh.value;
 		return fresh;
 	}
@@ -159,10 +171,14 @@ export function createLinkClient(ports: LinkPorts): LinkClient {
 		body: unknown,
 		renew: boolean,
 	): Promise<Result<LinkAnswer, LinkFailure>> {
-		const t = await currentToken(renew);
+		const http = abortable(
+			ports.http,
+			request.method === "GET" ? request.signal : undefined,
+		);
+		const t = await currentToken(http, renew);
 		if (!t.ok) return t;
 		return linkCall(
-			ports.http,
+			http,
 			request.method,
 			url,
 			body,
