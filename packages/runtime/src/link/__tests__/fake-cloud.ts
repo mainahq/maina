@@ -195,6 +195,7 @@ export type FakeCloud = Readonly<{
 			keyId?: string;
 			signed?: boolean;
 			budgetDirectives?: readonly Record<string, unknown>[];
+			exceptions?: readonly Record<string, unknown>[];
 			notBefore?: string;
 			orgId?: string;
 		}>,
@@ -790,7 +791,8 @@ export function fakeCloud(options: FakeCloudOptions = {}): FakeCloud {
 		opts: Parameters<FakeCloud["policyBundle"]>[2] = {},
 	): Record<string, unknown> {
 		const budgetDirectives = opts.budgetDirectives ?? [];
-		const content = { policy: body, budgetDirectives, exceptions: [] };
+		const exceptions = opts.exceptions ?? [];
+		const content = { policy: body, budgetDirectives, exceptions };
 		const etag = `sha256:${createHash("sha256").update(jcs(content)).digest("hex")}`;
 		const bundle = {
 			v: 1,

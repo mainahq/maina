@@ -638,6 +638,7 @@ export {
 	formatGateMessage,
 	type GateApprovalNote,
 } from "./gate/messages";
+export { outrankedAllowRules } from "./gate/outranked";
 export {
 	findGateSubject,
 	type GateSubject,
@@ -812,6 +813,7 @@ export {
 	IRREVERSIBLE_ACTION_CLASSES,
 	UNATTENDED_DENIED_ACTION_CLASSES,
 } from "./policy/defaults";
+export { activeExceptions, endExceptions } from "./policy/exceptions";
 export { loadPolicy, readUserPolicy, userPolicyFile } from "./policy/load";
 export {
 	activeBudgetDirectives,
@@ -821,8 +823,10 @@ export {
 } from "./policy/managed";
 export {
 	type ActionClassPolicy,
+	type AppliedException,
 	type FloorOverride,
 	type ManagedBudgetDirective,
+	type ManagedException,
 	type ManagedPolicyInfo,
 	type ManagedSignature,
 	type Policy,

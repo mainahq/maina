@@ -95,6 +95,52 @@ describe("unattended: ask means deny", () => {
 		).toBe("ask");
 	});
 
+	test("an org exception stops counting when it ends, in the middle of a run", () => {
+		const expiresAt = "2026-09-28T12:00:00.000Z";
+		const install = shell("npm install zod");
+		const policy: Policy = {
+			...DEFAULT_POLICY,
+			action_classes: {
+				...DEFAULT_POLICY.action_classes,
+				"deps.install": { irreversible: false, verdict: "allow" },
+			},
+			managed: {
+				version: 7,
+				etag: `sha256:${"a".repeat(64)}`,
+				signature: "signed",
+				keyId: "key_policy_1",
+				issuedAt: "2026-09-28T08:00:00.000Z",
+				budgetDirectives: [],
+				exceptions: [
+					{
+						id: "exc_1",
+						actionClass: "deps.install",
+						scopeKind: "org",
+						scopeId: "org_acme",
+						verdict: "allow",
+						expiresAt,
+						before: "ask",
+					},
+				],
+				askFloor: [],
+				overridden: [],
+			},
+		};
+		const at = (ms: number) =>
+			judgeActions(
+				{
+					...bridge,
+					policy,
+					context: "unattended",
+					now: () => new Date(Date.parse(expiresAt) + ms),
+				},
+				[install],
+				false,
+			).verdict;
+		expect(at(-1)).toBe("allow");
+		expect(at(0)).toBe("deny");
+	});
+
 	test("an allowed action stays allowed in an unattended run", () => {
 		const judged = judgeActions(
 			{ ...bridge, context: "unattended" },

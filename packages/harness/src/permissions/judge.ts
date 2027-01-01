@@ -20,6 +20,7 @@
  */
 
 import {
+	endExceptions,
 	evaluateGate,
 	type GateEvent,
 	type GatePorts,
@@ -64,6 +65,8 @@ export type GateBridge = Readonly<{
 	 * `../run/context`. Unset, the policy applies as it is.
 	 */
 	context?: RunContext;
+	/** The time now; the system clock when unset. */
+	now?: () => Date;
 }>;
 
 type Judgement = Readonly<{
@@ -77,7 +80,9 @@ const strictness = (verdict: Verdict): number => VERDICTS.indexOf(verdict);
 
 /**
  * The gate's verdict on everything one request would do: the strictest of
- * `evaluateGate` over each event; `ask` when the target is unreadable.
+ * `evaluateGate` over each event; `ask` when the target is unreadable. A run
+ * holds its policy from the start, so an org exception that has ended since
+ * is taken out of it first.
  */
 export function judgeActions(
 	bridge: GateBridge,
@@ -85,10 +90,10 @@ export function judgeActions(
 	opaque: boolean,
 ): Judgement {
 	const { context } = bridge;
-	if (context === undefined)
-		return judgeWith(bridge.policy, bridge, gate, opaque);
+	const policy = endExceptions(bridge.policy, bridge.now?.() ?? new Date());
+	if (context === undefined) return judgeWith(policy, bridge, gate, opaque);
 	const judged = judgeWith(
-		policyForContext(bridge.policy, context),
+		policyForContext(policy, context),
 		bridge,
 		gate,
 		opaque,

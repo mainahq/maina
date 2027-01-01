@@ -250,6 +250,7 @@ describe("no raw value reaches a metadata event", () => {
 				listDir: () => [raw.value],
 				home,
 				runtimeVersion: "2.0.0",
+				policy: () => null,
 			});
 			for (const input of inventoryEvents(facts)) expectNoLeak(input, raw);
 		}

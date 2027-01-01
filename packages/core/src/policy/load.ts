@@ -22,8 +22,10 @@
  *   (the gate must keep answering): the managed value wins and the attempt
  *   is recorded in `Policy.managed.overridden` for `maina doctor`. An
  *   unsigned managed layer (the cloud's signer is dark) only tightens: its
- *   `explicitly_allow` is dropped and it cannot raise a run budget. Without
- *   a managed layer the policy is exactly the v1 one.
+ *   `explicitly_allow` is dropped and it cannot raise a run budget. An
+ *   approved exception lowers the floor for its class until it ends
+ *   (`exceptions.ts`). Without a managed layer the policy is exactly the v1
+ *   one.
  */
 
 import { join } from "node:path";
@@ -31,6 +33,7 @@ import { defined, readJsonFile } from "../config/schema";
 import type { Result } from "../db/index";
 import type { CorePorts } from "../ports/index";
 import { DEFAULT_POLICY } from "./defaults";
+import { applyExceptions } from "./exceptions";
 import type { ManagedLayer } from "./managed";
 import {
 	type ActionClassPolicy,
@@ -39,6 +42,7 @@ import {
 	type FloorOverride,
 	isLockedClass,
 	type Loosening,
+	type ManagedException,
 	type ManagedPolicyInfo,
 	type Policy,
 	type PolicyError,
@@ -313,7 +317,8 @@ type Clamped = Readonly<{
 function managedFloor(
 	value: PolicyLayer,
 	unsigned: boolean,
-	info: Omit<ManagedPolicyInfo, "askFloor"> | undefined,
+	info: Omit<ManagedPolicyInfo, "askFloor" | "exceptions"> | undefined,
+	exceptions: readonly ManagedException[] = [],
 ): Floor {
 	const { explicitly_allow: _dropped, ...tightenOnly } = value;
 	const layer: Layer = {
@@ -323,16 +328,22 @@ function managedFloor(
 		unsigned,
 	};
 	const merged = mergeLayer({ policy: DEFAULT_POLICY, errors: [] }, layer);
+	const { classes, applied } = applyExceptions(
+		merged.policy.action_classes,
+		// Nobody vouches for an unsigned bundle's exceptions.
+		unsigned ? [] : exceptions,
+	);
+	const policy: Policy = { ...merged.policy, action_classes: classes };
 	const askFloor = Object.keys(layer.value.action_classes ?? {}).filter(
-		(id) => merged.policy.action_classes[id]?.verdict === "ask",
+		(id) => classes[id]?.verdict === "ask",
 	);
 	return {
 		layer: layer.value,
 		errors: merged.errors,
 		policy:
 			info === undefined
-				? merged.policy
-				: { ...merged.policy, managed: { ...info, askFloor } },
+				? policy
+				: { ...policy, managed: { ...info, askFloor, exceptions: applied } },
 	};
 }
 
@@ -544,15 +555,20 @@ export async function loadPolicy(
 	const floor =
 		managed === undefined
 			? undefined
-			: managedFloor(managed.value, managed.signature === "unsigned", {
-					version: managed.version,
-					etag: managed.etag,
-					signature: managed.signature,
-					keyId: managed.keyId,
-					issuedAt: managed.issuedAt,
-					budgetDirectives: managed.budgetDirectives,
-					overridden: [],
-				});
+			: managedFloor(
+					managed.value,
+					managed.signature === "unsigned",
+					{
+						version: managed.version,
+						etag: managed.etag,
+						signature: managed.signature,
+						keyId: managed.keyId,
+						issuedAt: managed.issuedAt,
+						budgetDirectives: managed.budgetDirectives,
+						overridden: [],
+					},
+					managed.exceptions,
+				);
 	const merged = layers.reduce(mergeAboveFloor(floor), {
 		policy: floor?.policy ?? DEFAULT_POLICY,
 		errors: [...invalid, ...(floor?.errors ?? [])],

@@ -586,6 +586,7 @@ describe("the managed floor and allow rules", () => {
 			keyId: "key_policy_1",
 			issuedAt: "2026-09-28T08:00:00.000Z",
 			budgetDirectives: [],
+			exceptions: [],
 		});
 		if (!managed.ok) throw new Error(JSON.stringify(managed.error));
 		const loaded = await loadPolicy(

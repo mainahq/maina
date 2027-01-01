@@ -157,4 +157,47 @@ describe("checkManagedPolicy", () => {
 		expect(warnings).toContain("bud_org_month");
 		expect(warnings).toContain("stop");
 	});
+
+	test("lists the exceptions in force, and the allow rules the org's ask outranks", async () => {
+		const { cloud, ports } = await enrolled();
+		const exception = (id: string, actionClass: string, verdict: string) => ({
+			id,
+			actionClass,
+			scopeKind: "org",
+			scopeId: cloud.orgId,
+			verdict,
+			expiresAt: "2026-09-29T09:00:00.000Z",
+		});
+		cloud.state.policy = cloud.policyBundle(
+			5,
+			{
+				version: 1,
+				action_classes: {
+					deploy: { verdict: "deny" },
+					"container.run": { verdict: "deny" },
+					"deps.install": { verdict: "ask" },
+				},
+			},
+			{
+				exceptions: [
+					exception("exc_1", "container.run", "allow"),
+					exception("exc_2", "deploy", "allow"),
+				],
+			},
+		);
+		await createPolicySync(ports).tick();
+		writeUserPolicy({
+			rules: { allow: [{ match: "npm install *" }, { match: "echo *" }] },
+		});
+		const report = await check();
+		expect(report.exceptions.map((e) => e.id)).toEqual(["exc_1", "exc_2"]);
+		expect(report.notes).toEqual([
+			"org exception exc_1: container.run is allow instead of deny until 2026-09-29T09:00:00.000Z",
+			// An irreversible class is never lifted past your own prompt.
+			"org exception exc_2: deploy is ask instead of deny until 2026-09-29T09:00:00.000Z",
+		]);
+		expect(report.warnings).toEqual([
+			`allow rule "npm install *" still asks: deps.install is held at ask by the org's managed policy`,
+		]);
+	});
 });

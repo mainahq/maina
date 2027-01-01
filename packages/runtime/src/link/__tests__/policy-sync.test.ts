@@ -495,4 +495,39 @@ describe("createPolicySync", () => {
 		const tomorrow = { ...ports, clock: () => new Date(NOW + 86_400_000) };
 		expect(layerOf(tomorrow)?.budgetDirectives).toEqual([]);
 	});
+
+	test("an approved exception reaches the layer until it ends, offline too", async () => {
+		const { cloud, ports } = await setup();
+		const exception = {
+			id: "exc_1",
+			actionClass: "deploy",
+			scopeKind: "member",
+			scopeId: "mem_1",
+			verdict: "ask",
+			expiresAt: new Date(NOW + 60_000).toISOString(),
+		} as const;
+		const forOneRepo = {
+			...exception,
+			id: "exc_2",
+			scopeKind: "repo",
+			scopeId: "acme/api",
+		};
+		cloud.state.policy = cloud.policyBundle(3, TIGHT, {
+			exceptions: [exception, forOneRepo],
+		});
+		await createPolicySync(ports).tick();
+		cloud.state.offline = true;
+		let now = NOW;
+		const clock = () => new Date(now);
+		const gateReads = managedLayerReader({ ...ports, clock });
+		const held = () => {
+			const layer = gateReads();
+			return layer.ok ? layer.value?.exceptions : layer;
+		};
+		expect(layerOf(ports)?.exceptions).toEqual([exception]);
+		expect(held()).toEqual([exception]);
+		now = NOW + 60_000;
+		expect(layerOf({ ...ports, clock })?.exceptions).toEqual([]);
+		expect(held()).toEqual([]);
+	});
 });

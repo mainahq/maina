@@ -6,17 +6,18 @@
  * Per agent: its version, how many MCP servers it is configured with,
  * whether Maina's hooks are installed for it (`hooks: missing` when the
  * agent is on PATH but no Maina hook is), how many Maina plugins it has
- * enabled, and the runtime's version. Counts and booleans only: no MCP
- * server name, command or config path is sent.
+ * enabled, the runtime's version, and which version of the org's policy this
+ * machine applies, with its content hash (#636). Counts, booleans and
+ * versions only: no MCP server name, command or config path is sent.
  *
  * A Maina plugin carries Maina's hooks (#630). Claude Code and Codex name
  * the plugins they have enabled in their config. Cursor's docs name no such
  * file, so there a Maina plugin on disk counts, by its own manifest and
  * hooks file.
  *
- * The pinned v1 schema has no field yet for the OS, the policy version and
- * hash, per-server hashes or sandbox availability, so they are not sent;
- * the schema forbids extra fields, and the cloud defines it.
+ * The pinned v1 schema has no field yet for the OS, per-server hashes or
+ * sandbox availability, so they are not sent; the schema forbids extra
+ * fields, and the cloud defines it.
  *
  * `collectInventory` reads through ports (the agents on PATH from the
  * harness registry, and the agents' user-level config files), so it runs
@@ -40,8 +41,13 @@ export type AgentFacts = Readonly<{
 	plugins: number;
 }>;
 
+/** The org's policy bundle a machine applies. */
+type HeldPolicy = Readonly<{ version: number; etag: string }>;
+
 export type InventoryFacts = Readonly<{
 	runtimeVersion: string;
+	/** Absent on a machine that holds none, or none it can verify. */
+	policy?: HeldPolicy;
 	agents: readonly AgentFacts[];
 }>;
 
@@ -58,6 +64,8 @@ export type InventoryPorts = Readonly<{
 	/** `$CODEX_HOME`; defaults to `<home>/.codex`. */
 	codexHome?: string;
 	runtimeVersion: string;
+	/** The policy bundle in force; null when none is, or it does not verify. */
+	policy: () => HeldPolicy | null;
 }>;
 
 // ── Where each agent keeps its hooks and MCP servers ───────────────────────
@@ -364,7 +372,12 @@ export async function collectInventory(
 			},
 		];
 	});
-	return { runtimeVersion: ports.runtimeVersion, agents };
+	const policy = ports.policy();
+	return {
+		runtimeVersion: ports.runtimeVersion,
+		...(policy === null ? {} : { policy }),
+		agents,
+	};
 }
 
 // ── Events ─────────────────────────────────────────────────────────────────
@@ -385,6 +398,12 @@ export function inventoryEvents(facts: InventoryFacts): readonly EventInput[] {
 								? { runtimeVersion: facts.runtimeVersion }
 								: {}),
 							plugins: count(a.plugins),
+							...(facts.policy === undefined
+								? {}
+								: {
+										policyVersion: facts.policy.version,
+										policyHash: facts.policy.etag,
+									}),
 						},
 					},
 				]
