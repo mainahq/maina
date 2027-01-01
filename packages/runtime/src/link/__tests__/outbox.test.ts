@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { testTmpDir } from "../../__tests__/test-tmp";
+import type { GapMarker } from "../bound";
 import { nodeLinkCrypto } from "../keys";
 import {
 	type EventInput,
@@ -18,6 +19,7 @@ import {
 	openOutbox,
 } from "../outbox";
 import { linkHash } from "../privacy";
+import { outboxKey, seal, unseal } from "../seal";
 import { reconcile, toRanges } from "../sequence";
 import { fileLinkStore } from "../store";
 
@@ -198,6 +200,118 @@ describe("encryption at rest", () => {
 		const again = box.open();
 		expect(again.pending().map((e) => e.seq)).toEqual([1, 2]);
 		expect(must(again.enqueue(step(1))).seq).toBe(3);
+		// Its event was never confirmed, so nothing is missing.
+		expect(again.status().gaps).toEqual([]);
+	});
+
+	/** Breaks line `n` (the header is 0, the first floor 1). */
+	const corruptLine = (path: string, n: number): void => {
+		const lines = readFileSync(path, "utf-8").split("\n");
+		const line = lines[n] ?? "";
+		lines[n] = `${line.slice(0, -4)}${line.endsWith("AAAA") ? "BBBB" : "AAAA"}`;
+		writeFileSync(path, lines.join("\n"));
+	};
+
+	test("a line corrupted mid-file leaves a gap marker naming its seq (#629)", () => {
+		const box = setup();
+		const outbox = box.open();
+		for (let i = 0; i < 5; i++) must(outbox.enqueue(decision()));
+		corruptLine(box.path, 4); // floor, then seqs 1, 2, 3
+		const again = box.open();
+		expect(again.pending().map((e) => e.seq)).toEqual([1, 2, 4, 5]);
+		const gap: GapMarker = {
+			ranges: [[3, 3]],
+			reason: "corrupt",
+			count: 1,
+			types: {},
+			at: new Date(T0).toISOString(),
+		};
+		expect(again.status().gaps).toEqual([gap]);
+		// The marker is written with the rewrite, once, and seqs go on.
+		expect(must(again.enqueue(decision())).seq).toBe(6);
+		expect(box.open().status().gaps).toEqual([gap]);
+	});
+
+	test("a corrupted line whose seq nothing gives away is still counted", () => {
+		const box = setup();
+		const outbox = box.open();
+		for (let i = 0; i < 3; i++) must(outbox.enqueue(decision()));
+		corruptLine(box.path, 1); // the floor
+		corruptLine(box.path, 4); // seq 3, with no event after it
+		const [gap] = box.open().status().gaps;
+		expect(gap).toMatchObject({ ranges: [], reason: "corrupt", count: 2 });
+	});
+
+	test("an event queued now vouches for the ones an older version queued before it", () => {
+		const box = setup();
+		const outbox = box.open();
+		for (let i = 0; i < 6; i++) must(outbox.enqueue(decision()));
+		// The first five as the older version wrote them, without `after`.
+		const key = must(outboxKey(box.privateKey, "dev_1"));
+		const lines = readFileSync(box.path, "utf-8").split("\n");
+		const aad = Buffer.from(lines[0] ?? "", "utf-8");
+		for (const n of [2, 3, 4, 5, 6]) {
+			const { after, ...old } = JSON.parse(
+				unseal(key, aad, lines[n] ?? "") ?? "null",
+			);
+			expect(after).toBe(0);
+			lines[n] = seal(key, aad, JSON.stringify(old));
+		}
+		writeFileSync(box.path, lines.join("\n"));
+		corruptLine(box.path, 4); // seq 3
+		expect(box.open().status().gaps).toMatchObject([
+			{ ranges: [[3, 3]], reason: "corrupt", count: 1 },
+		]);
+	});
+
+	test("a corrupted floor never passes for lost events, however far it reached", () => {
+		for (const nextExpectedSeq of [3, 2 ** 40]) {
+			const box = setup({ deviceId: `dev_${nextExpectedSeq}` });
+			rmSync(box.path, { force: true });
+			const outbox = box.open();
+			must(outbox.enqueue(decision()));
+			must(
+				outbox.settle(
+					{
+						v: 1,
+						accepted: 1,
+						duplicates: 0,
+						rejected: [],
+						nextExpectedSeq,
+						gaps: [],
+					},
+					[1],
+				),
+			);
+			expect(must(outbox.enqueue(decision())).seq).toBe(nextExpectedSeq);
+			corruptLine(box.path, 4); // floor, seq 1, delivered, the raised floor
+			const again = box.open();
+			expect(again.status().gaps).toMatchObject([{ ranges: [], count: 1 }]);
+			expect(must(again.enqueue(decision())).seq).toBe(nextExpectedSeq + 1);
+		}
+	});
+
+	test("a delivered event on a corrupted line is not reported as missing", () => {
+		const box = setup();
+		const outbox = box.open();
+		for (let i = 0; i < 3; i++) must(outbox.enqueue(decision()));
+		must(
+			outbox.settle(
+				{
+					v: 1,
+					accepted: 2,
+					duplicates: 0,
+					rejected: [],
+					nextExpectedSeq: 3,
+					gaps: [],
+				},
+				[1, 2],
+			),
+		);
+		corruptLine(box.path, 3); // seq 2
+		const again = box.open();
+		expect(again.pending().map((e) => e.seq)).toEqual([3]);
+		expect(again.status().gaps).toMatchObject([{ ranges: [], count: 1 }]);
 	});
 });
 

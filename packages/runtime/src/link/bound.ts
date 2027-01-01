@@ -19,12 +19,14 @@ export type OutboxBounds = Readonly<{
 	maxAgeMs: number;
 }>;
 
-/** A drop past the bound, a rejection or an expiry. */
-type GapReason = "coalesced" | "overflow" | "expired" | "rejected";
+/** A drop past the bound, an expiry, a rejection or an unreadable line. */
+type GapReason = "coalesced" | "overflow" | "expired" | "rejected" | "corrupt";
 
 export type GapMarker = Readonly<{
+	/** For `corrupt`, only the seqs the rest of the journal gives away. */
 	ranges: readonly SeqRange[];
 	reason: GapReason;
+	/** Events dropped; for `corrupt`, lines that did not open. */
 	count: number;
 	types: Readonly<Partial<Record<LinkEventType, number>>>;
 	at: string;
