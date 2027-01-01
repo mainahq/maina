@@ -36,6 +36,6 @@ If the gate cannot answer, maina asks or blocks in the same way. It never lets t
 Four limits to know:
 
 - `opencode run --auto` approves maina's asks along with OpenCode's own. A deny still blocks.
-- Other OpenCode plugins run inside OpenCode, and one can change a tool call after maina has checked it. Read the plugins a repository ships in `.opencode/plugins` or `opencode.json` before you open it: `maina doctor` lists them.
+- Other OpenCode plugins run inside OpenCode, and one can change a tool call after maina has checked it. Read the plugins and tools a repository ships in `.opencode` or `opencode.json` before you open it: `maina doctor` lists them.
 - The gate only checks actions. maina does not yet add its context when an OpenCode session starts, or verify what the session changed when it stops. Run `maina verify` yourself.
 - Your OpenCode config must be in `~/.config/opencode` or `$XDG_CONFIG_HOME/opencode`.

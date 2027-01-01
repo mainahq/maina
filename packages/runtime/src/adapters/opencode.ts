@@ -15,7 +15,9 @@
  * `patch` and `filePath` to `path`.
  *
  *   ignored     tools that act only through other tools, each of which is
- *               hooked itself (`execute`, `task`), or that only talk
+ *               hooked itself (`execute`, `task`), or that only talk. What
+ *               code in `execute` does without a tool, the plugin sends as
+ *               `webfetch`, `opencode_api`, `edit` or `read`
  *   any other   an MCP call, so a tool maina does not know is gated too. One
  *               from a plugin belongs to no server: it is `opencode`'s
  *   unreadable  malformed, which the hook answers with `ask`
@@ -210,17 +212,37 @@ function mapTool(
 			const url = text(input.url);
 			return url === undefined
 				? without(tool, "a url")
-				: [{ kind: "network", input: { url, method: "GET" } }];
+				: [
+						{
+							kind: "network",
+							input: { url, method: text(input.method) ?? "GET" },
+						},
+					];
 		}
-		default:
-			return IGNORED_TOOLS.has(tool)
-				? null
+		// OpenCode's own API, which can start a worktree's commands or delete
+		// it. Named by its method, so the gate reads a GET as a read.
+		case "opencode_api": {
+			const method = text(input.method)?.toLowerCase();
+			return method === undefined
+				? without(tool, "a method")
 				: [
 						{
 							kind: "mcp",
-							input: { ...mcpNames(tool, payload), arguments: input },
+							input: {
+								server: HOST,
+								tool: `${method === "head" ? "get" : method}_api`,
+								arguments: input,
+							},
 						},
 					];
+		}
+		default: {
+			// A server's tool can be named like an ignored one (`plan`, `exit`).
+			const names = mcpNames(tool, payload);
+			return names.server === HOST && IGNORED_TOOLS.has(tool)
+				? null
+				: [{ kind: "mcp", input: { ...names, arguments: input } }];
+		}
 	}
 }
 

@@ -164,28 +164,66 @@ cat "${dir}/answer"
 		expect(denied.effect).toBe("deny");
 	});
 
-	test("a fetch inside the execute tool is gated, one from the fetch tool once", async () => {
+	test("what code in the execute tool does without a tool call is gated", async () => {
 		const recorded = fixture("v2.fetch.event").event as Json;
 		for (const permission of ["ask", "deny"]) {
-			answers(JSON.stringify({ permission, message: "maina: fetch" }));
-			const { run } = await v2();
-			const request = { ...recorded };
-			await run("evaluate", request);
-			expect(request).toMatchObject({
-				effect: permission,
-				message: "maina: fetch",
-			});
+			answers(JSON.stringify({ permission, message: "maina: no" }));
+			for (const request of [
+				{ ...recorded },
+				{ ...(fixture("v2.api.event").event as Json) },
+				{ ...recorded, action: "edit", resources: ["a.ts"] },
+				{ ...recorded, action: "read", resources: ["/etc/passwd"] },
+			]) {
+				const { run } = await v2();
+				// The execute call itself is let through: it answers for nothing.
+				await run("evaluate", request);
+				expect(request).toMatchObject({
+					effect: permission,
+					message: "maina: no",
+				});
+			}
 		}
+	});
+
+	test("a request of a call the gate already judged is not judged again", async () => {
+		const recorded = fixture("v2.fetch.event").event as Json;
+		const { messageID, id } = recorded.source as Json;
 		rmSync(join(dir, "log"), { force: true });
 		answers('{"permission":"allow"}');
 		const { run } = await v2();
-		await run("execute.before", {
-			tool: "webfetch",
-			id: "call_1",
-			input: { url: "https://example.com/a" },
-		});
-		await run("evaluate", { ...recorded });
+		const edit = { ...recorded, action: "edit", resources: ["a.ts"] };
+		await run("execute.before", { tool: "edit", messageID, id, input: {} });
+		await run("evaluate", { ...edit });
 		expect(calls()).toHaveLength(1);
+		// The same id in another message is another call.
+		await run("evaluate", { ...edit, source: { messageID: "other", id } });
+		expect(calls()).toHaveLength(2);
+		await run("execute.before", {
+			tool: "execute",
+			messageID: "third",
+			id,
+			input: {},
+		});
+		await run("evaluate", { ...edit, source: { messageID: "third", id } });
+		expect(calls()).toHaveLength(4);
+	});
+
+	test("an ask about a redirect, which OpenCode would follow, is a deny", async () => {
+		answers('{"permission":"ask","message":"maina: sure?"}');
+		const recorded = fixture("v2.fetch.event").event as Json;
+		const request = {
+			...recorded,
+			metadata: {
+				...(recorded.metadata as Json),
+				redirectedFrom: "https://example.com/start",
+			},
+		};
+		const { run } = await v2();
+		await run("evaluate", request);
+		expect(request).toMatchObject({
+			effect: "deny",
+			message: expect.stringContaining("cannot ask about a redirect"),
+		});
 	});
 
 	test("an ask, and every failure, blocks in OpenCode 1", async () => {

@@ -176,9 +176,10 @@ type PatchBlock = {
 };
 
 // Leading whitespace is allowed: Codex's patch parser trims marker lines, so
-// an indented header still writes a file and must still be gated.
-const PATCH_FILE = /^\s*\*\*\* (Add|Update|Delete) File: (.+?)\s*$/;
-const PATCH_MOVE = /^\s*\*\*\* Move to: (.+?)\s*$/;
+// an indented header still writes a file and must still be gated. OpenCode's
+// trims the path too, and version 1 takes one right after the colon (#664).
+const PATCH_FILE = /^\s*\*\*\* (Add|Update|Delete) File:\s*(.+?)\s*$/;
+const PATCH_MOVE = /^\s*\*\*\* Move to:\s*(.+?)\s*$/;
 
 const withContent = (path: string, added: readonly string[]): PatchFile =>
 	added.length === 0 ? { path } : { path, content: added.join("\n") };

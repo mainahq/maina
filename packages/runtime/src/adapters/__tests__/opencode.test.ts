@@ -90,8 +90,24 @@ describe("fromOpencode", () => {
 		expect(
 			actions(fromOpencode("toolBefore", await fixture("v2.fetch.payload"))),
 		).toEqual([
-			{ kind: "network", url: "https://example.com/a", method: "GET" },
+			{ kind: "network", url: "https://example.com/a", method: "POST" },
 		]);
+		expect(actions(call("webfetch", { url: "https://x.io" }))).toEqual([
+			{ kind: "network", url: "https://x.io", method: "GET" },
+		]);
+	});
+
+	test("a recorded call to OpenCode's own API is named by its method", async () => {
+		const payload = await fixture("v2.api.payload");
+		expect(actions(fromOpencode("toolBefore", payload))).toEqual([
+			{
+				kind: "mcp",
+				server: "opencode",
+				tool: "patch_api",
+				arguments: payload.tool_input,
+			},
+		]);
+		expect(call("opencode_api", {}).type).toBe("malformed");
 	});
 
 	test("file tools, by either version's argument names", () => {
@@ -128,6 +144,16 @@ describe("fromOpencode", () => {
 				{ kind: "file.write", path: "b.ts" },
 			]);
 		}
+		// OpenCode trims a header's path, and version 1 needs no space before it.
+		for (const header of ["Add File:   a.ts", "Add File:a.ts"]) {
+			expect(
+				actions(
+					call("apply_patch", {
+						patchText: `*** Begin Patch\n*** ${header}\n+one\n*** End Patch`,
+					}),
+				),
+			).toEqual([{ kind: "file.write", path: "a.ts", content: "one" }]);
+		}
 		expect(call("patch", { patchText: "nope" }).type).toBe("malformed");
 	});
 
@@ -145,6 +171,12 @@ describe("fromOpencode", () => {
 		for (const tool of ["execute", "task", "subagent", "todowrite", "skill"]) {
 			expect(call(tool, {}).type).toBe("ignored");
 		}
+	});
+
+	test("a server's tool named like an ignored one is gated", () => {
+		expect(actions(call("plan_exit", {}, { mcp_servers: ["plan"] }))).toEqual([
+			{ kind: "mcp", server: "plan", tool: "exit", arguments: {} },
+		]);
 	});
 
 	test("any other tool is gated, never skipped", () => {

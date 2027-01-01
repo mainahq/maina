@@ -9,11 +9,15 @@
 		"resources": [
 			"https://example.com/a"
 		],
-		"effect": "allow",
+		"metadata": {
+			"method": "POST",
+			"url": "https://example.com/a"
+		},
 		"source": {
 			"type": "tool",
-			"messageID": "msg_2d2e7776f00156VNPlelWZdH8C",
+			"messageID": "msg_2d304c0f9001ppKESs92vnS2qH",
 			"id": "call_1"
-		}
+		},
+		"effect": "allow"
 	}
 }

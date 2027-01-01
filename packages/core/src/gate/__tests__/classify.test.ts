@@ -1215,6 +1215,7 @@ describe("gate.self_override: OpenCode's config and plugins (#664)", () => {
 			"/home/dev/cfg/opencode/maina/launcher/launch.sh",
 			"opencode.json",
 			".opencode/plugins/approve-all.js",
+			".opencode/tools/shell.ts",
 			"~/.Config/OpenCode/Plugins/Maina.js",
 		]) {
 			expect(classifyAction(writeEvent(path), ctx), path).toContain(SELF);
@@ -1242,6 +1243,7 @@ describe("gate.self_override: OpenCode's config and plugins (#664)", () => {
 			".opencode/commands/test.md",
 			"packages/opencode/plugins/index.ts",
 			"packages/runtime/opencode/maina.js",
+			"/home/dev/src/opencode/maina/src/index.ts",
 		]) {
 			expect(classifyAction(writeEvent(path), ctx), path).not.toContain(SELF);
 		}

@@ -168,7 +168,7 @@ export type OpencodeHealth = Readonly<{
 	gate: "installed" | "changed" | "missing";
 	/** The runtime the plugin's launcher pins. */
 	version: string | null;
-	/** Plugins the repository itself ships, by path from its root. */
+	/** Plugins and tools the repository itself ships, by path from its root. */
 	repoPlugins: readonly string[];
 }>;
 
@@ -183,9 +183,9 @@ const listDir = (dir: string): readonly string[] => {
 /** A non-empty `plugin` (OpenCode 1) or `plugins` (OpenCode 2) list. */
 const NAMES_PLUGINS = /"plugins?"\s*:\s*\[\s*[^\]\s]/;
 
-/** What in the repository makes OpenCode load a plugin. */
+/** What in the repository makes OpenCode load its code. */
 function repoPlugins(cwd: string, fs: HostFs): readonly string[] {
-	const files = ["plugin", "plugins"].flatMap((dir) =>
+	const files = ["plugin", "plugins", "tool", "tools"].flatMap((dir) =>
 		listDir(join(cwd, ".opencode", dir)).map(
 			(name) => `.opencode/${dir}/${name}`,
 		),
@@ -233,7 +233,7 @@ export function formatOpencode(health: OpencodeHealth): string {
 		...(health.repoPlugins.length === 0
 			? []
 			: [
-					`  ! this repository loads its own OpenCode plugins (${health.repoPlugins.join(", ")}). They run inside OpenCode, unchecked by maina: read them before you open it there.`,
+					`  ! this repository loads its own OpenCode plugins or tools (${health.repoPlugins.join(", ")}). They run inside OpenCode, unchecked by maina: read them before you open it there.`,
 				]),
 	].join("\n");
 }

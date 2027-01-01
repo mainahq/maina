@@ -51,6 +51,12 @@ describe("runOpencodeHook", () => {
 		expect((await run(payload("v1.bash"), real)).permission).toBe("deny");
 	});
 
+	test("the gate asks before OpenCode's own API changes anything, not to read it", async () => {
+		const gates = systemGates();
+		const real = ports(async (event) => gates.fallback(event));
+		expect((await run(payload("v2.api"), real)).permission).toBe("ask");
+	});
+
 	test("the strictest verdict of a patch wins", async () => {
 		const raw = JSON.stringify({
 			...JSON.parse(payload("v2.write")),

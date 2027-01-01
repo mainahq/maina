@@ -92,7 +92,9 @@ function gate(payload) {
 			return;
 		}
 		timer = setTimeout(() => {
-			child.kill();
+			// Left to finish: it may be installing the runtime for the next call.
+			child.unref();
+			child.stdout.destroy();
 			settle(unchecked("no answer in time"));
 		}, TIMEOUT_MS);
 		let stdout = "";
@@ -112,13 +114,45 @@ function gate(payload) {
 
 // ── OpenCode 2 ──────────────────────────────────────────────────────────────
 
+/** One tool call, among every message's. */
+const callKey = (source) => `${source.messageID}:${source.id}`;
+
+/**
+ * What a permission request asks the gate. Code in the execute tool fetches,
+ * calls OpenCode's own API and, in its full mode, reads and writes files with
+ * no tool call, so its requests are all there is to judge. Undefined for a
+ * request that comes with a tool call of its own.
+ */
+function requested({ action, resources, metadata, source }) {
+	switch (action) {
+		case "webfetch":
+			return resources.map((url) => ({
+				tool_name: action,
+				tool_input: metadata?.method
+					? { url, method: metadata.method }
+					: { url },
+			}));
+		case "opencode_api":
+			return [{ tool_name: action, tool_input: metadata?.input ?? {} }];
+		case "edit":
+		case "read":
+			return source === undefined
+				? undefined
+				: resources.map((path) => ({
+						tool_name: action,
+						tool_input: { path },
+					}));
+		default:
+			return undefined;
+	}
+}
+
 async function setup(ctx) {
 	const cwd = ctx.location.directory;
-	/** Calls of the fetch tool the gate has already judged. */
-	const fetched = new Set();
+	/** The calls already judged, whose requests need no second answer. */
+	const judged = new Set();
 
 	await ctx.tool.hook("execute.before", async (call) => {
-		if (call.tool === "webfetch") fetched.add(call.id);
 		const server = call.info?.options?.namespace;
 		const answer = await gate({
 			can_ask: true,
@@ -130,16 +164,18 @@ async function setup(ctx) {
 				? { mcp_server: server, mcp_tool: call.info.name }
 				: {}),
 		});
-		if (answer.permission === "allow") return;
 		if (answer.permission === "deny") throw new Error(answer.message);
-		// Rejects when the user says no, which stops the tool.
-		await ctx.permission.assert({
-			sessionID: call.sessionID,
-			agent: call.agent,
-			action: ACTION,
-			resources: [answer.message],
-			source: { type: "tool", messageID: call.messageID, id: call.id },
-		});
+		if (answer.permission === "ask") {
+			// Rejects when the user says no, which stops the tool.
+			await ctx.permission.assert({
+				sessionID: call.sessionID,
+				agent: call.agent,
+				action: ACTION,
+				resources: [answer.message],
+				source: { type: "tool", messageID: call.messageID, id: call.id },
+			});
+		}
+		if (call.tool !== "execute") judged.add(callKey(call));
 	});
 
 	await ctx.permission.hook("evaluate", async (request) => {
@@ -149,21 +185,23 @@ async function setup(ctx) {
 			request.effect = "ask";
 			return;
 		}
-		// `fetch` inside the execute tool's code is no tool call of its own.
-		if (request.action !== "webfetch") return;
-		if (fetched.delete(request.source?.id)) return;
-		for (const url of request.resources) {
+		if (request.source && judged.has(callKey(request.source))) return;
+		for (const call of requested(request) ?? []) {
 			const answer = await gate({
 				can_ask: true,
 				session_id: request.sessionID,
 				cwd,
-				tool_name: "webfetch",
-				tool_input: { url },
+				...call,
 			});
 			if (answer.permission === "allow") continue;
-			request.effect = answer.permission;
-			request.message = answer.message;
-			if (answer.permission === "deny") return;
+			// OpenCode follows a redirect unless the answer is a deny.
+			const redirected = request.metadata?.redirectedFrom !== undefined;
+			request.effect = redirected ? "deny" : answer.permission;
+			request.message =
+				redirected && answer.permission === "ask"
+					? `${answer.message} OpenCode cannot ask about a redirect, so maina blocked it.`
+					: answer.message;
+			if (request.effect === "deny") return;
 		}
 	});
 }

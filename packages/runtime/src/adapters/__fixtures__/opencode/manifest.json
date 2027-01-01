@@ -15,6 +15,7 @@
 		"v2.shell",
 		"v2.write",
 		"v2.mcp",
-		"v2.fetch"
+		"v2.fetch",
+		"v2.api"
 	]
 }

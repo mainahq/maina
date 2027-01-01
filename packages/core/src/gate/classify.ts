@@ -303,13 +303,15 @@ function isInMainaPlugin(segments: readonly string[]): boolean {
 
 /**
  * What in an OpenCode config dir runs in OpenCode's own process: its plugins,
- * maina's among them, and maina's launcher (`maina/`). Any plugin can change
+ * maina's among them, its custom tools, and maina's launcher (`maina/`). Any plugin can change
  * a tool call after maina judged it, so a new one is the gate's business too.
  */
 const OPENCODE_PLUGIN_DIRS: ReadonlySet<string> = new Set([
 	"maina",
 	"plugin",
 	"plugins",
+	"tool",
+	"tools",
 ]);
 
 /**
@@ -325,7 +327,7 @@ function inOpencodeDir(
 			s === ".opencode" ||
 			(s === "opencode" &&
 				(segments[i - 1] === ".config" ||
-					segments[i + 1] === "maina" ||
+					(segments[i + 1] === "maina" && segments[i + 2] === "launcher") ||
 					(segments[i + 1] === "plugins" && segments[i + 2] === "maina.js"))),
 	);
 	return at < 0 ? undefined : segments.slice(at + 1).filter((s) => s !== "");

@@ -5,6 +5,7 @@
 	"cwd": "/repo",
 	"tool_name": "webfetch",
 	"tool_input": {
-		"url": "https://example.com/a"
+		"url": "https://example.com/a",
+		"method": "POST"
 	}
 }
