@@ -138,6 +138,13 @@ const needs = (tool: string, field: string): Mapped => ({
 	malformed: `${tool} without ${field}`,
 });
 
+/**
+ * What a file is written with. "" counts: it empties the file, which for a
+ * git hook switches it off.
+ */
+export const wholeContent = (value: unknown): string | undefined =>
+	typeof value === "string" ? value : undefined;
+
 const fileWrite = (
 	tool: string,
 	path: string | undefined,
@@ -216,7 +223,11 @@ function mapTool(
 				: { kind: "shell", input: { command } };
 		}
 		case "Write":
-			return fileWrite(tool, text(input.file_path), text(input.content));
+			return fileWrite(
+				tool,
+				text(input.file_path),
+				wholeContent(input.content),
+			);
 		case "Edit":
 			return fileWrite(tool, text(input.file_path), text(input.new_string));
 		case "MultiEdit":

@@ -114,6 +114,11 @@ describe("fromClaude", () => {
 		});
 	});
 
+	test("a Write that empties a file keeps its empty content", () => {
+		const write = pre("Write", { file_path: "/p/a", content: "" });
+		expect(gateOf(fromClaude(write)).input).toMatchObject({ content: "" });
+	});
+
 	test("PreToolUse on an MCP tool is an mcp event named by its server", () => {
 		const event = gateOf(fromClaude(fixture("pre-tool-use.mcp.input.json")));
 		expect(event).toEqual({

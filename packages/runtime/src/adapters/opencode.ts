@@ -31,7 +31,7 @@
  */
 
 import type { GateDecision, GateEvent } from "../gate";
-import { searchTarget } from "./claude-code";
+import { searchTarget, wholeContent } from "./claude-code";
 import { patchFiles, shellQuote } from "./codex";
 import { blockedAsk, gateMessage } from "./gate-message";
 import type { HostHookMap } from "./hook-map";
@@ -178,7 +178,8 @@ function mapBuiltin(
 		case "write":
 		case "edit": {
 			if (path === undefined) return without(tool, "a path");
-			const content = text(tool === "write" ? input.content : input.newString);
+			const content =
+				tool === "write" ? wholeContent(input.content) : text(input.newString);
 			return [
 				{
 					kind: "file.write",

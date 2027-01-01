@@ -45,7 +45,7 @@
  */
 
 import type { GateDecision, GateEvent } from "../gate";
-import { type SessionEvent, searchTarget } from "./claude-code";
+import { type SessionEvent, searchTarget, wholeContent } from "./claude-code";
 import { type BlockedAsk, blockedAsk, gateMessage } from "./gate-message";
 import { type HostHookMap, nativeEvents } from "./hook-map";
 
@@ -220,7 +220,8 @@ function mapFileTool(
 	switch (tool) {
 		case "Write": {
 			if (path === undefined) return { malformed: `${tool} without a path` };
-			const content = text(input.content) ?? text(input.contents);
+			const content =
+				wholeContent(input.content) ?? wholeContent(input.contents);
 			return {
 				kind: "file.write",
 				input: content === undefined ? { path } : { path, content },

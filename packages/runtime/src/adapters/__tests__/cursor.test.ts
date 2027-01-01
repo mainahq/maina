@@ -247,6 +247,13 @@ describe("fromCursor", () => {
 				cwd: "/home/user/project",
 			},
 		});
+		// "" empties the file, which is not the same as no content.
+		expect(
+			fromCursor("preToolUse", {
+				...write,
+				tool_input: { file_path: "/p/a", content: "" },
+			}),
+		).toMatchObject({ event: { input: { content: "" } } });
 	});
 
 	test("preToolUse Write without a path (the documented payload) is malformed, so it asks", () => {

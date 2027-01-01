@@ -116,6 +116,13 @@ describe("fromOpencode", () => {
 		expect(
 			actions(call("write", { filePath: "a.ts", content: "new" })),
 		).toEqual([write]);
+		// "" empties the file; an edit to "" only removes a part of it.
+		expect(actions(call("write", { path: "a.ts", content: "" }))).toEqual([
+			{ ...write, content: "" },
+		]);
+		expect(
+			actions(call("edit", { path: "a.ts", oldString: "x", newString: "" })),
+		).toEqual([{ kind: "file.write", path: "a.ts" }]);
 		for (const key of ["path", "filePath"]) {
 			expect(
 				actions(
