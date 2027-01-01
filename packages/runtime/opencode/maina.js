@@ -19,15 +19,26 @@
 // `setup`.
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const LAUNCHER = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"..",
-	"maina",
-	"launcher",
-);
+const launcherIn = (dir) => join(dir, "maina", "launcher");
+
+/** Beside `plugins`, where setup puts it. */
+const BESIDE = launcherIn(join(dirname(fileURLToPath(import.meta.url)), ".."));
+
+// Where `plugins` is a link, as dotfile managers make it, this file's path is
+// the link's target, so the launcher is found by OpenCode's config dir.
+const LAUNCHER = existsSync(BESIDE)
+	? BESIDE
+	: launcherIn(
+			join(
+				process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
+				"opencode",
+			),
+		);
 
 /** Long enough for the first call, which downloads the runtime. */
 const TIMEOUT_MS = 120_000;

@@ -11,6 +11,7 @@ import {
 	mkdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -111,6 +112,31 @@ cat "${dir}/answer"
 		await hooks["tool.execute.before"](event.input, event.output);
 		return event.output as Json;
 	}
+
+	test("finds the launcher when the plugins dir is a link elsewhere", async () => {
+		const config = join(dir, "xdg", "opencode");
+		const dotfiles = join(dir, "dotfiles", "plugins");
+		mkdirSync(config, { recursive: true });
+		mkdirSync(dotfiles, { recursive: true });
+		cpSync(join(dir, "plugins", "maina.js"), join(dotfiles, "maina.js"));
+		symlinkSync(dotfiles, join(config, "plugins"));
+		symlinkSync(join(dir, "maina"), join(config, "maina"));
+		const before = process.env.XDG_CONFIG_HOME;
+		process.env.XDG_CONFIG_HOME = join(dir, "xdg");
+		try {
+			const linked: Plugin = (await import(join(config, "plugins", "maina.js")))
+				.default;
+			const hooks = await linked.server({ directory: "/repo" });
+			answers('{"permission":"allow"}');
+			await hooks["tool.execute.before"](
+				{ tool: "bash", sessionID: "s" },
+				{ args: { command: "ls" } },
+			);
+		} finally {
+			if (before === undefined) delete process.env.XDG_CONFIG_HOME;
+			else process.env.XDG_CONFIG_HOME = before;
+		}
+	});
 
 	test("has recordings from the minimum version of OpenCode 1 and 2", () => {
 		expect(Object.keys(manifest.minimumVersions)).toEqual(["1", "2"]);
