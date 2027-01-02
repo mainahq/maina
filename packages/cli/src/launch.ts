@@ -58,9 +58,15 @@ export function handOver(
 		execve.call(process, command, [command, ...args], process.env);
 	}
 	return new Promise((resolve) => {
+		// Before the child exists: a signal that came first would end this
+		// process and leave the child running. Listeners run only once this
+		// function has returned, so `child` is set by then.
+		const stopRelay = relaySignals(() => child);
 		const child = spawn(command, [...args], { stdio: "inherit" });
-		child.once("error", () => resolve(false));
-		child.once("spawn", () => relaySignals(child));
+		child.once("error", () => {
+			stopRelay();
+			resolve(false);
+		});
 		child.once("exit", (code, signal) => {
 			if (signal === null) process.exit(code ?? 1);
 			process.removeAllListeners(signal);
@@ -69,13 +75,21 @@ export function handOver(
 	});
 }
 
-function relaySignals(child: ChildProcess): void {
+/** Pass signals on to the child, until the returned function is called. */
+function relaySignals(child: () => ChildProcess): () => void {
 	// Listening keeps this process alive until the child has finished, so the
 	// caller sees the child's exit. On Windows, Ctrl-C reaches the child by
 	// itself and a relayed signal would kill it outright.
-	process.on("SIGINT", () => {
-		if (process.platform !== "win32") child.kill("SIGINT");
-	});
-	process.on("SIGTERM", () => child.kill("SIGTERM"));
-	process.on("SIGHUP", () => child.kill("SIGHUP"));
+	const relays = {
+		SIGINT: () => {
+			if (process.platform !== "win32") child().kill("SIGINT");
+		},
+		SIGTERM: () => child().kill("SIGTERM"),
+		SIGHUP: () => child().kill("SIGHUP"),
+	};
+	const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+	for (const signal of signals) process.on(signal, relays[signal]);
+	return () => {
+		for (const signal of signals) process.off(signal, relays[signal]);
+	};
 }

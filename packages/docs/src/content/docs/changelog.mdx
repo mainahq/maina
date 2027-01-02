@@ -164,6 +164,7 @@ Every change to the published packages, from the changesets: the pending ones un
 - Set a non-zero exit code (`process.exitCode = 1`) when non-JSON `maina commit` aborts (fixes #712).
 - Verify staged index contents during `maina commit` when working-tree files differ, linking root and workspace `node_modules` into the temporary worktree and cleaning them up afterwards.
 - Refuse `maina digest --dogfood` when an existing `docs/dogfood/<yyyy-ww>.md` report records more gate decisions than the current checkout, unless `--force` is passed (fixes #714).
+- Stopping `maina` right as it starts no longer leaves its command running in the background. On Node before 22.15, a signal that arrived just after the command was started ended only the launcher.
 - `maina review --base` now accepts `a..b` and `a...b` ranges by verifying both endpoints and requiring a shared merge-base for three-dot ranges.
 - Drop unconditional default praise in `maina review`, scan added lines for hardcoded secrets and SQL string interpolation, and report `INCOMPLETE` instead of `READY` when neither an AI model nor security scanner ran (fixes #713).
 - `maina review` now stops with an error and exit code 3 when its base doesn't exist.
