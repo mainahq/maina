@@ -1,5 +1,5 @@
 {
-	"link": "https://github.com/mainahq/maina/tree/v1/main/docs/dogfood",
+	"link": "https://github.com/mainahq/maina/actions/runs/52343765544",
 	"weeks": [
 		{
 			"week": "2026-39",
@@ -13,6 +13,13 @@
 			"onV1Runtime": true,
 			"openP0": 0,
 			"decisions": 30,
+			"p0Issues": []
+		},
+		{
+			"week": "2026-52",
+			"onV1Runtime": false,
+			"openP0": 0,
+			"decisions": 0,
 			"p0Issues": []
 		}
 	],
