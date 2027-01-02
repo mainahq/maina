@@ -3,7 +3,7 @@
 	"description": "Every field a device sends over Maina Link, per data class (FR-PRIV-1, FR-PRIV-3). Generated from src/link/protocol/**; do not edit. `maina cloud privacy` prints the org's class from this file; a device learns its org's class at enrolment (EnrolCompleteResult.dataClass, asked for with EnrolComplete.accepts).",
 	"dataClasses": {
 		"metadata": "The default. Labels, numbers, ids and salted hashes only: no names, paths, commands, diffs or code.",
-		"names": "Metadata plus repo and branch names, so the board shows them (org setting).",
+		"names": "Metadata plus repo and branch names, so the board shows them, and MCP server names in the inventory (org setting).",
 		"rich": "Names plus command text, paths and diffs where an event type has them (Enterprise). The cloud envelope-encrypts them per org."
 	},
 	"salts": {
@@ -189,6 +189,11 @@
 						"required": true
 					},
 					{
+						"field": "data.askId",
+						"kind": "id",
+						"required": false
+					},
+					{
 						"field": "data.actionClass",
 						"kind": "label",
 						"required": true
@@ -202,6 +207,31 @@
 						"field": "data.expiresAt",
 						"kind": "timestamp",
 						"required": true
+					},
+					{
+						"field": "data.decisionId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.confidenceBp",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.receiptId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.required",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.unattended",
+						"kind": "boolean",
+						"required": false
 					}
 				]
 			},
@@ -325,6 +355,11 @@
 						"required": false
 					},
 					{
+						"field": "data.askId",
+						"kind": "id",
+						"required": false
+					},
+					{
 						"field": "data.actionClass",
 						"kind": "label",
 						"required": true
@@ -338,6 +373,31 @@
 						"field": "data.expiresAt",
 						"kind": "timestamp",
 						"required": true
+					},
+					{
+						"field": "data.decisionId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.confidenceBp",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.receiptId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.required",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.unattended",
+						"kind": "boolean",
+						"required": false
 					}
 				],
 				"approval.resolved": [
@@ -372,6 +432,16 @@
 						"required": false
 					},
 					{
+						"field": "data.askId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.decisionId",
+						"kind": "id",
+						"required": false
+					},
+					{
 						"field": "data.resolution",
 						"kind": "enum",
 						"required": true
@@ -380,6 +450,26 @@
 						"field": "data.latencyMs",
 						"kind": "integer",
 						"required": true
+					},
+					{
+						"field": "data.approvers",
+						"kind": "array",
+						"required": false
+					},
+					{
+						"field": "data.breakGlassId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.reason",
+						"kind": "label",
+						"required": false
+					},
+					{
+						"field": "data.via",
+						"kind": "enum",
+						"required": false
 					}
 				],
 				"run.started": [
@@ -431,6 +521,11 @@
 					{
 						"field": "data.branchHash",
 						"kind": "link-salted-hash",
+						"required": false
+					},
+					{
+						"field": "data.source",
+						"kind": "enum",
 						"required": false
 					}
 				],
@@ -712,6 +807,36 @@
 						"field": "data.policyHash",
 						"kind": "hash",
 						"required": false
+					},
+					{
+						"field": "data.hooksEnabled",
+						"kind": "boolean",
+						"required": false
+					},
+					{
+						"field": "data.gate",
+						"kind": "enum",
+						"required": false
+					},
+					{
+						"field": "data.sandbox",
+						"kind": "enum",
+						"required": false
+					},
+					{
+						"field": "data.mcpServerHashes",
+						"kind": "array",
+						"required": false
+					},
+					{
+						"field": "data.sessionsDay",
+						"kind": "token",
+						"required": false
+					},
+					{
+						"field": "data.sessionsDetected",
+						"kind": "integer",
+						"required": false
 					}
 				],
 				"override": [
@@ -742,6 +867,11 @@
 					},
 					{
 						"field": "runId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.decisionId",
 						"kind": "id",
 						"required": false
 					},
@@ -935,6 +1065,11 @@
 						"required": true
 					},
 					{
+						"field": "data.askId",
+						"kind": "id",
+						"required": false
+					},
+					{
 						"field": "data.actionClass",
 						"kind": "label",
 						"required": true
@@ -948,6 +1083,31 @@
 						"field": "data.expiresAt",
 						"kind": "timestamp",
 						"required": true
+					},
+					{
+						"field": "data.decisionId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.confidenceBp",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.receiptId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.required",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.unattended",
+						"kind": "boolean",
+						"required": false
 					},
 					{
 						"field": "data.repoName",
@@ -1091,6 +1251,11 @@
 						"required": false
 					},
 					{
+						"field": "data.askId",
+						"kind": "id",
+						"required": false
+					},
+					{
 						"field": "data.actionClass",
 						"kind": "label",
 						"required": true
@@ -1104,6 +1269,31 @@
 						"field": "data.expiresAt",
 						"kind": "timestamp",
 						"required": true
+					},
+					{
+						"field": "data.decisionId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.confidenceBp",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.receiptId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.required",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.unattended",
+						"kind": "boolean",
+						"required": false
 					},
 					{
 						"field": "data.repoName",
@@ -1148,6 +1338,16 @@
 						"required": false
 					},
 					{
+						"field": "data.askId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.decisionId",
+						"kind": "id",
+						"required": false
+					},
+					{
 						"field": "data.resolution",
 						"kind": "enum",
 						"required": true
@@ -1156,6 +1356,26 @@
 						"field": "data.latencyMs",
 						"kind": "integer",
 						"required": true
+					},
+					{
+						"field": "data.approvers",
+						"kind": "array",
+						"required": false
+					},
+					{
+						"field": "data.breakGlassId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.reason",
+						"kind": "label",
+						"required": false
+					},
+					{
+						"field": "data.via",
+						"kind": "enum",
+						"required": false
 					}
 				],
 				"run.started": [
@@ -1207,6 +1427,11 @@
 					{
 						"field": "data.branchHash",
 						"kind": "link-salted-hash",
+						"required": false
+					},
+					{
+						"field": "data.source",
+						"kind": "enum",
 						"required": false
 					},
 					{
@@ -1508,6 +1733,41 @@
 						"field": "data.policyHash",
 						"kind": "hash",
 						"required": false
+					},
+					{
+						"field": "data.hooksEnabled",
+						"kind": "boolean",
+						"required": false
+					},
+					{
+						"field": "data.gate",
+						"kind": "enum",
+						"required": false
+					},
+					{
+						"field": "data.sandbox",
+						"kind": "enum",
+						"required": false
+					},
+					{
+						"field": "data.mcpServerHashes",
+						"kind": "array",
+						"required": false
+					},
+					{
+						"field": "data.sessionsDay",
+						"kind": "token",
+						"required": false
+					},
+					{
+						"field": "data.sessionsDetected",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.mcpServerNames",
+						"kind": "array",
+						"required": false
 					}
 				],
 				"override": [
@@ -1538,6 +1798,11 @@
 					},
 					{
 						"field": "runId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.decisionId",
 						"kind": "id",
 						"required": false
 					},
@@ -1741,6 +2006,11 @@
 						"required": true
 					},
 					{
+						"field": "data.askId",
+						"kind": "id",
+						"required": false
+					},
+					{
 						"field": "data.actionClass",
 						"kind": "label",
 						"required": true
@@ -1754,6 +2024,31 @@
 						"field": "data.expiresAt",
 						"kind": "timestamp",
 						"required": true
+					},
+					{
+						"field": "data.decisionId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.confidenceBp",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.receiptId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.required",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.unattended",
+						"kind": "boolean",
+						"required": false
 					},
 					{
 						"field": "data.repoName",
@@ -1922,6 +2217,11 @@
 						"required": false
 					},
 					{
+						"field": "data.askId",
+						"kind": "id",
+						"required": false
+					},
+					{
 						"field": "data.actionClass",
 						"kind": "label",
 						"required": true
@@ -1935,6 +2235,31 @@
 						"field": "data.expiresAt",
 						"kind": "timestamp",
 						"required": true
+					},
+					{
+						"field": "data.decisionId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.confidenceBp",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.receiptId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.required",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.unattended",
+						"kind": "boolean",
+						"required": false
 					},
 					{
 						"field": "data.repoName",
@@ -1994,6 +2319,16 @@
 						"required": false
 					},
 					{
+						"field": "data.askId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.decisionId",
+						"kind": "id",
+						"required": false
+					},
+					{
 						"field": "data.resolution",
 						"kind": "enum",
 						"required": true
@@ -2002,6 +2337,26 @@
 						"field": "data.latencyMs",
 						"kind": "integer",
 						"required": true
+					},
+					{
+						"field": "data.approvers",
+						"kind": "array",
+						"required": false
+					},
+					{
+						"field": "data.breakGlassId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.reason",
+						"kind": "label",
+						"required": false
+					},
+					{
+						"field": "data.via",
+						"kind": "enum",
+						"required": false
 					}
 				],
 				"run.started": [
@@ -2053,6 +2408,11 @@
 					{
 						"field": "data.branchHash",
 						"kind": "link-salted-hash",
+						"required": false
+					},
+					{
+						"field": "data.source",
+						"kind": "enum",
 						"required": false
 					},
 					{
@@ -2369,6 +2729,41 @@
 						"field": "data.policyHash",
 						"kind": "hash",
 						"required": false
+					},
+					{
+						"field": "data.hooksEnabled",
+						"kind": "boolean",
+						"required": false
+					},
+					{
+						"field": "data.gate",
+						"kind": "enum",
+						"required": false
+					},
+					{
+						"field": "data.sandbox",
+						"kind": "enum",
+						"required": false
+					},
+					{
+						"field": "data.mcpServerHashes",
+						"kind": "array",
+						"required": false
+					},
+					{
+						"field": "data.sessionsDay",
+						"kind": "token",
+						"required": false
+					},
+					{
+						"field": "data.sessionsDetected",
+						"kind": "integer",
+						"required": false
+					},
+					{
+						"field": "data.mcpServerNames",
+						"kind": "array",
+						"required": false
 					}
 				],
 				"override": [
@@ -2399,6 +2794,11 @@
 					},
 					{
 						"field": "runId",
+						"kind": "id",
+						"required": false
+					},
+					{
+						"field": "data.decisionId",
 						"kind": "id",
 						"required": false
 					},

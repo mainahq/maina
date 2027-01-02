@@ -372,8 +372,13 @@ describe("awaitRemoteApproval", () => {
 			actionClass: "git.push.protected",
 			policyHash: POLICY_HASH,
 			expiresAt: new Date(NOW + LONG.timeoutMs).toISOString(),
+			askId: "ask_1",
 		});
-		expect(resolved?.data).toMatchObject({ resolution: "approved" });
+		// The pair is matched by the ask both of them name.
+		expect(resolved?.data).toMatchObject({
+			resolution: "approved",
+			askId: "ask_1",
+		});
 		// Both are the pinned schema's metadata events.
 		for (const e of events) {
 			const checked = parseWire("event", {

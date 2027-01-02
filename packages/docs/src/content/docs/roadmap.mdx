@@ -100,6 +100,7 @@ What is released, and what the next release brings. The next release is read fro
 
 ### Fixes
 
+- On a machine enrolled in Maina Cloud, `approval.requested` and `approval.resolved` events name the ask they are about, so an answer can be matched to its request, and a run says whether it came from a plugin, `maina run` or CI. _(@mainahq/cli)_
 - On Windows, the Cursor hooks find the repository again. _(@mainahq/cli)_
 - `DECISION_BACKENDS` (`rules`, `heuristic`, `system1`) is exported from the policy schema, so the docs checks read the backend list from the code instead of repeating it. _(@mainahq/core)_
 - The standalone `maina` runtime can now load the engines the local `system1` model will run on, still as one `bun build --compile` file. _(@mainahq/cli)_
@@ -170,6 +171,7 @@ What is released, and what the next release brings. The next release is read fro
 - Re-point workspace package symlinks inside temporary staged `node_modules` to the staged workspace copy instead of the working tree. _(@mainahq/cli)_
 - Add golden fixtures that pin the current output of every heuristic decision site (plan checklist, cross-artifact analyzer, spec quality, two-stage review, external-review categorisation, false-positive preferences, slop detector, AI output validation, wiki consult, relevance scoring, model tiers). _(@mainahq/core)_
 - An enrolled device reports each installed agent once a day even when nothing changed, so an agent that is still there can be told from one that was removed. _(@mainahq/cli)_
+- Make policy sync more robust. _(@mainahq/cli)_
 - Export the gate verdict catalog (`VERDICTS`, `Verdict`) from the package root, so the resident runtime (#297) validates `allow | ask | deny` against the same list as the policy schema instead of redefining it. _(@mainahq/core)_
 - MCP error isolation and real version (FR-MCP-5): a tool whose capability throws (or rejects) now answers with a structured `{ data: null, error: { kind: "failed", message }, meta }` result instead of an unstructured SDK error, and the server keeps serving the next call. _(@mainahq/mcp)_
 - The runtime can now serve the local `system1` model. _(@mainahq/cli, @mainahq/core)_

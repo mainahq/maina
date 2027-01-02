@@ -84,6 +84,13 @@
 				"expiresAt"
 			],
 			"properties": {
+				"askId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+					"examples": [
+						"id_0001"
+					]
+				},
 				"actionClass": {
 					"type": "string",
 					"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
@@ -104,6 +111,33 @@
 					"examples": [
 						"2026-09-01T10:00:00.000Z"
 					]
+				},
+				"decisionId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+					"examples": [
+						"id_0001"
+					]
+				},
+				"confidenceBp": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 10000
+				},
+				"receiptId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+					"examples": [
+						"id_0001"
+					]
+				},
+				"required": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 2
+				},
+				"unattended": {
+					"type": "boolean"
 				}
 			}
 		},
@@ -116,6 +150,13 @@
 				"expiresAt"
 			],
 			"properties": {
+				"askId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+					"examples": [
+						"id_0001"
+					]
+				},
 				"actionClass": {
 					"type": "string",
 					"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
@@ -136,6 +177,33 @@
 					"examples": [
 						"2026-09-01T10:00:00.000Z"
 					]
+				},
+				"decisionId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+					"examples": [
+						"id_0001"
+					]
+				},
+				"confidenceBp": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 10000
+				},
+				"receiptId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+					"examples": [
+						"id_0001"
+					]
+				},
+				"required": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 2
+				},
+				"unattended": {
+					"type": "boolean"
 				},
 				"repoName": {
 					"type": "string",
@@ -164,6 +232,13 @@
 				"expiresAt"
 			],
 			"properties": {
+				"askId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+					"examples": [
+						"id_0001"
+					]
+				},
 				"actionClass": {
 					"type": "string",
 					"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
@@ -184,6 +259,33 @@
 					"examples": [
 						"2026-09-01T10:00:00.000Z"
 					]
+				},
+				"decisionId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+					"examples": [
+						"id_0001"
+					]
+				},
+				"confidenceBp": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 10000
+				},
+				"receiptId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+					"examples": [
+						"id_0001"
+					]
+				},
+				"required": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 2
+				},
+				"unattended": {
+					"type": "boolean"
 				},
 				"repoName": {
 					"type": "string",
