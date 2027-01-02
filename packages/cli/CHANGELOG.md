@@ -1,5 +1,40 @@
 # @mainahq/cli
 
+## 2.0.0-next.2
+
+### Minor Changes
+
+- fa906ed: Maina now asks first, by default, before it lets an agent install packages (`deps.install`), start a container (`container.run`), change permissions on a whole tree or for everyone (`fs.permissions`), stop a process (`process.stop`) or edit what CI runs (`ci.write`). Installs that only follow the lockfile, such as `npm ci` and `bun install --frozen-lockfile`, stay allowed. Each is its own action class, so a policy can set any of them back to `allow`. An unattended run has nobody to ask, so there they are denied unless the policy allows them.
+- 74df0ff: On a machine enrolled in Maina Cloud, an exception your org approved now counts. Until it ends, its action class takes the exception's verdict instead of the org's stricter one, offline too, and in the middle of a `maina run`. It never goes past your own prompt for something that can't be undone, and it never undoes what your policy or the repository's tightened.
+
+  - `maina doctor` lists the exceptions in force and when each ends. It also names the allow rules that no longer allow anything because the org asks about that action or denies it.
+  - The machine's inventory says which version of the org's policy it applies.
+  - A user or repository policy that spells out an irreversible class the org sets more strictly, such as `deploy: ask` under an org `deny`, no longer makes the whole policy invalid. The org's value wins and `maina doctor` says so, as for every other class.
+
+- b3b71b6: maina's gate now works inside OpenCode. `maina setup` finds OpenCode 1 or 2 and adds a plugin to your OpenCode config that sends every shell command, file edit, fetch and MCP call to the gate before it runs. A deny stops the tool. An ask is a question in OpenCode 2; OpenCode 1 cannot ask, so there it blocks and names the command that allows the action. `maina doctor` reports whether the gate is in place and lists the plugins a repository ships of its own. An agent can no longer change OpenCode's config or plugins without an override, as with the other hosts' hook configs.
+
+### Patch Changes
+
+- 0fcf34c: On a machine enrolled in Maina Cloud, `approval.requested` and `approval.resolved` events name the ask they are about, so an answer can be matched to its request, and a run says whether it came from a plugin, `maina run` or CI. Takes the current Link v1 schemas.
+- b3b71b6: Emptying a git hook with a file write is now blocked like deleting it. Before, in Claude Code and Cursor, the gate didn't see that the new content was empty, so it only asked.
+- 3fd3069: When a line of the queue for Maina Cloud is damaged on disk, the queue now records which event was lost and why, next to its other gaps. Before, the event disappeared without a local trace, and only the cloud saw that a number was missing.
+- 3014995: On an enrolled machine, the inventory now counts Maina's hooks as installed for Codex and Cursor when they came with the Maina plugin, not only when they are in the user's own config.
+- 1b9550f: On an enrolled machine, `maina decide` and the MCP server now follow the org's managed policy, as the gate and `maina run` already did. The gate also stops trusting a held policy as soon as the device is enrolled somewhere else.
+- 07cbe0f: When one Maina runtime cleans up after a crashed one, it can no longer remove the socket of a runtime that starts at that very moment.
+- b948500: On an enrolled machine, a `maina run` whose first review fails now shows on the org's run board as waiting for a decision, and the terminal counts down while it waits.
+- 02dcbe6: On a machine enrolled in Maina Cloud, `maina run` exits as soon as its run is over. Before, it could stay for up to 10 seconds, waiting for an answer from the run board that nobody needed any more.
+- 7a3fe94: An enrolled device reports each installed agent once a day even when nothing changed, so an agent that is still there can be told from one that was removed.
+- 3592f86: Make policy sync more robust.
+- Updated dependencies [fa906ed]
+- Updated dependencies [74df0ff]
+- Updated dependencies [402d5eb]
+- Updated dependencies [402d5eb]
+- Updated dependencies [d7022e2]
+- Updated dependencies [b3b71b6]
+  - @mainahq/core@2.0.0-next.2
+  - @mainahq/mcp@2.0.0-next.2
+  - @mainahq/skills@2.0.0-next.2
+
 ## 2.0.0-next.1
 
 ### Patch Changes

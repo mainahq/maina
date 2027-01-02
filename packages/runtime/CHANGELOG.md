@@ -1,5 +1,30 @@
 # @mainahq/runtime
 
+## 0.0.1-next.2
+
+### Patch Changes
+
+- Updated dependencies [0fcf34c]
+- Updated dependencies [fa906ed]
+- Updated dependencies [b3b71b6]
+- Updated dependencies [74df0ff]
+- Updated dependencies [402d5eb]
+- Updated dependencies [3fd3069]
+- Updated dependencies [3014995]
+- Updated dependencies [1b9550f]
+- Updated dependencies [07cbe0f]
+- Updated dependencies [b948500]
+- Updated dependencies [02dcbe6]
+- Updated dependencies [402d5eb]
+- Updated dependencies [d7022e2]
+- Updated dependencies [7a3fe94]
+- Updated dependencies [b3b71b6]
+- Updated dependencies [3592f86]
+  - @mainahq/cli@2.0.0-next.2
+  - @mainahq/core@2.0.0-next.2
+  - @mainahq/harness@0.0.1-next.2
+  - @mainahq/mcp@2.0.0-next.2
+
 ## 0.0.1-next.1
 
 ### Patch Changes

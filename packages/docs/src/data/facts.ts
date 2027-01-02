@@ -3,13 +3,13 @@
 
 /** Versions, counts and names the docs state, taken from the code. */
 export const facts = {
-	version: "2.0.0-next.1",
+	version: "2.0.0-next.2",
 	licence: "Apache-2.0",
 	packages: {
-		"@mainahq/cli": "2.0.0-next.1",
-		"@mainahq/core": "2.0.0-next.1",
-		"@mainahq/mcp": "2.0.0-next.1",
-		"@mainahq/skills": "2.0.0-next.1",
+		"@mainahq/cli": "2.0.0-next.2",
+		"@mainahq/core": "2.0.0-next.2",
+		"@mainahq/mcp": "2.0.0-next.2",
+		"@mainahq/skills": "2.0.0-next.2",
 	},
 	commands: {
 		count: 29,

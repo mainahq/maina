@@ -1,6 +1,6 @@
 {
   "name": "@mainahq/skills",
-  "version": "2.0.0-next.1",
+  "version": "2.0.0-next.2",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Maina Agent Skills: the gate, verify, spec, triage and graph flows for any AI coding agent that reads Agent Skills",

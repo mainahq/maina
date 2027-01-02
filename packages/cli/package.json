@@ -1,6 +1,6 @@
 {
   "name": "@mainahq/cli",
-  "version": "2.0.0-next.1",
+  "version": "2.0.0-next.2",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Maina CLI — verification-first developer OS command-line interface",
@@ -30,9 +30,9 @@
   "dependencies": {
     "@clack/prompts": "^1.2.0",
     "@iarna/toml": "^2.2.5",
-    "@mainahq/core": "2.0.0-next.1",
-    "@mainahq/mcp": "2.0.0-next.1",
-    "@mainahq/skills": "2.0.0-next.1",
+    "@mainahq/core": "2.0.0-next.2",
+    "@mainahq/mcp": "2.0.0-next.2",
+    "@mainahq/skills": "2.0.0-next.2",
     "commander": "^14.0.3"
   },
   "devDependencies": {

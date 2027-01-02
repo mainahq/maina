@@ -1,5 +1,24 @@
 # @mainahq/core
 
+## 2.0.0-next.2
+
+### Minor Changes
+
+- fa906ed: Maina now asks first, by default, before it lets an agent install packages (`deps.install`), start a container (`container.run`), change permissions on a whole tree or for everyone (`fs.permissions`), stop a process (`process.stop`) or edit what CI runs (`ci.write`). Installs that only follow the lockfile, such as `npm ci` and `bun install --frozen-lockfile`, stay allowed. Each is its own action class, so a policy can set any of them back to `allow`. An unattended run has nobody to ask, so there they are denied unless the policy allows them.
+- 74df0ff: On a machine enrolled in Maina Cloud, an exception your org approved now counts. Until it ends, its action class takes the exception's verdict instead of the org's stricter one, offline too, and in the middle of a `maina run`. It never goes past your own prompt for something that can't be undone, and it never undoes what your policy or the repository's tightened.
+
+  - `maina doctor` lists the exceptions in force and when each ends. It also names the allow rules that no longer allow anything because the org asks about that action or denies it.
+  - The machine's inventory says which version of the org's policy it applies.
+  - A user or repository policy that spells out an irreversible class the org sets more strictly, such as `deploy: ask` under an org `deny`, no longer makes the whole policy invalid. The org's value wins and `maina doctor` says so, as for every other class.
+
+- b3b71b6: maina's gate now works inside OpenCode. `maina setup` finds OpenCode 1 or 2 and adds a plugin to your OpenCode config that sends every shell command, file edit, fetch and MCP call to the gate before it runs. A deny stops the tool. An ask is a question in OpenCode 2; OpenCode 1 cannot ask, so there it blocks and names the command that allows the action. `maina doctor` reports whether the gate is in place and lists the plugins a repository ships of its own. An agent can no longer change OpenCode's config or plugins without an override, as with the other hosts' hook configs.
+
+### Patch Changes
+
+- 402d5eb: The weekly digest's gate-log parser reads the dogfood hook's `toolUseId` and `sessionId` fields, and skips the hook's new outcome records (`kind: "ran"`, written when a gated tool ran or ran and failed, and `kind: "denied"`, written when the auto-mode classifier denied it) instead of counting them as malformed. Verdict counts are unchanged.
+- 402d5eb: Opt-in outcome sharing now splits a share into requests of at most 100 outcomes and 64 KiB, the cloud's per-request caps, so a large share is no longer refused whole. `sent` sums the outcomes each accepted request took; the first failed request stops the share, and the error says how many were already sent (`payload_too_large` for a 413, `rate_limited` for a 429).
+- d7022e2: The code graph stays fast after an edit to a file that thousands of others import. Only the files that use a symbol the edit changed are resolved again; before, every importer was, which took 32 seconds on 8,000 Python files and now takes about 0.1. The first index is quicker too. An existing graph is rebuilt once, from the parses it already holds.
+
 ## 2.0.0-next.1
 
 ### Minor Changes

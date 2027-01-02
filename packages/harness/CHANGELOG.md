@@ -1,5 +1,17 @@
 # @mainahq/harness
 
+## 0.0.1-next.2
+
+### Patch Changes
+
+- Updated dependencies [fa906ed]
+- Updated dependencies [74df0ff]
+- Updated dependencies [402d5eb]
+- Updated dependencies [402d5eb]
+- Updated dependencies [d7022e2]
+- Updated dependencies [b3b71b6]
+  - @mainahq/core@2.0.0-next.2
+
 ## 0.0.1-next.1
 
 ### Patch Changes
