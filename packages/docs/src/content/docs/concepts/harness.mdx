@@ -9,7 +9,7 @@ maina can sit next to a coding agent in three ways. They share the [policy](/con
 
 | | Plugin | `maina acp` | `maina run` |
 |---|---|---|---|
-| Who starts the agent | Your host (Claude Code, Cursor, Codex) | Your editor, through maina | maina |
+| Who starts the agent | Your host (Claude Code, Cursor, Codex, OpenCode) | Your editor, through maina | maina |
 | Gate | At the host's hooks | On every permission request | On every permission request |
 | OS sandbox | No | No | Yes |
 | Own worktree | No: works in your checkout | No: works in your checkout | Yes |
@@ -19,9 +19,9 @@ maina can sit next to a coding agent in three ways. They share the [policy](/con
 
 ## Plugins get hooks, not the sandbox
 
-The Claude Code, Cursor and Codex plugins ([Install](/install/)) register maina on the host's lifecycle hooks. Before a tool runs, and when the host is about to ask you for a permission, the gate decides `allow`, `ask` or `deny`. When the session stops, maina checks what it changed. The [hook events reference](/reference/hooks/) lists each host's hooks.
+The Claude Code, Cursor and Codex plugins ([Install](/install/)) register maina on the host's lifecycle hooks. Before a tool runs, and when the host is about to ask you for a permission, the gate decides `allow`, `ask` or `deny`. When the session stops, maina checks what it changed. In [OpenCode](/opencode/), `maina setup` adds a plugin that runs the gate only. The [hook events reference](/reference/hooks/) lists each host's hooks.
 
-The host still runs its own tools, in your checkout, with your permissions. maina sees an action only where the host fires a hook for it, and there is no operating-system floor underneath: nothing stops a process the agent started from doing what the gate never saw. When the maina runtime cannot answer, the plugin's launcher gives the fail-closed answer itself. A hook that crashes or times out is up to the host: Cursor blocks the action, because maina sets `failClosed` on its permission hooks; Claude Code and Codex fail open and let it through, since neither has a fail-closed setting. The Codex plugin's rules file still forbids `maina allow` in that case.
+The host still runs its own tools, in your checkout, with your permissions. maina sees an action only where the host fires a hook for it, and there is no operating-system floor underneath: nothing stops a process the agent started from doing what the gate never saw. When the maina runtime cannot answer, the plugin's launcher gives the fail-closed answer itself. A hook that crashes or times out is up to the host: Cursor blocks the action, because maina sets `failClosed` on its permission hooks; Claude Code and Codex fail open and let it through, because Codex has no fail-closed setting and maina does not set Claude Code's (`onFailure`). In OpenCode, maina's own plugin asks or blocks. The Codex plugin's rules file still forbids `maina allow` in that case.
 
 To put an agent inside the sandbox, drive it with `maina run`.
 
