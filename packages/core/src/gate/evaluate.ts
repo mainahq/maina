@@ -333,7 +333,10 @@ function isIrreversible(id: string, policy: Policy): boolean {
  * the built-in defaults or the policy say so, so a layer cannot dodge this
  * by flipping `irreversible` off.
  */
-function trustPolicy(policy: Policy, confirmed: readonly string[]): Narrowed {
+export function trustPolicy(
+	policy: Policy,
+	confirmed: readonly string[],
+): Narrowed {
 	const confirmedSet = new Set(confirmed);
 	// No layer and no confirmation stands behind loosening a locked class.
 	const trusted = new Set(

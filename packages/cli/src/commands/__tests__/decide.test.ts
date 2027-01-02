@@ -124,6 +124,7 @@ describe("decideAction", () => {
 			keyId: "key_policy_1",
 			issuedAt: "2026-09-28T08:00:00.000Z",
 			budgetDirectives: [],
+			exceptions: [],
 		});
 		writePolicy(home, classPolicy("deps.install", "allow"));
 		const install = {

@@ -66,6 +66,7 @@ describe("systemRuntime works from an explicit root, not the process cwd", () =>
 			keyId: "key_policy_1",
 			issuedAt: "2026-09-28T08:00:00.000Z",
 			budgetDirectives: [],
+			exceptions: [],
 		});
 		const answer = async (options: { managed?: () => typeof layer }) => {
 			const client = await connect(

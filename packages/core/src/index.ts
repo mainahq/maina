@@ -617,6 +617,7 @@ export {
 	type GateResult as GateEvaluation,
 	gateModelInputs,
 	gateShadowRequests,
+	trustPolicy,
 } from "./gate/evaluate";
 export type {
 	FileReadAction,
@@ -638,6 +639,7 @@ export {
 	formatGateMessage,
 	type GateApprovalNote,
 } from "./gate/messages";
+export { outrankedAllowRules } from "./gate/outranked";
 export {
 	findGateSubject,
 	type GateSubject,
@@ -812,7 +814,13 @@ export {
 	IRREVERSIBLE_ACTION_CLASSES,
 	UNATTENDED_DENIED_ACTION_CLASSES,
 } from "./policy/defaults";
-export { loadPolicy, readUserPolicy, userPolicyFile } from "./policy/load";
+export { activeExceptions } from "./policy/exceptions";
+export {
+	endExceptions,
+	loadPolicy,
+	readUserPolicy,
+	userPolicyFile,
+} from "./policy/load";
 export {
 	activeBudgetDirectives,
 	type ManagedLayer,
@@ -821,8 +829,10 @@ export {
 } from "./policy/managed";
 export {
 	type ActionClassPolicy,
+	type AppliedException,
 	type FloorOverride,
 	type ManagedBudgetDirective,
+	type ManagedException,
 	type ManagedPolicyInfo,
 	type ManagedSignature,
 	type Policy,

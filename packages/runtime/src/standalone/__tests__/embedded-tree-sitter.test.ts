@@ -39,7 +39,14 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
-	if (dir !== "") rmSync(dir, { recursive: true, force: true });
+	if (dir === "") return;
+	// Windows can hold the probe's file for a moment after it exits (EBUSY).
+	rmSync(dir, {
+		recursive: true,
+		force: true,
+		maxRetries: 5,
+		retryDelay: 200,
+	});
 });
 
 type ProbeResult = Readonly<{

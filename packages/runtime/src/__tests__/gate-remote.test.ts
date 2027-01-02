@@ -53,6 +53,7 @@ const MANAGED: Policy = {
 		keyId: "key_policy_1",
 		issuedAt: "2026-09-28T08:00:00.000Z",
 		budgetDirectives: [],
+		exceptions: [],
 		askFloor: [],
 		overridden: [],
 	},

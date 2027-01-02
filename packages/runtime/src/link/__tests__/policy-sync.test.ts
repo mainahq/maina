@@ -469,6 +469,27 @@ describe("createPolicySync", () => {
 		expect(layerOf(ports)?.version).toBe(4);
 	});
 
+	test("a held file that cannot be read stays until a good bundle arrives", async () => {
+		const { cloud, ports } = await setup();
+		const sync = createPolicySync(ports);
+		cloud.state.policy = cloud.policyBundle(3, TIGHT);
+		await sync.tick();
+		const path = join(dir, "link", "policy", "bundle.json");
+		for (const text of ["not json", '{"v":2}', '{"v":1,"held":{}}']) {
+			writeFileSync(path, text);
+			cloud.state.policy = cloud.policyBundle(4, TIGHT, { signed: false });
+			await sync.tick();
+			expect(sync.status().lastError).toEqual({ kind: "unsigned" });
+			expect(readFileSync(path, "utf8")).toBe(text);
+			expect(readManagedLayer(ports).ok).toBe(false);
+		}
+
+		cloud.state.policy = cloud.policyBundle(5, TIGHT);
+		await sync.tick();
+		expect(sync.status().lastError).toBeNull();
+		expect(layerOf(ports)?.version).toBe(5);
+	});
+
 	test("logging out removes the managed layer (back to v1)", async () => {
 		const { cloud, ports } = await setup();
 		cloud.state.policy = cloud.policyBundle(3, TIGHT);
@@ -494,5 +515,40 @@ describe("createPolicySync", () => {
 		expect(layerOf(ports)?.budgetDirectives).toEqual([directive]);
 		const tomorrow = { ...ports, clock: () => new Date(NOW + 86_400_000) };
 		expect(layerOf(tomorrow)?.budgetDirectives).toEqual([]);
+	});
+
+	test("an approved exception reaches the layer until it ends, offline too", async () => {
+		const { cloud, ports } = await setup();
+		const exception = {
+			id: "exc_1",
+			actionClass: "deploy",
+			scopeKind: "member",
+			scopeId: "mem_1",
+			verdict: "ask",
+			expiresAt: new Date(NOW + 60_000).toISOString(),
+		} as const;
+		const forOneRepo = {
+			...exception,
+			id: "exc_2",
+			scopeKind: "repo",
+			scopeId: "acme/api",
+		};
+		cloud.state.policy = cloud.policyBundle(3, TIGHT, {
+			exceptions: [exception, forOneRepo],
+		});
+		await createPolicySync(ports).tick();
+		cloud.state.offline = true;
+		let now = NOW;
+		const clock = () => new Date(now);
+		const gateReads = managedLayerReader({ ...ports, clock });
+		const held = () => {
+			const layer = gateReads();
+			return layer.ok ? layer.value?.exceptions : layer;
+		};
+		expect(layerOf(ports)?.exceptions).toEqual([exception]);
+		expect(held()).toEqual([exception]);
+		now = NOW + 60_000;
+		expect(layerOf({ ...ports, clock })?.exceptions).toEqual([]);
+		expect(held()).toEqual([]);
 	});
 });
