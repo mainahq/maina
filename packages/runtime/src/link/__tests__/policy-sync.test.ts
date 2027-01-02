@@ -469,6 +469,27 @@ describe("createPolicySync", () => {
 		expect(layerOf(ports)?.version).toBe(4);
 	});
 
+	test("a held file that cannot be read stays until a good bundle arrives", async () => {
+		const { cloud, ports } = await setup();
+		const sync = createPolicySync(ports);
+		cloud.state.policy = cloud.policyBundle(3, TIGHT);
+		await sync.tick();
+		const path = join(dir, "link", "policy", "bundle.json");
+		for (const text of ["not json", '{"v":2}', '{"v":1,"held":{}}']) {
+			writeFileSync(path, text);
+			cloud.state.policy = cloud.policyBundle(4, TIGHT, { signed: false });
+			await sync.tick();
+			expect(sync.status().lastError).toEqual({ kind: "unsigned" });
+			expect(readFileSync(path, "utf8")).toBe(text);
+			expect(readManagedLayer(ports).ok).toBe(false);
+		}
+
+		cloud.state.policy = cloud.policyBundle(5, TIGHT);
+		await sync.tick();
+		expect(sync.status().lastError).toBeNull();
+		expect(layerOf(ports)?.version).toBe(5);
+	});
+
 	test("logging out removes the managed layer (back to v1)", async () => {
 		const { cloud, ports } = await setup();
 		cloud.state.policy = cloud.policyBundle(3, TIGHT);
