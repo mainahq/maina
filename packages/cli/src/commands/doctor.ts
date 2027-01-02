@@ -10,6 +10,8 @@ import { homedir, platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { confirm, intro, log, outro, spinner } from "@clack/prompts";
 import type {
+	ActionClassPolicy,
+	AppliedException,
 	CacheStats,
 	ConfigError,
 	DetectedTool,
@@ -25,9 +27,12 @@ import {
 	isHostMode,
 	loadConfigModule,
 	loadPolicy,
+	loadShellParser,
 	openFeedbackStore,
+	outrankedAllowRules,
 	readUserPolicy,
 	systemProcess,
+	trustPolicy,
 	VERSION,
 } from "@mainahq/core";
 import { nodeLinkCrypto } from "@mainahq/runtime/src/link/keys";
@@ -556,9 +561,13 @@ type ManagedPolicyReport = Readonly<{
 	keyId: string | null;
 	/** One line: version and signature state. */
 	summary: string;
+	/** What is worth knowing and needs nothing done. */
+	notes: readonly string[];
 	warnings: readonly string[];
 	/** User or repo settings that tried to loosen a managed rule. */
 	overridden: readonly FloorOverride[];
+	/** The approved exceptions in force, each until its `expiresAt`. */
+	exceptions: readonly AppliedException[];
 }>;
 
 const usd = (micro: number): string => `$${(micro / 1_000_000).toFixed(2)}`;
@@ -569,6 +578,15 @@ function directiveWarning(d: ManagedBudgetDirective): string {
 			? "maina run refuses to start runs"
 			: `runs degrade to ${d.degradeTo ?? "a cheaper tier"} (not applied by this runtime yet)`;
 	return `org budget ${d.id} was reached (${d.scopeKind} ${d.scopeId}, ${usd(d.limitMicroUsd)} per ${d.period}), action ${d.action}: ${effect}`;
+}
+
+/** One line for an approved exception: its terms, and the verdict here now. */
+function describeException(
+	e: AppliedException,
+	action: ActionClassPolicy | undefined,
+): string {
+	const now = action?.verdict ?? "unset";
+	return `org exception ${e.id} (${e.actionClass}: ${e.verdict}, ends ${e.expiresAt}): ${e.actionClass} is ${now} here now${now === e.before ? "" : ` instead of ${e.before}`}`;
 }
 
 /**
@@ -592,7 +610,12 @@ export async function checkManagedPolicy(
 	};
 	const status = managedPolicyStatus(ports);
 	const summary = describeManagedPolicy(status);
-	const base = { summary, overridden: [] as readonly FloorOverride[] };
+	const base = {
+		summary,
+		overridden: [] as readonly FloorOverride[],
+		exceptions: [] as readonly AppliedException[],
+		notes: [] as readonly string[],
+	};
 	switch (status.kind) {
 		case "not_enrolled":
 			return {
@@ -660,14 +683,44 @@ export async function checkManagedPolicy(
 	if (!user.ok) {
 		warnings.push(...user.error.map((e) => `user policy: ${e.message}`));
 	}
-	const overridden = policy?.ok ? (policy.value.managed?.overridden ?? []) : [];
+	const effective = policy?.ok ? policy.value : undefined;
+	const overridden = effective?.managed?.overridden ?? [];
+	const exceptions = effective?.managed?.exceptions ?? [];
+	// As the gate reads them: an irreversible allow you don't back still asks.
+	const classes =
+		effective === undefined
+			? {}
+			: trustPolicy(effective, []).policy.action_classes;
 	warnings.push(
 		...overridden.map(
 			(o) =>
 				`${o.source} policy ${o.path}: ${String(o.attempted)} loosens the managed ${String(o.managed)}; the managed rule wins`,
 		),
 	);
+	const unmanaged = user.ok
+		? await loadPolicy({ fs: readOnlyFs }, input.root, user.value)
+		: undefined;
+	if (effective !== undefined && unmanaged?.ok) {
+		const shell = await loadShellParser();
+		const outranked = outrankedAllowRules(
+			effective,
+			unmanaged.value,
+			input.root,
+			{
+				shell: shell.ok ? shell.value : null,
+				home: input.home,
+			},
+		);
+		warnings.push(
+			...outranked.map(
+				(o) =>
+					`allow rule ${JSON.stringify(o.rule.match)} doesn't allow (${o.verdict}): ${o.reason}`,
+			),
+		);
+	}
 	return {
+		exceptions,
+		notes: exceptions.map((e) => describeException(e, classes[e.actionClass])),
 		summary,
 		status: status.signature,
 		version: status.version,
@@ -680,6 +733,7 @@ export async function checkManagedPolicy(
 function formatManagedPolicy(report: ManagedPolicyReport): string {
 	return [
 		`  managed policy  ${report.summary}`,
+		...report.notes.map((n) => `    ${n}`),
 		...report.warnings.map((w) => `  ! ${w}`),
 	].join("\n");
 }

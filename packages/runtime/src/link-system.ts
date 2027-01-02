@@ -28,6 +28,7 @@ import { createPolicySync } from "./link/policy-sync";
 import type { InventoryPorts } from "./link/producers/inventory";
 import { fileLinkStore, linkDir } from "./link/store";
 import { createUplink } from "./link/uplink";
+import { systemManagedLayer } from "./managed-system";
 import { userEndpoint } from "./registry";
 import { createRunEventClient } from "./run-events";
 
@@ -114,6 +115,7 @@ function listDir(path: string): readonly string[] {
 
 export function systemInventoryPorts(runtimeVersion: string): InventoryPorts {
 	const codexHome = processEnv.get("CODEX_HOME");
+	const managed = systemManagedLayer(homedir());
 	return {
 		agents: () => agentInventory(systemInventoryProbe),
 		readText,
@@ -121,5 +123,9 @@ export function systemInventoryPorts(runtimeVersion: string): InventoryPorts {
 		home: homedir(),
 		...(codexHome === undefined || codexHome === "" ? {} : { codexHome }),
 		runtimeVersion,
+		policy: () => {
+			const layer = managed();
+			return layer.ok ? (layer.value ?? null) : null;
+		},
 	};
 }

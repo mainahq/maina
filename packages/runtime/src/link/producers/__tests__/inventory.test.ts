@@ -38,6 +38,7 @@ function ports(
 		],
 		home: HOME,
 		runtimeVersion: "2.0.0",
+		policy: () => null,
 	};
 }
 
@@ -310,6 +311,16 @@ describe("inventoryEvents", () => {
 			},
 		]);
 		expect(events.every((e) => e.dataClass === "metadata")).toBe(true);
+	});
+
+	test("each agent's event names the org policy the machine applies, by version and hash", async () => {
+		const etag = `sha256:${"a".repeat(64)}`;
+		const facts = await collectInventory({
+			...ports([{ name: "claude", version: "2.3.1" }], {}),
+			policy: () => ({ version: 7, etag }),
+		});
+		const [event] = inventoryEvents(facts).map((input) => asWireEvent(input));
+		expect(event?.data).toMatchObject({ policyVersion: 7, policyHash: etag });
 	});
 });
 

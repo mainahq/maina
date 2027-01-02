@@ -18,11 +18,13 @@
  *   re-verifies the file against the pinned keys, so a held bundle edited on
  *   disk is an error (the gate then asks), never a silent policy.
  *
- * The bundle's exceptions (cloud Task 6.7) are not applied yet.
+ * A budget directive holds for its period and an approved exception until
+ * its time (`inForce`), from the held file, offline too.
  */
 
 import {
 	activeBudgetDirectives,
+	activeExceptions,
 	type ManagedLayer,
 	type ManagedSignature,
 	type PolicyError,
@@ -285,11 +287,28 @@ function describeStoreError(e: HeldFileError): string {
 }
 
 /**
- * The held bundle as the managed layer, for `loadPolicy`: `undefined` when
- * the device is not enrolled or holds none, so the policy is the v1 one. Its
- * budget directives are those still in force at the clock's now.
+ * `layer` at `now`: the budget directives whose period still runs and the
+ * approved exceptions that have not ended. An exception for one repo is left
+ * out: the device pulls its policy without naming a repo, so nothing here
+ * says which one it is for.
  */
-export function readManagedLayer(
+const inForce = (layer: ManagedLayer, now: Date): ManagedLayer => ({
+	...layer,
+	budgetDirectives: activeBudgetDirectives(
+		layer.budgetDirectives,
+		layer.issuedAt,
+		now,
+	),
+	exceptions: activeExceptions(layer.exceptions, now).filter(
+		(e) => e.scopeKind !== "repo",
+	),
+});
+
+/**
+ * The verified layer of the bundle held, whatever of it still applies;
+ * `undefined` when there is none.
+ */
+function readVerifiedLayer(
 	ports: ReadPorts,
 ): Result<ManagedLayer | undefined, readonly PolicyError[]> {
 	const state = ports.store.readState();
@@ -301,8 +320,10 @@ export function readManagedLayer(
 		return { ok: false, error: policyError(describeStoreError(file.error)) };
 	const held = file.value.held;
 	if (held === null) return { ok: true, value: undefined };
-	const now = ports.clock();
-	const layer = heldLayer(held, state.value, { crypto: ports.crypto, now });
+	const layer = heldLayer(held, state.value, {
+		crypto: ports.crypto,
+		now: ports.clock(),
+	});
 	if (!layer.ok) {
 		return {
 			ok: false,
@@ -311,17 +332,27 @@ export function readManagedLayer(
 			),
 		};
 	}
-	return {
-		ok: true,
-		value: {
-			...layer.value,
-			budgetDirectives: activeBudgetDirectives(
-				layer.value.budgetDirectives,
-				layer.value.issuedAt,
-				now,
-			),
-		},
-	};
+	return layer;
+}
+
+/** What of a read layer applies now; no layer and an error stay as they are. */
+const currentLayer = (
+	read: Result<ManagedLayer | undefined, readonly PolicyError[]>,
+	now: Date,
+): Result<ManagedLayer | undefined, readonly PolicyError[]> =>
+	read.ok && read.value !== undefined
+		? { ok: true, value: inForce(read.value, now) }
+		: read;
+
+/**
+ * The held bundle as the managed layer, for `loadPolicy`: `undefined` when
+ * the device is not enrolled or holds none, so the policy is the v1 one. Its
+ * budget directives and exceptions are those in force at the clock's now.
+ */
+export function readManagedLayer(
+	ports: ReadPorts,
+): Result<ManagedLayer | undefined, readonly PolicyError[]> {
+	return currentLayer(readVerifiedLayer(ports), ports.clock());
 }
 
 /**
@@ -351,22 +382,9 @@ export function managedLayerReader(
 		}
 		const device = JSON.stringify(state.value);
 		if (cached?.text !== text.value || cached.device !== device) {
-			cached = { text: text.value, device, result: readManagedLayer(ports) };
+			cached = { text: text.value, device, result: readVerifiedLayer(ports) };
 		}
-		const { result } = cached;
-		if (!result.ok || result.value === undefined) return result;
-		const layer = result.value;
-		return {
-			ok: true,
-			value: {
-				...layer,
-				budgetDirectives: activeBudgetDirectives(
-					layer.budgetDirectives,
-					layer.issuedAt,
-					ports.clock(),
-				),
-			},
-		};
+		return currentLayer(cached.result, ports.clock());
 	};
 }
 
@@ -383,6 +401,7 @@ export type ManagedPolicyStatus =
 			issuedAt: string;
 			receivedAt: string;
 			budgetDirectives: ManagedLayer["budgetDirectives"];
+			exceptions: ManagedLayer["exceptions"];
 			lastRefusal: Refusal | null;
 	  }>
 	| Readonly<{ kind: "unreadable"; message: string }>;
@@ -418,6 +437,7 @@ export function managedPolicyStatus(ports: ReadPorts): ManagedPolicyStatus {
 		issuedAt: held.bundle.issuedAt,
 		receivedAt: held.receivedAt,
 		budgetDirectives: layer.value.budgetDirectives,
+		exceptions: layer.value.exceptions,
 		lastRefusal,
 	};
 }

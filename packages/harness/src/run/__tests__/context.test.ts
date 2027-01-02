@@ -9,8 +9,11 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import {
 	type ActionClassPolicy,
 	DEFAULT_POLICY,
+	type FsPort,
 	type GateEvent,
+	loadPolicy,
 	type Policy,
+	parseManagedLayer,
 	UNATTENDED_DENIED_ACTION_CLASSES,
 	VERDICTS,
 	type Verdict,
@@ -27,6 +30,17 @@ import {
 } from "../context";
 
 const ROOT = "/work/repo";
+
+/** A machine with no policy file of its own. */
+const missing = async (path: string) =>
+	({ ok: false, error: { kind: "not_found", path } }) as const;
+const NO_FILES: FsPort = {
+	readFile: missing,
+	writeFile: missing,
+	exists: async () => false,
+	readDir: missing,
+	remove: missing,
+};
 
 function shell(command: string): GateEvent {
 	return {
@@ -93,6 +107,50 @@ describe("unattended: ask means deny", () => {
 		expect(
 			judgeActions({ ...bridge, context: "interactive" }, [], true).verdict,
 		).toBe("ask");
+	});
+
+	test("an org exception stops counting when it ends, in the middle of a run", async () => {
+		const expiresAt = "2026-09-28T12:00:00.000Z";
+		const layer = parseManagedLayer({
+			policy: { version: 1 },
+			version: 7,
+			etag: `sha256:${"a".repeat(64)}`,
+			signature: "signed",
+			keyId: "key_policy_1",
+			issuedAt: "2026-09-28T08:00:00.000Z",
+			budgetDirectives: [],
+			exceptions: [
+				{
+					id: "exc_1",
+					actionClass: "deps.install",
+					scopeKind: "org",
+					scopeId: "org_acme",
+					verdict: "allow",
+					expiresAt,
+				},
+			],
+		});
+		if (!layer.ok) throw new Error(JSON.stringify(layer.error));
+		const policy = await loadPolicy(
+			{ fs: NO_FILES },
+			ROOT,
+			undefined,
+			layer.value,
+		);
+		if (!policy.ok) throw new Error(JSON.stringify(policy.error));
+		const at = (ms: number) =>
+			judgeActions(
+				{
+					...bridge,
+					policy: policy.value,
+					context: "unattended",
+					now: () => new Date(Date.parse(expiresAt) + ms),
+				},
+				[shell("npm install zod")],
+				false,
+			).verdict;
+		expect(at(-1)).toBe("allow");
+		expect(at(0)).toBe("deny");
 	});
 
 	test("an allowed action stays allowed in an unattended run", () => {

@@ -266,6 +266,7 @@ describe("runAction", () => {
 				keyId: "key_policy_1",
 				issuedAt: "2026-09-28T08:00:00.000Z",
 				budgetDirectives,
+				exceptions: [],
 			});
 			if (!layer.ok) throw new Error(JSON.stringify(layer.error));
 			const loaded = await loadPolicy(

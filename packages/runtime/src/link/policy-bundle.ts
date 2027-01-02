@@ -132,6 +132,7 @@ export function verifyBundle(
 		keyId: bundle.keyId,
 		issuedAt: bundle.issuedAt,
 		budgetDirectives: bundle.budgetDirectives,
+		exceptions: bundle.exceptions,
 	});
 	if (!layer.ok) {
 		return {

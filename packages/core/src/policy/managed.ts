@@ -14,7 +14,8 @@
  *
  * Budget directives (cloud Task 9.2) say an org or team budget for a period
  * was reached; `activeBudgetDirectives` keeps those whose period is still
- * the one the bundle was issued in. Pure: the runtime reads and verifies the
+ * the one the bundle was issued in. Approved exceptions lower the floor for
+ * one class until they end (`exceptions.ts`). Pure: the runtime reads and verifies the
  * bundle, this module only interprets it.
  */
 
@@ -22,13 +23,18 @@ import type { Result } from "../db/index";
 import { managedLayerErrors } from "./load";
 import {
 	type ManagedBudgetDirective,
+	type ManagedException,
 	type ManagedSignature,
 	type PolicyError,
 	type PolicyLayer,
 	parsePolicyLayer,
 } from "./schema";
 
-export type { ManagedBudgetDirective, ManagedSignature } from "./schema";
+export type {
+	ManagedBudgetDirective,
+	ManagedException,
+	ManagedSignature,
+} from "./schema";
 
 /** What the runtime hands over from a verified bundle. */
 export type ManagedLayerInput = Readonly<{
@@ -41,6 +47,8 @@ export type ManagedLayerInput = Readonly<{
 	keyId: string;
 	issuedAt: string;
 	budgetDirectives: readonly ManagedBudgetDirective[];
+	/** The approved exceptions that reach this machine and still run. */
+	exceptions: readonly ManagedException[];
 }>;
 
 /** A validated managed layer, as `loadPolicy` takes it. */

@@ -42,6 +42,7 @@ function input(
 		keyId: "key_policy_1",
 		issuedAt: "2026-09-28T08:00:00.000Z",
 		budgetDirectives: [],
+		exceptions: [],
 		...overrides,
 	};
 }
@@ -159,6 +160,7 @@ describe("loadPolicy with a managed layer", () => {
 			keyId: "key_policy_1",
 			issuedAt: "2026-09-28T08:00:00.000Z",
 			budgetDirectives: [],
+			exceptions: [],
 			askFloor: ["deps.install"],
 			overridden: [],
 		});
@@ -210,6 +212,69 @@ describe("loadPolicy with a managed layer", () => {
 		).toEqual([
 			["user", "action_classes.deploy.verdict"],
 			["user", "action_classes.deploy.irreversible"],
+		]);
+	});
+
+	test("a layer that states an irreversible class's default under an org deny keeps the policy valid", async () => {
+		const layer = managed({
+			version: 1,
+			action_classes: { deploy: { verdict: "deny" } },
+		});
+		const repo = { action_classes: { deploy: { verdict: "ask" } } };
+		const policy = await loadPolicy(ports(repo), ROOT, undefined, layer);
+		if (!policy.ok) throw new Error(JSON.stringify(policy.error));
+		expect(policy.value.action_classes.deploy?.verdict).toBe("deny");
+		expect(policy.value.managed?.overridden).toEqual([
+			{
+				source: "repo",
+				file: POLICY_PATH,
+				path: "action_classes.deploy.verdict",
+				managed: "deny",
+				attempted: "ask",
+			},
+		]);
+	});
+
+	test("a tighter verdict beside a refused irreversible: false still counts", async () => {
+		const layer = managed({
+			version: 1,
+			action_classes: {
+				"network.fetch": { verdict: "ask", irreversible: true },
+			},
+		});
+		const policy = await loadPolicy(
+			ports({
+				action_classes: {
+					"network.fetch": { verdict: "deny", irreversible: false },
+				},
+			}),
+			ROOT,
+			undefined,
+			layer,
+		);
+		if (!policy.ok) throw new Error(JSON.stringify(policy.error));
+		expect(policy.value.action_classes["network.fetch"]).toEqual({
+			verdict: "deny",
+			irreversible: true,
+		});
+		expect(policy.value.managed?.overridden.map((o) => o.path)).toEqual([
+			"action_classes.network.fetch.irreversible",
+		]);
+	});
+
+	test("a repo layer that loosens what the user tightened is still an error", async () => {
+		const layer = managed({
+			version: 1,
+			action_classes: { deploy: { verdict: "ask" } },
+		});
+		const policy = await loadPolicy(
+			ports({ action_classes: { deploy: { verdict: "ask" } } }),
+			ROOT,
+			{ action_classes: { deploy: { verdict: "deny" } } },
+			layer,
+		);
+		expect(policy.ok ? [] : policy.error.map((e) => e.path)).toEqual([
+			"action_classes.deploy.verdict",
 		]);
 	});
 

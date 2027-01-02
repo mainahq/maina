@@ -77,6 +77,18 @@ maina allow <decision-id> --always   # and from now on
 
 `--always` adds an exact allow rule for that command, path, tool or URL to your user policy, never to the repository's. It refuses what an allow rule should not cover: an irreversible class, a final deny, an opaque command, a wildcard. Every override is linked to the decision it overrode, so the decision's error rate learns from it (see [Calibration](/concepts/calibration/)).
 
+## Your org's policy
+
+On a machine enrolled in Maina Cloud, the org's signed policy comes between the defaults and your own. It is a floor: for every action class and run budget it sets, your policy and the repository's can tighten it, never loosen it. An allow rule doesn't get past a class the org asks about or denies.
+
+An org can approve an exception: for a while, one action class takes a looser verdict than the org's policy gives it.
+
+- It ends at its time, even while the machine is offline or a run is under way.
+- For an irreversible class it goes no further than `ask`. The org can lift its deny, but the prompt stays yours.
+- What you or the repository tightened stays, and so does every deny rule.
+
+`maina doctor` shows the policy in force, its exceptions, and each setting or allow rule of yours that the org's policy overrides.
+
 ## Remote approvals
 
 On a machine enrolled in Maina Cloud, the org's managed policy can route an ask to remote approvers instead of your prompt. The resident runtime sends the ask, signed by the device, to the org's approvals channel and waits for the answer inside the same hook. The verdict is still decided on your machine:

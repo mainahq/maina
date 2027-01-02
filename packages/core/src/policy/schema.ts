@@ -14,6 +14,7 @@ import {
 	toSchemaIssues,
 } from "../config/schema";
 import type { Result } from "../db/index";
+import type { PolicyLayers } from "./load";
 
 // ── Catalogs ────────────────────────────────────────────────────────────────
 
@@ -295,6 +296,22 @@ export type ManagedBudgetDirective = Readonly<{
 	degradeTo?: string;
 }>;
 
+/**
+ * An approved exception from the org's bundle (cloud Task 6.7): until
+ * `expiresAt`, the org's floor for `actionClass` is `verdict` (`exceptions.ts`).
+ */
+export type ManagedException = Readonly<{
+	id: string;
+	actionClass: string;
+	scopeKind: "org" | "team" | "repo" | "member";
+	scopeId: string;
+	verdict: "allow" | "ask";
+	expiresAt: string;
+}>;
+
+/** An exception in force, and the org's verdict it stands in for. */
+export type AppliedException = ManagedException & Readonly<{ before: Verdict }>;
+
 /** What the effective policy took from the managed layer, when there was one. */
 export type ManagedPolicyInfo = Readonly<{
 	version: number;
@@ -303,6 +320,14 @@ export type ManagedPolicyInfo = Readonly<{
 	keyId: string;
 	issuedAt: string;
 	budgetDirectives: readonly ManagedBudgetDirective[];
+	/** The approved exceptions in force when the policy was loaded. */
+	exceptions: readonly AppliedException[];
+	/**
+	 * The layers the policy was merged from, kept only while an exception is
+	 * in force: once it ends they are merged again without it
+	 * (`endExceptions`).
+	 */
+	mergedFrom?: PolicyLayers;
 	/**
 	 * The action classes the managed layer holds at `ask`. An allow rule from
 	 * any layer cannot turn them into an allow (`evaluateRules`), or a user or
