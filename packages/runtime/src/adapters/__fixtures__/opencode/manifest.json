@@ -1,0 +1,21 @@
+{
+	"host": "opencode",
+	"source": {
+		"url": "https://opencode.ai/docs/plugins/",
+		"retrieved": "2027-01-02",
+		"notes": "Recorded by running each version with a plugin that logs its hook events, against a local model server. Paths, commands and ids are normalised. `*.event.json` is what OpenCode gives the plugin; `*.payload.json` is what maina's plugin sends the gate for it."
+	},
+	"minimumVersions": {
+		"1": "1.19.6",
+		"2": "2.7.0"
+	},
+	"fixtures": [
+		"v1.bash",
+		"v1.mcp",
+		"v2.shell",
+		"v2.write",
+		"v2.mcp",
+		"v2.fetch",
+		"v2.api"
+	]
+}

@@ -358,6 +358,7 @@ for (const interp of INTERPRETERS) {
 				...PASCAL.map((e) => ["claude", e] as const),
 				...PASCAL.map((e) => ["codex", e] as const),
 				...CAMEL.map((e) => ["cursor", e] as const),
+				["opencode", "toolBefore"],
 				...[...PASCAL, ...CAMEL].map((e) => [undefined, e] as const),
 			];
 

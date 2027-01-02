@@ -3,7 +3,7 @@
  *
  * The sidebar leads with Install, then Concepts, Guides, Reference,
  * Benchmarks and Changelog, and reaches every page. The install page has
- * one tab per way in (Claude Code, Cursor, Codex, CLI, Remote), each at
+ * one tab per way in (Claude Code, Cursor, Codex, OpenCode, CLI, Remote), each at
  * most three steps ending in a "verify it works" step, and the commands
  * each tab shows are the names the plugin generators actually publish.
  */
@@ -132,6 +132,7 @@ describe("install page", () => {
 			"Claude Code",
 			"Cursor",
 			"Codex",
+			"OpenCode",
 			"CLI",
 			"Remote",
 		]);

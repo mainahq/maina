@@ -1,0 +1,41 @@
+---
+title: OpenCode
+description: Put maina's gate in front of OpenCode's shell commands, file edits, fetches and MCP calls with maina setup, and what it does in OpenCode 1 and 2.
+---
+
+maina puts its gate in front of what the agent does in OpenCode: shell commands, file edits and reads, web fetches, MCP calls and any tool a plugin adds. It works in OpenCode 1.19 and later, and in OpenCode 2.7 and later.
+
+## Install the gate
+
+1. Install the CLI. See [Install](/install/).
+2. Run `maina setup` in your repository. When OpenCode is on your machine, setup adds the gate to your OpenCode config, for every project you open.
+3. Restart OpenCode, then run `maina doctor`. Under **Host Gate**, OpenCode shows as installed.
+
+Setup downloads the list of signed runtimes for your version of maina. If it cannot, it says so and adds nothing. Run `maina setup` again when you are online.
+
+## What setup installs
+
+| File in `~/.config/opencode` | What it does |
+|------------------------------|--------------|
+| `plugins/maina.js` | The plugin. It sends each tool call to the gate before OpenCode runs it. |
+| `maina/launcher/` | The launcher that the plugin runs. It installs the pinned maina runtime on first use and checks its signature, so the first call can take a few seconds. |
+
+The runtime lives in `~/.maina`. To remove the gate, delete `plugins/maina.js` and `maina/`. An agent cannot change these files, or your OpenCode config and plugins, without an override from your own terminal.
+
+For maina's skills and instructions, OpenCode reads the `AGENTS.md` and `.agents/skills` that `maina setup` writes in your repository.
+
+## Deny and ask
+
+A deny stops the tool before it runs, and the agent reads why. An ask depends on your version:
+
+- **OpenCode 2** asks you, and waits for your answer. A rule in your OpenCode config that allows everything does not answer for you.
+- **OpenCode 1** gives plugins no way to ask, so maina blocks the action. The message names the `maina allow <decision-id> --always` command that allows it.
+
+If the gate cannot answer, maina asks or blocks in the same way. It never lets the action through.
+
+Four limits to know:
+
+- `opencode run --auto` approves maina's asks along with OpenCode's own. A deny still blocks.
+- Other OpenCode plugins run inside OpenCode, and one can change a tool call after maina has checked it. Read the plugins and tools a repository ships in `.opencode` or `opencode.json` before you open it: `maina doctor` lists them.
+- The gate only checks actions. maina does not yet add its context when an OpenCode session starts, or verify what the session changed when it stops. Run `maina verify` yourself.
+- Your OpenCode config must be in `~/.config/opencode` or `$XDG_CONFIG_HOME/opencode`. In the second, maina protects its own files from the agent, but not your other plugins.

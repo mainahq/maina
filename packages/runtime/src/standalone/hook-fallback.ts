@@ -12,6 +12,8 @@
  *   PreToolUse hook asks, and Cursor does not enforce `ask` on preToolUse
  *   (#469). A PascalCase event with no known host gets the deny, which is
  *   closed in both Claude Code and Codex.
+ * - OpenCode's `toolBefore` asks: maina's plugin puts that to the user, or
+ *   blocks where OpenCode cannot ask (#664).
  * - Session start adds a notice to the agent's context.
  * - Every other event (and any unknown one) prints `{}`, which leaves the
  *   host's own flow in place: its permission prompt stands and a stop is
@@ -22,7 +24,7 @@
  */
 
 /** The hosts maina answers hooks for (`maina hook --host <host> <event>`). */
-export type HookHost = "claude" | "codex" | "cursor";
+export type HookHost = "claude" | "codex" | "cursor" | "opencode";
 
 type FailClosedOutput = Readonly<{
 	/** One JSON line for stdout, without the newline. */
@@ -113,6 +115,8 @@ export function failClosedHook(
 				},
 				denyMessage(cause),
 			);
+		case "toolBefore":
+			return answer({ permission: "ask", message: askMessage(cause) });
 		case "sessionStart":
 			return answer({ additional_context: sessionMessage(cause) });
 		default:

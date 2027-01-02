@@ -1,0 +1,13 @@
+{
+	"hook_event_name": "toolBefore",
+	"can_ask": false,
+	"session_id": "ses_d2d121d6affeSUwqqIEED5ampk",
+	"cwd": "/repo",
+	"tool_name": "my_srv_drop-it",
+	"tool_input": {
+		"table": "users"
+	},
+	"mcp_servers": [
+		"my_srv"
+	]
+}

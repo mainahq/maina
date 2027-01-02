@@ -58,6 +58,7 @@ import {
 	LIFECYCLE_EVENTS,
 	type LifecycleEvent,
 } from "../packages/runtime/src/adapters/hook-map";
+import { OPENCODE_HOOK_MAP } from "../packages/runtime/src/adapters/opencode";
 import {
 	BENCHMARKS_DESCRIPTION,
 	BENCHMARKS_TITLE,
@@ -94,10 +95,19 @@ function cliCommands(): readonly Command[] {
 	return program.commands;
 }
 
-const HOSTS: readonly Readonly<{ name: string; map: HostHookMap }>[] = [
+type HookedHost = Readonly<{ name: string; map: HostHookMap }>;
+
+/** The hosts that install maina's plugin from a marketplace. */
+const HOSTS: readonly HookedHost[] = [
 	{ name: "Claude Code", map: CLAUDE_HOOK_MAP },
 	{ name: "Codex", map: CODEX_HOOK_MAP },
 	{ name: "Cursor", map: CURSOR_HOOK_MAP },
+];
+
+/** Every host maina hooks: `maina setup` puts the gate in OpenCode (#664). */
+const HOOKED_HOSTS: readonly HookedHost[] = [
+	...HOSTS,
+	{ name: "OpenCode", map: OPENCODE_HOOK_MAP },
 ];
 
 const LIFECYCLE = Object.keys(LIFECYCLE_EVENTS) as LifecycleEvent[];
@@ -512,8 +522,11 @@ function renderHooks(): string {
 		"## Host mappings",
 		"",
 		table(
-			["Event", ...HOSTS.map((h) => h.name)],
-			LIFECYCLE.map((e) => [code(e), ...HOSTS.map((h) => native(h.map, e))]),
+			["Event", ...HOOKED_HOSTS.map((h) => h.name)],
+			LIFECYCLE.map((e) => [
+				code(e),
+				...HOOKED_HOSTS.map((h) => native(h.map, e)),
+			]),
 		),
 	];
 	return mdxPage(

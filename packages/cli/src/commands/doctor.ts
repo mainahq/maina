@@ -44,6 +44,7 @@ import { fileLinkStore, linkDir } from "@mainahq/runtime/src/link/store";
 import { Command } from "commander";
 import { formatConfigWarnings } from "../config-warnings";
 import { processEnv } from "../env";
+import { nodeHostFs } from "../hosts/apply";
 import {
 	type CheckStatus,
 	checkHostHealth,
@@ -58,6 +59,11 @@ import {
 	listClientIds,
 } from "../hosts/index";
 import { readEntry } from "../hosts/merge";
+import {
+	formatOpencode,
+	type OpencodeHealth,
+	opencodeHealth,
+} from "../hosts/opencode";
 import { type Probe, probeMcp } from "../hosts/probe";
 import { type TargetFile, targetsFor } from "../hosts/targets";
 import { EXIT_FINDINGS, EXIT_PASSED, outputJson } from "../json";
@@ -138,6 +144,8 @@ interface DoctorActionResult {
 	mcpHealth: McpHealth;
 	/** doctor v2: every configured entry launched under its host's env. */
 	hostHealth: HostHealth;
+	/** maina's gate in OpenCode (#664); null where it is not installed. */
+	opencode: OpencodeHealth | null;
 	/** Fields dropped from `maina.config.{ts,js}`, each with its path (#393). */
 	configErrors: readonly ConfigError[];
 	/** The org's managed policy on an enrolled machine (#592). */
@@ -960,6 +968,19 @@ export async function doctorAction(
 		log.message(formatHostHealth(hostHealth));
 	}
 
+	// ── OpenCode's gate (#664) ─────────────────────────────────────────
+	const home = options.home ?? homedir();
+	const root = (await getRepoRoot(cwd)) || cwd;
+	const opencode = opencodeHealth({ home, cwd: root, fs: nodeHostFs() });
+	if (!jsonMode && opencode !== null) {
+		log.step("Host Gate:");
+		const healthy =
+			opencode.gate === "installed" && opencode.repoPlugins.length === 0;
+		const text = formatOpencode(opencode);
+		if (healthy) log.message(text);
+		else log.warning(text);
+	}
+
 	// ── Step 8b: maina.config validation (#393) ─────────────────────────
 	const { errors: configErrors } = await loadConfigModule(cwd);
 	if (!jsonMode) {
@@ -972,9 +993,8 @@ export async function doctorAction(
 	}
 
 	// ── Step 8c: managed policy (#592) ──────────────────────────────────
-	const home = options.home ?? homedir();
 	const managedPolicy = await checkManagedPolicy({
-		root: (await getRepoRoot(cwd)) || cwd,
+		root,
 		home,
 		linkDir: linkDir(processEnv, home),
 	});
@@ -1025,9 +1045,20 @@ export async function doctorAction(
 		wikiHealth,
 		mcpHealth: finalMcpHealth,
 		hostHealth: finalHostHealth,
+		opencode,
 		configErrors,
 		managedPolicy,
 	};
+}
+
+/**
+ * Whether doctor exits 0. Like an MCP entry, a gate OpenCode lacks is a
+ * choice; one that is there but not as maina installs it is a failure.
+ */
+export function doctorPassed(
+	result: Pick<DoctorActionResult, "hostHealth" | "opencode">,
+): boolean {
+	return result.hostHealth.ok && result.opencode?.gate !== "changed";
 }
 
 // ── Commander Command ────────────────────────────────────────────────────────
@@ -1067,14 +1098,11 @@ export function doctorCommand(): Command {
 			});
 
 			// A failed check exits non-zero so CI and scripts can gate on it.
-			const exitCode = result.hostHealth.ok ? EXIT_PASSED : EXIT_FINDINGS;
+			const ok = doctorPassed(result);
+			const exitCode = ok ? EXIT_PASSED : EXIT_FINDINGS;
 			if (!jsonMode) {
 				s.stop("Health check complete.");
-				outro(
-					result.hostHealth.ok
-						? "Done."
-						: "Some checks failed; run each printed fix.",
-				);
+				outro(ok ? "Done." : "Some checks failed; run each printed fix.");
 				process.exitCode = exitCode;
 			} else {
 				outputJson(result, exitCode);

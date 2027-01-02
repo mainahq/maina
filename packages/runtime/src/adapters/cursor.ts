@@ -45,8 +45,8 @@
  */
 
 import type { GateDecision, GateEvent } from "../gate";
-import { type SessionEvent, searchTarget } from "./claude-code";
-import { gateMessage, overrideId } from "./gate-message";
+import { type SessionEvent, searchTarget, wholeContent } from "./claude-code";
+import { type BlockedAsk, blockedAsk, gateMessage } from "./gate-message";
 import { type HostHookMap, nativeEvents } from "./hook-map";
 
 /** Written to the hook log on every `ask` from a shell or MCP hook. */
@@ -220,7 +220,8 @@ function mapFileTool(
 	switch (tool) {
 		case "Write": {
 			if (path === undefined) return { malformed: `${tool} without a path` };
-			const content = text(input.content) ?? text(input.contents);
+			const content =
+				wholeContent(input.content) ?? wholeContent(input.contents);
 			return {
 				kind: "file.write",
 				input: content === undefined ? { path } : { path, content },
@@ -421,74 +422,27 @@ const out = (value: unknown, exitCode = 0, stderr = ""): CursorOutput => ({
 });
 
 /**
- * How the hooks end an ask they raise without the gate (unreadable input, a
- * gate that threw): the gate never ran, so no policy rule can allow a retry.
- */
-const UNCHECKED = /;\s*confirm it yourself\.?$/;
-
-/**
- * The reason as a clause for the block message: without core's trailing
- * "; asking", the hooks' "; confirm it yourself." (maina blocks here) or a
- * final full stop, which the message adds.
- */
-const blockReason = (reason: string): string =>
-	reason
-		.replace(/; asking$/, "")
-		.replace(UNCHECKED, "")
-		.replace(/[.\s]+$/, "");
-
-/**
  * A preToolUse `ask` as a deny (#469): Cursor would run the tool unasked.
- * The user message names the override; with no logged decision there is
- * none, so it says what is left. It names `--always` outright: the retry is
- * a new decision, which a one-time override would not reach.
+ * The user message names what allows it (`blockedAsk`), or the ask the org's
+ * approvers still hold (#593).
  */
 function askAsDeny(decision: GateDecision): CursorOutput {
-	const reason = blockReason(decision.reason);
-	if (decision.approval?.status === "waiting")
-		return awaitingApproval(decision);
-	const id = overrideId(decision);
-	const blocked = `maina: ${reason}. Cursor cannot ask for confirmation before this tool runs, so maina blocked it.`;
-	const command = id === undefined ? undefined : `maina allow ${id} --always`;
-	const unchecked = command === undefined && UNCHECKED.test(decision.reason);
-	const user_message =
-		command !== undefined
-			? `${blocked} To allow it, run \`${command}\` in a terminal, then retry.`
-			: unchecked
-				? `${blocked} maina could not check this action, so there is nothing to allow: make this change yourself.`
-				: `${blocked} maina logged no decision to override: add an allow rule to your maina policy, or make this change yourself.`;
-	const next =
-		command !== undefined
-			? `Ask the user to run \`${command}\` in a terminal, then retry`
-			: unchecked
-				? "Ask the user to make the change themselves"
-				: "Ask the user to allow it in their maina policy or make the change themselves";
+	const blocked = blockedAsk(decision, "Cursor");
+	const next: Readonly<Record<BlockedAsk["by"], string>> = {
+		command: `Ask the user to run \`${blocked.command}\` in a terminal, then retry`,
+		none: "Ask the user to make the change themselves",
+		policy:
+			"Ask the user to allow it in their maina policy or make the change themselves",
+		approver: "Tell the user, and retry once the ask is approved",
+	};
+	const agent_message =
+		blocked.by === "approver"
+			? `maina blocked this action until the org's approvers approve it: ${gateMessage(decision)}. ${next.approver}; do not try another way.`
+			: `maina blocked this action because it needs the user's confirmation (${blocked.reason}) and Cursor cannot ask from preToolUse. ${next[blocked.by]}; do not try another way.`;
 	return out(
-		{
-			permission: "deny",
-			user_message,
-			agent_message: `maina blocked this action because it needs the user's confirmation (${reason}) and Cursor cannot ask from preToolUse. ${next}; do not try another way.`,
-		},
+		{ permission: "deny", user_message: blocked.message, agent_message },
 		2,
-		user_message,
-	);
-}
-
-/**
- * A preToolUse `ask` the org's approvers still hold (#593): blocked, with
- * the gate message's link to the ask, and a retry once it is approved.
- */
-function awaitingApproval(decision: GateDecision): CursorOutput {
-	const message = gateMessage(decision);
-	const user_message = `${message}. Cursor cannot wait for the approver before this tool runs, so maina blocked it; retry once the ask is approved.`;
-	return out(
-		{
-			permission: "deny",
-			user_message,
-			agent_message: `maina blocked this action until the org's approvers approve it: ${message}. Tell the user, and retry once the ask is approved; do not try another way.`,
-		},
-		2,
-		user_message,
+		blocked.message,
 	);
 }
 

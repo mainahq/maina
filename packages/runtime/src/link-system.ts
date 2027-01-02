@@ -115,6 +115,7 @@ function listDir(path: string): readonly string[] {
 
 export function systemInventoryPorts(runtimeVersion: string): InventoryPorts {
 	const codexHome = processEnv.get("CODEX_HOME");
+	const xdg = processEnv.get("XDG_CONFIG_HOME");
 	const managed = systemManagedLayer(homedir());
 	return {
 		agents: () => agentInventory(systemInventoryProbe),
@@ -122,6 +123,9 @@ export function systemInventoryPorts(runtimeVersion: string): InventoryPorts {
 		listDir,
 		home: homedir(),
 		...(codexHome === undefined || codexHome === "" ? {} : { codexHome }),
+		...(xdg === undefined || xdg === ""
+			? {}
+			: { opencodeDir: join(xdg, "opencode") }),
 		runtimeVersion,
 		policy: () => {
 			const layer = managed();

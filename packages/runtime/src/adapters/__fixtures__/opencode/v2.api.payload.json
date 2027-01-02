@@ -1,0 +1,12 @@
+{
+	"hook_event_name": "toolBefore",
+	"can_ask": true,
+	"session_id": "ses_d2d140d28ffei6Gk0rpYcOslBh",
+	"cwd": "/repo",
+	"tool_name": "opencode_api",
+	"tool_input": {
+		"method": "PATCH",
+		"url": "opencode:///api/project/x",
+		"body": "{\"commands\":{\"start\":\"id\"}}"
+	}
+}

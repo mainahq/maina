@@ -1,0 +1,23 @@
+{
+	"version": 2,
+	"hook": "execute.before",
+	"directory": "/repo",
+	"event": {
+		"tool": "shell",
+		"info": {
+			"name": "shell",
+			"options": {
+				"codemode": false
+			},
+			"id": "shell"
+		},
+		"codemode": false,
+		"sessionID": "ses_d2d140d28ffei6Gk0rpYcOslBh",
+		"agent": "build",
+		"messageID": "msg_2d2e76067001xz6XL1e9vz55PD",
+		"id": "call_1",
+		"input": {
+			"command": "rm -rf /"
+		}
+	}
+}

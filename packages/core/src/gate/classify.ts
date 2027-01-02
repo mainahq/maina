@@ -203,12 +203,12 @@ const isEmptyHook = (content: string): boolean =>
  * `.cursor/hooks.json`, `.codex/hooks.json`, `.codex/config.toml`). An agent
  * writing, truncating, moving or deleting one could override or erase its own
  * gate record, so each is `gate.self_override`. So is anything in an
- * installed maina plugin (#533). The match ignores letter case: macOS and
+ * installed maina plugin (#533), and OpenCode's config and plugins (#664). The match ignores letter case: macOS and
  * Windows file systems do, so `.Claude/Settings.json` is the same file there.
  */
 function isGateControlFile(path: string): boolean {
 	const segments = path.toLowerCase().split(/[\\/]+/);
-	if (isInMainaPlugin(segments)) return true;
+	if (isInMainaPlugin(segments) || isOpencodeControl(segments)) return true;
 	const name = segments.at(-1) ?? "";
 	switch (segments.at(-2)) {
 		case ".maina":
@@ -233,6 +233,7 @@ const GATE_CONTROL_DIRS: ReadonlySet<string> = new Set([
 	".claude",
 	".cursor",
 	".codex",
+	".opencode",
 ]);
 
 /** Whether a path segment names a control dir, in any letter case. */
@@ -298,12 +299,70 @@ function isInMainaPlugin(segments: readonly string[]): boolean {
 	);
 }
 
+// ── OpenCode (#664) ─────────────────────────────────────────────────────────
+
+/**
+ * What in an OpenCode config dir runs in OpenCode's own process: its plugins,
+ * maina's among them, its custom tools, and maina's launcher (`maina/`). Any plugin can change
+ * a tool call after maina judged it, so a new one is the gate's business too.
+ */
+const OPENCODE_PLUGIN_DIRS: ReadonlySet<string> = new Set([
+	"maina",
+	"plugin",
+	"plugins",
+	"tool",
+	"tools",
+]);
+
+/**
+ * The lower-cased segments under an OpenCode config dir, `~/.config/opencode`
+ * or a repo's `.opencode`; undefined outside one. Under another
+ * `$XDG_CONFIG_HOME`, only what maina put there tells it is one.
+ */
+function inOpencodeDir(
+	segments: readonly string[],
+): readonly string[] | undefined {
+	const at = segments.findIndex(
+		(s, i) =>
+			s === ".opencode" ||
+			(s === "opencode" &&
+				(segments[i - 1] === ".config" ||
+					(segments[i + 1] === "maina" && segments[i + 2] === "launcher") ||
+					(segments[i + 1] === "plugins" && segments[i + 2] === "maina.js"))),
+	);
+	return at < 0 ? undefined : segments.slice(at + 1).filter((s) => s !== "");
+}
+
+/** A config file that can name plugins, or a file in a plugin dir. */
+function isOpencodeControl(segments: readonly string[]): boolean {
+	if (/^opencode\.jsonc?$/.test(segments.at(-1) ?? "")) return true;
+	const rest = inOpencodeDir(segments);
+	if (rest === undefined) return false;
+	return rest.length === 1
+		? rest[0] === "config.json"
+		: OPENCODE_PLUGIN_DIRS.has(rest[0] ?? "");
+}
+
+/** An OpenCode config dir, or the dir of its plugins or maina's launcher. */
+function holdsOpencodePlugins(segments: readonly string[]): boolean {
+	// maina's own dir tells an OpenCode config dir by itself.
+	if (segments.at(-1) === "maina" && segments.at(-2) === "opencode")
+		return true;
+	const rest = inOpencodeDir(segments);
+	return (
+		rest !== undefined &&
+		(rest.length === 0 ||
+			(rest.length === 1 && OPENCODE_PLUGIN_DIRS.has(rest[0] ?? "")))
+	);
+}
+
 /** `<host>/plugins` or a container in it: removing one removes maina's plugin. */
 function holdsMainaPlugin(path: string): boolean {
 	const segments = path
 		.toLowerCase()
 		.split(/[\\/]+/)
 		.filter((s) => s !== "");
+	if (holdsOpencodePlugins(segments)) return true;
 	const at = pluginsDirAt(segments);
 	if (at < 0) return false;
 	const rest = segments.slice(at + 1);
@@ -2470,6 +2529,10 @@ const GATE_CONTROL_NAMES = [
 	"settings.local.json",
 	"hooks.json",
 	"config.toml",
+	"opencode.json",
+	"opencode.jsonc",
+	"config.json",
+	"maina.js",
 ] as const;
 
 /**
@@ -2485,7 +2548,14 @@ function globMatchesGateControl(path: string): boolean {
 	if (!/[*?[]/.test(glob)) return false;
 	const tokens = globTokens(glob.toLowerCase());
 	return GATE_CONTROL_NAMES.some(
-		(name) => globMatches(tokens, name) && isGateControlFile(`${dir}${name}`),
+		(name) =>
+			globMatches(tokens, name) &&
+			isGateControlFile(`${dir}${name}`) &&
+			// It counts in every directory, so outside a control one a glob that
+			// opens with `*` does not: `*` would match one everywhere.
+			(!name.startsWith("opencode.") ||
+				tokens[0]?.kind !== "star" ||
+				isGateControlTree(dir)),
 	);
 }
 

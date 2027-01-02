@@ -26,6 +26,7 @@ export const SIDEBAR = [
 			{ slug: "install" },
 			{ slug: "cursor" },
 			{ slug: "codex" },
+			{ slug: "opencode" },
 			{ slug: "vscode" },
 			{ slug: "mcp" },
 			{ slug: "self-host" },

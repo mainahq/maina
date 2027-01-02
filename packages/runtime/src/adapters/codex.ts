@@ -155,7 +155,7 @@ type Mapped = readonly Action[] | Readonly<{ malformed: string }> | null;
 const SHELL_SAFE = /^[A-Za-z0-9_@%+=:,./-]+$/;
 
 /** One argv word as a shell reads it back. */
-const shellQuote = (word: string): string =>
+export const shellQuote = (word: string): string =>
 	SHELL_SAFE.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 
 /** Codex sends the command as a string; an argv array is quoted back. */
@@ -166,7 +166,12 @@ function commandOf(value: unknown): string | undefined {
 	return text(value.map(shellQuote).join(" "));
 }
 
-type PatchFile = Readonly<{ path: string; content?: string }>;
+type PatchFile = Readonly<{
+	path: string;
+	content?: string;
+	/** The patch removes this file: a Delete, or the source of a move. */
+	removed?: true;
+}>;
 
 type PatchBlock = {
 	readonly op: string;
@@ -176,9 +181,10 @@ type PatchBlock = {
 };
 
 // Leading whitespace is allowed: Codex's patch parser trims marker lines, so
-// an indented header still writes a file and must still be gated.
-const PATCH_FILE = /^\s*\*\*\* (Add|Update|Delete) File: (.+?)\s*$/;
-const PATCH_MOVE = /^\s*\*\*\* Move to: (.+?)\s*$/;
+// an indented header still writes a file and must still be gated. OpenCode's
+// trims the path too, and version 1 takes one right after the colon (#664).
+const PATCH_FILE = /^\s*\*\*\* (Add|Update|Delete) File:\s*(.+?)\s*$/;
+const PATCH_MOVE = /^\s*\*\*\* Move to:\s*(.+?)\s*$/;
 
 const withContent = (path: string, added: readonly string[]): PatchFile =>
 	added.length === 0 ? { path } : { path, content: added.join("\n") };
@@ -188,7 +194,7 @@ const withContent = (path: string, added: readonly string[]): PatchFile =>
  * (with its `+` lines as content), deleted or moved file. A move writes
  * both the file it removes and its destination.
  */
-function patchFiles(patch: string): readonly PatchFile[] {
+export function patchFiles(patch: string): readonly PatchFile[] {
 	const blocks: PatchBlock[] = [];
 	for (const line of patch.split(/\r?\n/)) {
 		const header = PATCH_FILE.exec(line);
@@ -209,9 +215,9 @@ function patchFiles(patch: string): readonly PatchFile[] {
 		}
 	}
 	return blocks.flatMap((b): PatchFile[] => {
-		if (b.op === "Delete") return [{ path: b.path }];
+		if (b.op === "Delete") return [{ path: b.path, removed: true }];
 		if (b.moveTo === undefined) return [withContent(b.path, b.added)];
-		return [{ path: b.path }, withContent(b.moveTo, b.added)];
+		return [{ path: b.path, removed: true }, withContent(b.moveTo, b.added)];
 	});
 }
 
@@ -239,7 +245,10 @@ function mapTool(tool: string, input: Payload): Mapped {
 			const files = patch === undefined ? [] : patchFiles(patch);
 			return files.length === 0
 				? { malformed: `${tool} names no file` }
-				: files.map((input) => ({ kind: "file.write", input }));
+				: files.map(({ removed: _, ...file }) => ({
+						kind: "file.write",
+						input: file,
+					}));
 		}
 		default:
 			return tool.startsWith("mcp__") ? mcpCall(tool, input) : null;

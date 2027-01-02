@@ -284,6 +284,33 @@ describe("collectInventory", () => {
 	});
 });
 
+describe("collectInventory: OpenCode", () => {
+	test("maina's plugin file carries its hooks; another of that name does not", async () => {
+		const path = join(HOME, ".config", "opencode", "plugins", "maina.js");
+		const plugin = readFileSync(
+			join(import.meta.dir, "..", "..", "..", "..", "opencode", "maina.js"),
+			"utf-8",
+		);
+		for (const [text, hooks, plugins] of [
+			[plugin, "installed", 1],
+			["export default {};", "missing", 0],
+		] as const) {
+			const { agents } = await collectInventory(
+				ports([{ name: "opencode" }], { [path]: text }),
+			);
+			expect(agents).toMatchObject([{ agent: "opencode", hooks, plugins }]);
+		}
+		const dir = join(HOME, "cfg", "opencode");
+		const { agents } = await collectInventory({
+			...ports([{ name: "opencode" }], {
+				[join(dir, "plugins", "maina.js")]: plugin,
+			}),
+			opencodeDir: dir,
+		});
+		expect(agents).toMatchObject([{ hooks: "installed" }]);
+	});
+});
+
 describe("inventoryEvents", () => {
 	test("each agent's event validates against the pinned schema", async () => {
 		const facts = await collectInventory(

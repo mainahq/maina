@@ -1,0 +1,14 @@
+{
+	"hook_event_name": "toolBefore",
+	"can_ask": false,
+	"session_id": "ses_d2d121d6affeSUwqqIEED5ampk",
+	"cwd": "/repo",
+	"tool_name": "bash",
+	"tool_input": {
+		"command": "rm -rf /",
+		"description": "Delete everything"
+	},
+	"mcp_servers": [
+		"my_srv"
+	]
+}

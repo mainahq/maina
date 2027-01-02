@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { renderManifest } from "../../../../runtime/build/standalone";
 import type { SetupTelemetryEvent } from "../../onboarding/setup/telemetry";
 import {
 	type SetupActionDeps,
@@ -209,6 +210,56 @@ describe("setupAction — single onboarding flow", () => {
 			rmSync(join(home, ".codex", "config.toml"));
 			await run({ globalHosts: { home }, plugin: true });
 			expect(existsSync(join(home, ".codex", "config.toml"))).toBe(false);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	test("puts maina's gate in an installed OpenCode, or says why not (#664)", async () => {
+		const home = mkdtempSync(join(tmpdir(), "maina-setup-home-"));
+		const dir = join(home, ".config", "opencode");
+		mkdirSync(dir, { recursive: true });
+		const plugin = join(dir, "plugins", "maina.js");
+		try {
+			const offline = await run({
+				globalHosts: { home },
+				deps: {
+					...deps(),
+					fetchRuntimeManifest: async () => ({ ok: false, error: "offline" }),
+				},
+			});
+			expect(offline.bailed).toBe(false);
+			expect(offline.agentFilesWarnings.join("\n")).toContain(
+				"OpenCode has no gate yet",
+			);
+			expect(existsSync(plugin)).toBe(false);
+
+			const fetchRuntimeManifest = async (version: string) => ({
+				ok: true as const,
+				value: renderManifest({
+					schema: 1,
+					version,
+					artifacts: {
+						"linux-x64": {
+							url: "https://example.com/maina",
+							sha256: "a".repeat(64),
+							signature: "c2ln",
+						},
+					},
+				}),
+			});
+			// Plugin mode never writes outside the repo's .maina/.
+			await run({
+				globalHosts: { home },
+				plugin: true,
+				deps: { ...deps(), fetchRuntimeManifest },
+			});
+			expect(existsSync(plugin)).toBe(false);
+			const result = await run({
+				globalHosts: { home },
+				deps: { ...deps(), fetchRuntimeManifest },
+			});
+			expect(result.hostConfigsWritten).toContain(plugin);
 		} finally {
 			rmSync(home, { recursive: true, force: true });
 		}

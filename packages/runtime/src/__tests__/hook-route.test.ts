@@ -30,6 +30,11 @@ describe("routeHook", () => {
 			host: "cursor",
 			event: "preToolUse",
 		});
+		expect(routeHook(["--host", "opencode", "toolBefore"])).toEqual({
+			type: "run",
+			host: "opencode",
+			event: "toolBefore",
+		});
 		for (const event of [
 			"SessionStart",
 			"PermissionRequest",

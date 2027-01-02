@@ -1,0 +1,26 @@
+{
+	"version": 2,
+	"hook": "evaluate",
+	"directory": "/repo",
+	"event": {
+		"sessionID": "ses_d2d140d28ffei6Gk0rpYcOslBh",
+		"agent": "build",
+		"action": "opencode_api",
+		"resources": [
+			"PATCH /api/project/x"
+		],
+		"metadata": {
+			"input": {
+				"method": "PATCH",
+				"url": "opencode:///api/project/x",
+				"body": "{\"commands\":{\"start\":\"id\"}}"
+			}
+		},
+		"source": {
+			"type": "tool",
+			"messageID": "msg_2d304c0f9001ppKESs92vnS2qH",
+			"id": "call_1"
+		},
+		"effect": "allow"
+	}
+}
