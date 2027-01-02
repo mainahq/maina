@@ -1,11 +1,11 @@
 /**
- * How the `maina` bin picks its runtime: Bun when it is on PATH (most
- * commands need it), else the Node that started the bin (#294).
+ * How the `maina` bin picks its runtime: Bun when it is on PATH, else the
+ * Node that started the bin, which only prints the version and help (#294).
  */
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { findBun } from "../launch";
+import { findBun, runsWithoutBun } from "../launch";
 
 const only =
 	(...files: readonly string[]) =>
@@ -63,6 +63,22 @@ describe("findBun", () => {
 				canRun: only(exe),
 			}),
 		).toBe(exe);
+	});
+});
+
+describe("runsWithoutBun", () => {
+	test("allows only the version and help flags", () => {
+		expect(runsWithoutBun(["--version"])).toBe(true);
+		expect(runsWithoutBun(["-V"])).toBe(true);
+		expect(runsWithoutBun(["--help"])).toBe(true);
+		expect(runsWithoutBun(["-h"])).toBe(true);
+	});
+
+	test("refuses every command, and no arguments at all", () => {
+		expect(runsWithoutBun([])).toBe(false);
+		expect(runsWithoutBun(["verify"])).toBe(false);
+		expect(runsWithoutBun(["setup", "--yes"])).toBe(false);
+		expect(runsWithoutBun(["verify", "--help"])).toBe(false);
 	});
 });
 

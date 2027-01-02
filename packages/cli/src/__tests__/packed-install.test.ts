@@ -247,6 +247,29 @@ describe.skipIf(npm === null || node === null)("packed CLI install", () => {
 		expect(r.stdout.trim()).toBe(VERSION);
 	});
 
+	test("installed `maina verify` stops with a clear message under Node without Bun", () => {
+		const r = run(
+			[join(prefix, "node_modules", ".bin", "maina"), "verify"],
+			prefix,
+			{
+				PATH: nodeOnlyPath,
+				HOME: prefix,
+				MAINA_TELEMETRY: "0",
+				DO_NOT_TRACK: "1",
+			},
+		);
+		expect({
+			exitCode: r.exitCode,
+			stderr: r.stderr,
+			stdout: r.stdout,
+		}).toEqual({
+			exitCode: 1,
+			stderr:
+				"Maina needs Bun 1.0 or later. Install it from https://bun.sh, then run this again.\n",
+			stdout: "",
+		});
+	});
+
 	test("installed `maina` hands over to Bun when it is on PATH", () => {
 		// A stand-in `bun` shows what it was given and what its caller sees.
 		const bin = join(work, "bun-bin");
