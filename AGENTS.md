@@ -29,4 +29,4 @@ Before committing, run: `bun run verify` (biome check + tsc --noEmit + bun test)
 
 ## Structure
 
-Bun monorepo with workspaces: `packages/cli`, `packages/core`, `packages/mcp`, `packages/skills`.
+Bun monorepo with workspaces: `packages/cli`, `packages/core`, `packages/runtime`, `packages/harness`, `packages/mcp`, `packages/remote`, `packages/skills`, `packages/plugins`, `packages/docs`. CLAUDE.md says what each one holds.

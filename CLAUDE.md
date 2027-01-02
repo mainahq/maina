@@ -72,7 +72,7 @@ packages/
 │       ├── telemetry/ # Opt-in channels, consent, outcome sharing
 │       └── ...        # ai, cache, db, features, feedback, wiki, digest, brain, ...
 ├── runtime/   # Process concerns: repo root, config, daemon + IPC, MCP root, retention
-│   └── src/adapters/  # Host adapters (claude-code, codex, cursor): hook events in, verdicts out
+│   └── src/adapters/  # Host adapters (claude-code, codex, cursor, opencode): hook events in, verdicts out
 ├── harness/   # maina run / maina acp: ACP orchestrator, workers, OS sandbox, worktrees, budgets
 ├── cli/       # Commander entrypoint; commands are thin wrappers over core/runtime/harness
 ├── mcp/       # MCP server: the default tool allow-list, delegating to core

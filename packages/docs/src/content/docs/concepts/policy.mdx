@@ -62,7 +62,7 @@ For each action the gate runs three stages:
 
 ## Fail closed
 
-When the gate cannot be sure, it asks. It asks when the policy is invalid, when the backend fails, when it answers too slowly, when its confidence is below the type's threshold, when the event is malformed, and on any unexpected failure. A hook that crashes or times out is the host's call: Cursor blocks the action (maina sets `failClosed`), while Claude Code and Codex fail open and let it through. See [Harness and sandbox](/concepts/harness/#plugins-get-hooks-not-the-sandbox).
+When the gate cannot be sure, it asks. It asks when the policy is invalid, when the backend fails, when it answers too slowly, when its confidence is below the type's threshold, when the event is malformed, and on any unexpected failure. A hook that crashes or times out is the host's call: Cursor blocks the action (maina sets `failClosed`), while Claude Code and Codex fail open and let it through. In OpenCode, maina's own plugin asks or blocks. See [Harness and sandbox](/concepts/harness/#plugins-get-hooks-not-the-sandbox).
 
 A threshold the policy leaves unset depends on the backend that answers. With `rules` and `heuristic` it is 0.9 for `action.risk` and `diff.sensitive`, where missing a risky change is costly, and 0.8 for every other type. The same two types count a missed problem as ten times worse than a false alarm. The local `system1` model applies its own calibrated thresholds to `action.risk` before it answers, so its default there is 0, and its default for any other type is the threshold its calibration sets. A threshold you set in the policy applies to every backend, on top of whatever the model applied.
 
@@ -104,5 +104,6 @@ A host stops a hook that runs past its timeout, and Claude Code and Codex then r
 | Claude Code | The permission prompt shows the waiting line. Approve it there, or retry the action once it is approved remotely. |
 | Codex | Codex hooks cannot ask, so maina blocks the action with the waiting line and tells the agent to retry once the ask is approved. |
 | Cursor | `preToolUse` blocks with the waiting line and a retry. `beforeShellExecution` shows it in Cursor's own prompt. |
+| OpenCode | OpenCode 2 shows the waiting line in its own prompt. OpenCode 1 cannot ask, so maina blocks the action with the waiting line and a retry. |
 
 On an irreversible class whose route denies on timeout, the waiting line comes with a deny on every host, never a local prompt: only the approver can let it through.
