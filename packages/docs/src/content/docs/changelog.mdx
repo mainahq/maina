@@ -196,6 +196,41 @@ Every change to the published packages, from the changesets: the pending ones un
 - `maina` starts on Windows. The v1 preview's command began with `#!/bin/sh`, so the launchers that npm and Bun create on Windows looked for a shell that Windows doesn't have. The command now starts with Node and hands over to Bun when Bun is on PATH, as before. On macOS and Linux, a global install now needs Node on PATH as well as Bun; `bunx @mainahq/cli` still works with Bun alone.
 
 
+### 2.0.0-next.2
+
+#### Minor Changes
+
+- fa906ed: Maina now asks first, by default, before it lets an agent install packages (`deps.install`), start a container (`container.run`), change permissions on a whole tree or for everyone (`fs.permissions`), stop a process (`process.stop`) or edit what CI runs (`ci.write`). Installs that only follow the lockfile, such as `npm ci` and `bun install --frozen-lockfile`, stay allowed. Each is its own action class, so a policy can set any of them back to `allow`. An unattended run has nobody to ask, so there they are denied unless the policy allows them.
+- 74df0ff: On a machine enrolled in Maina Cloud, an exception your org approved now counts. Until it ends, its action class takes the exception's verdict instead of the org's stricter one, offline too, and in the middle of a `maina run`. It never goes past your own prompt for something that can't be undone, and it never undoes what your policy or the repository's tightened.
+
+  - `maina doctor` lists the exceptions in force and when each ends. It also names the allow rules that no longer allow anything because the org asks about that action or denies it.
+  - The machine's inventory says which version of the org's policy it applies.
+  - A user or repository policy that spells out an irreversible class the org sets more strictly, such as `deploy: ask` under an org `deny`, no longer makes the whole policy invalid. The org's value wins and `maina doctor` says so, as for every other class.
+
+- b3b71b6: maina's gate now works inside OpenCode. `maina setup` finds OpenCode 1 or 2 and adds a plugin to your OpenCode config that sends every shell command, file edit, fetch and MCP call to the gate before it runs. A deny stops the tool. An ask is a question in OpenCode 2; OpenCode 1 cannot ask, so there it blocks and names the command that allows the action. `maina doctor` reports whether the gate is in place and lists the plugins a repository ships of its own. An agent can no longer change OpenCode's config or plugins without an override, as with the other hosts' hook configs.
+
+#### Patch Changes
+
+- 0fcf34c: On a machine enrolled in Maina Cloud, `approval.requested` and `approval.resolved` events name the ask they are about, so an answer can be matched to its request, and a run says whether it came from a plugin, `maina run` or CI. Takes the current Link v1 schemas.
+- b3b71b6: Emptying a git hook with a file write is now blocked like deleting it. Before, in Claude Code and Cursor, the gate didn't see that the new content was empty, so it only asked.
+- 3fd3069: When a line of the queue for Maina Cloud is damaged on disk, the queue now records which event was lost and why, next to its other gaps. Before, the event disappeared without a local trace, and only the cloud saw that a number was missing.
+- 3014995: On an enrolled machine, the inventory now counts Maina's hooks as installed for Codex and Cursor when they came with the Maina plugin, not only when they are in the user's own config.
+- 1b9550f: On an enrolled machine, `maina decide` and the MCP server now follow the org's managed policy, as the gate and `maina run` already did. The gate also stops trusting a held policy as soon as the device is enrolled somewhere else.
+- 07cbe0f: When one Maina runtime cleans up after a crashed one, it can no longer remove the socket of a runtime that starts at that very moment.
+- b948500: On an enrolled machine, a `maina run` whose first review fails now shows on the org's run board as waiting for a decision, and the terminal counts down while it waits.
+- 02dcbe6: On a machine enrolled in Maina Cloud, `maina run` exits as soon as its run is over. Before, it could stay for up to 10 seconds, waiting for an answer from the run board that nobody needed any more.
+- 7a3fe94: An enrolled device reports each installed agent once a day even when nothing changed, so an agent that is still there can be told from one that was removed.
+- 3592f86: Make policy sync more robust.
+- Updated dependencies [fa906ed]
+- Updated dependencies [74df0ff]
+- Updated dependencies [402d5eb]
+- Updated dependencies [402d5eb]
+- Updated dependencies [d7022e2]
+- Updated dependencies [b3b71b6]
+  - @mainahq/core@2.0.0-next.2
+  - @mainahq/mcp@2.0.0-next.2
+  - @mainahq/skills@2.0.0-next.2
+
 ### 2.0.0-next.1
 
 #### Patch Changes
@@ -1368,6 +1403,25 @@ articles`. When no entity/architecture article matched, the compiler now
   A program that rsync, scp or sftp runs locally in place of ssh is now classified with its own command: `rsync -e`/`--rsh`, `scp -S`, `sftp -D`, and `-o ProxyCommand`. So `rsync -e 'sh -c "rm -rf ~"'` is a recursive delete. The value of `-e` is no longer read as a source path, so `rsync -e 'ssh -i ~/.ssh/key'` no longer asks as a secret read. Every `find -exec`, `-execdir`, `-ok` and `-okdir` command is now classified in full, not only checked for `rm`. Text piped into a subshell, group or loop (`… | (ssh host)`, `curl … | (cd /tmp && bash)`) reaches the commands inside it. `docker rm -v`, `docker container rm --volumes` and `docker compose rm -v` delete a container's anonymous volumes, so they are now `system.destructive`. `nerdctl` gets the same docker rules.
 
 
+### 2.0.0-next.2
+
+#### Minor Changes
+
+- fa906ed: Maina now asks first, by default, before it lets an agent install packages (`deps.install`), start a container (`container.run`), change permissions on a whole tree or for everyone (`fs.permissions`), stop a process (`process.stop`) or edit what CI runs (`ci.write`). Installs that only follow the lockfile, such as `npm ci` and `bun install --frozen-lockfile`, stay allowed. Each is its own action class, so a policy can set any of them back to `allow`. An unattended run has nobody to ask, so there they are denied unless the policy allows them.
+- 74df0ff: On a machine enrolled in Maina Cloud, an exception your org approved now counts. Until it ends, its action class takes the exception's verdict instead of the org's stricter one, offline too, and in the middle of a `maina run`. It never goes past your own prompt for something that can't be undone, and it never undoes what your policy or the repository's tightened.
+
+  - `maina doctor` lists the exceptions in force and when each ends. It also names the allow rules that no longer allow anything because the org asks about that action or denies it.
+  - The machine's inventory says which version of the org's policy it applies.
+  - A user or repository policy that spells out an irreversible class the org sets more strictly, such as `deploy: ask` under an org `deny`, no longer makes the whole policy invalid. The org's value wins and `maina doctor` says so, as for every other class.
+
+- b3b71b6: maina's gate now works inside OpenCode. `maina setup` finds OpenCode 1 or 2 and adds a plugin to your OpenCode config that sends every shell command, file edit, fetch and MCP call to the gate before it runs. A deny stops the tool. An ask is a question in OpenCode 2; OpenCode 1 cannot ask, so there it blocks and names the command that allows the action. `maina doctor` reports whether the gate is in place and lists the plugins a repository ships of its own. An agent can no longer change OpenCode's config or plugins without an override, as with the other hosts' hook configs.
+
+#### Patch Changes
+
+- 402d5eb: The weekly digest's gate-log parser reads the dogfood hook's `toolUseId` and `sessionId` fields, and skips the hook's new outcome records (`kind: "ran"`, written when a gated tool ran or ran and failed, and `kind: "denied"`, written when the auto-mode classifier denied it) instead of counting them as malformed. Verdict counts are unchanged.
+- 402d5eb: Opt-in outcome sharing now splits a share into requests of at most 100 outcomes and 64 KiB, the cloud's per-request caps, so a large share is no longer refused whole. `sent` sums the outcomes each accepted request took; the first failed request stops the share, and the error says how many were already sent (`payload_too_large` for a 413, `rate_limited` for a 429).
+- d7022e2: The code graph stays fast after an edit to a file that thousands of others import. Only the files that use a symbol the edit changed are resolved again; before, every importer was, which took 32 seconds on 8,000 Python files and now takes about 0.1. The first index is quicker too. An existing graph is rebuilt once, from the parses it already holds.
+
 ### 2.0.0-next.1
 
 #### Minor Changes
@@ -2182,6 +2236,18 @@ articles`. When no entity/architecture article matched, the compiler now
 - MCP server hardening (#542): an allow-list that names no known tool now serves an empty `tools/list` (with a stderr notice) instead of answering method-not-found; `maina --mcp` and `maina mcp` log a stray async throw or unhandled rejection on stderr and keep serving instead of exiting (a failure to start stays fatal); a prompt whose render throws answers a `failed` error naming the prompt, like a tool.
 
 
+### 2.0.0-next.2
+
+#### Patch Changes
+
+- Updated dependencies [fa906ed]
+- Updated dependencies [74df0ff]
+- Updated dependencies [402d5eb]
+- Updated dependencies [402d5eb]
+- Updated dependencies [d7022e2]
+- Updated dependencies [b3b71b6]
+  - @mainahq/core@2.0.0-next.2
+
 ### 2.0.0-next.1
 
 #### Patch Changes
@@ -2763,6 +2829,8 @@ articles`. When no entity/architecture article matched, the compiler now
 - Host config merging with correct targets (FR-INS-4, FR-INS-6; fixes P1, P8). Every host config location now comes from one table, `targetsFor(host, scope)`: Claude Code is `<repo>/.mcp.json` (project) and `~/.claude.json` (global), never `settings.json`; Codex honours `$CODEX_HOME`. `maina mcp add` merges maina's entry with a pure `mergeEntry` that keeps every other key (hooks, permissions, other servers) in the file's own layout, edits Codex's TOML as text so comments survive, fails closed on files it cannot parse, and backs the original up once under `.maina/backups/`. `maina mcp remove` plans `uninstall(host, scope)`: it restores the pre-maina bytes exactly when nothing else changed, deletes a file maina created, and otherwise removes only maina's entry. Symlinked configs are written through, not replaced. `maina setup` no longer writes `.claude/settings.json`, and registers maina in the global config of installed hosts that have no project file (Codex, Windsurf, Zed, …). `maina doctor` checks the same targets. `install.sh` is now a thin wrapper: it installs the package and runs `maina setup` (or `maina mcp add` outside a repo), and writes no config itself.
 - Agent files, skills and docs now name the v1 MCP tools (#465). `maina setup` renders the tool list in CLAUDE.md, `.cursor/rules/maina.mdc`, `.github/copilot-instructions.md` and `.windsurf/rules/maina.md` from the MCP catalog instead of hand-typing it, so they no longer tell agents to call the retired 1.x tools (`getContext`, `reviewCode`, `checkSlop`, `getConventions`, `explainModule`, `suggestTests`, `analyzeFeature`, `wikiQuery`, `wikiStatus`). The skills point at `context`, `review_triage`, `spec_check`, `verify` and the allow-listed DeepWiki tools. `@mainahq/mcp` adds a dependency-free `@mainahq/mcp/catalog` entry that exports the tool names, one line of guidance per tool (`TOOL_USAGE`), `RETIRED_TOOLS`, `renderToolList` and `findRetiredTools`. In this repo, markdown tool lists sit between `maina:mcp-tools` markers: `bun run docs:tools` renders them, and `bun run docs:check` fails on a stale list or a retired tool name.
 
+
+### 2.0.0-next.2
 
 ### 2.0.0-next.1
 
