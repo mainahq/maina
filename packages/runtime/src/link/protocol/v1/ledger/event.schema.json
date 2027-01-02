@@ -49,6 +49,14 @@
 				"approval.requested",
 				"approval.resolved",
 				"approval.timeout",
+				"approval.voted",
+				"approval.cancelled",
+				"break_glass.granted",
+				"break_glass.used",
+				"break_glass.expired",
+				"slack.installed",
+				"slack.identity_linked",
+				"slack.message_posted",
 				"override",
 				"run.started",
 				"run.step",
@@ -72,6 +80,7 @@
 				"credential.used",
 				"device.enrolled",
 				"device.revoked",
+				"device.enrolment_approved",
 				"link.batch_received",
 				"link.gap_detected",
 				"role.granted",
@@ -87,21 +96,41 @@
 				"policy.rollout_staged",
 				"policy.adopted",
 				"policy.drift_detected",
+				"inventory.alert_raised",
+				"inventory.alert_resolved",
 				"exception.created",
 				"exception.revoked",
 				"exception.requested",
 				"exception.approved",
 				"exception.denied",
 				"exception.expired",
+				"run.stop_requested",
+				"run.revision_granted",
+				"run.stopped_with_report",
+				"run.outcome",
 				"export.requested",
 				"export.completed",
+				"export.failed",
+				"export.siem.sink_created",
+				"export.siem.sink_updated",
+				"export.siem.sink_deleted",
+				"export.siem.delivered",
+				"export.siem.delivery_failed",
+				"export.siem.backfill_requested",
+				"export.siem.backfill_completed",
+				"audit.view_saved",
+				"audit.view_deleted",
 				"settings.changed",
+				"budget.set",
+				"budget.deleted",
+				"budget.threshold_crossed",
 				"billing.plan_changed",
 				"billing.seats_changed",
 				"billing.payment_failed",
 				"billing.subscription_updated",
 				"retention.changed",
 				"retention.swept",
+				"retention.rows_swept",
 				"legal_hold.placed",
 				"legal_hold.released",
 				"gdpr.erasure",
@@ -250,7 +279,11 @@
 						"repo",
 						"wiki",
 						"graph",
-						"ledger_segment"
+						"ledger_segment",
+						"break_glass",
+						"budget",
+						"audit_view",
+						"siem_sink"
 					]
 				},
 				"id": {
@@ -490,6 +523,13 @@
 							"expiresAt"
 						],
 						"properties": {
+							"askId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
 							"actionClass": {
 								"type": "string",
 								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
@@ -517,6 +557,33 @@
 								"examples": [
 									"id_0001"
 								]
+							},
+							"decisionId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"confidenceBp": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 10000
+							},
+							"receiptId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"required": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 2
+							},
+							"unattended": {
+								"type": "boolean"
 							}
 						}
 					}
@@ -551,6 +618,20 @@
 							"latencyMs"
 						],
 						"properties": {
+							"askId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"decisionId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
 							"resolution": {
 								"type": "string",
 								"enum": [
@@ -562,6 +643,38 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 9007199254740991
+							},
+							"approvers": {
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+									"examples": [
+										"id_0001"
+									]
+								},
+								"maxItems": 2
+							},
+							"breakGlassId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"reason": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							},
+							"via": {
+								"type": "string",
+								"enum": [
+									"web",
+									"slack"
+								]
 							}
 						}
 					}
@@ -617,6 +730,408 @@
 			"if": {
 				"properties": {
 					"type": {
+						"const": "approval.voted"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "approval"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"decision",
+							"provider"
+						],
+						"properties": {
+							"decision": {
+								"type": "string",
+								"enum": [
+									"approve",
+									"deny"
+								]
+							},
+							"provider": {
+								"type": "string",
+								"enum": [
+									"github",
+									"sso"
+								]
+							},
+							"justificationHash": {
+								"type": "string",
+								"pattern": "^sha256:[0-9a-f]{64}$",
+								"examples": [
+									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							},
+							"via": {
+								"type": "string",
+								"enum": [
+									"web",
+									"slack"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "approval.cancelled"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "approval"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"waitedMs"
+						],
+						"properties": {
+							"waitedMs": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "break_glass.granted"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "break_glass"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"role",
+							"actionClass",
+							"notAfter",
+							"windowSeconds",
+							"justificationHash",
+							"notified"
+						],
+						"properties": {
+							"role": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							},
+							"actionClass": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							},
+							"notAfter": {
+								"type": "string",
+								"pattern": "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+								"examples": [
+									"2026-09-01T10:00:00.000Z"
+								]
+							},
+							"windowSeconds": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"justificationHash": {
+								"type": "string",
+								"pattern": "^sha256:[0-9a-f]{64}$",
+								"examples": [
+									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							},
+							"notified": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "break_glass.used"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "break_glass"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"approvalId",
+							"actionClass"
+						],
+						"properties": {
+							"approvalId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"actionClass": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "break_glass.expired"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "break_glass"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"actionClass",
+							"notAfter"
+						],
+						"properties": {
+							"actionClass": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							},
+							"notAfter": {
+								"type": "string",
+								"pattern": "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+								"examples": [
+									"2026-09-01T10:00:00.000Z"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "slack.installed"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "installation"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"workspace",
+							"scopes",
+							"channel"
+						],
+						"properties": {
+							"workspace": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"scopes": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"channel": {
+								"type": "boolean"
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "slack.identity_linked"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "member"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"method",
+							"slackUserHash"
+						],
+						"properties": {
+							"method": {
+								"type": "string",
+								"enum": [
+									"signed_link",
+									"sso_domain"
+								]
+							},
+							"slackUserHash": {
+								"type": "string",
+								"pattern": "^sha256:[0-9a-f]{64}$",
+								"examples": [
+									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "slack.message_posted"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "approval"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"target"
+						],
+						"properties": {
+							"target": {
+								"type": "string",
+								"enum": [
+									"slack_channel",
+									"slack_dm"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
 						"const": "override"
 					}
 				},
@@ -643,6 +1158,13 @@
 							"reason"
 						],
 						"properties": {
+							"decisionId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
 							"decisionType": {
 								"type": "string",
 								"enum": [
@@ -743,6 +1265,14 @@
 								"pattern": "^sha256:[0-9a-f]{64}$",
 								"examples": [
 									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							},
+							"source": {
+								"type": "string",
+								"enum": [
+									"plugin",
+									"maina-run",
+									"ci"
 								]
 							}
 						}
@@ -1066,6 +1596,47 @@
 								"examples": [
 									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
 								]
+							},
+							"hooksEnabled": {
+								"type": "boolean"
+							},
+							"gate": {
+								"type": "string",
+								"enum": [
+									"ok",
+									"degraded"
+								]
+							},
+							"sandbox": {
+								"type": "string",
+								"enum": [
+									"on",
+									"off",
+									"unavailable"
+								]
+							},
+							"mcpServerHashes": {
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^sha256:[0-9a-f]{64}$",
+									"examples": [
+										"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+									]
+								},
+								"maxItems": 64
+							},
+							"sessionsDay": {
+								"type": "string",
+								"pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+								"examples": [
+									"2026-09-01"
+								]
+							},
+							"sessionsDetected": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
 							}
 						}
 					}
@@ -1777,6 +2348,53 @@
 								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
 								"examples": [
 									"claude-code"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "device.enrolment_approved"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "device"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"kind",
+							"expiresAt"
+						],
+						"properties": {
+							"kind": {
+								"type": "string",
+								"enum": [
+									"workstation",
+									"ci"
+								]
+							},
+							"expiresAt": {
+								"type": "string",
+								"pattern": "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+								"examples": [
+									"2026-09-01T10:00:00.000Z"
 								]
 							}
 						}
@@ -2805,6 +3423,134 @@
 			"if": {
 				"properties": {
 					"type": {
+						"const": "inventory.alert_raised"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "device"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"kind"
+						],
+						"properties": {
+							"kind": {
+								"type": "string",
+								"enum": [
+									"unmanaged_agent",
+									"gate_degraded",
+									"runtime_outdated",
+									"policy_drift",
+									"sandbox_off"
+								]
+							},
+							"agent": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							},
+							"runtimeVersion": {
+								"type": "string",
+								"pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$",
+								"examples": [
+									"1.4.0"
+								]
+							},
+							"latestVersion": {
+								"type": "string",
+								"pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$",
+								"examples": [
+									"1.4.0"
+								]
+							},
+							"reason": {
+								"type": "string",
+								"enum": [
+									"modified",
+									"outdated"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "inventory.alert_resolved"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "device"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"kind",
+							"reason"
+						],
+						"properties": {
+							"kind": {
+								"type": "string",
+								"enum": [
+									"unmanaged_agent",
+									"gate_degraded",
+									"runtime_outdated",
+									"policy_drift",
+									"sandbox_off"
+								]
+							},
+							"agent": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							},
+							"reason": {
+								"type": "string",
+								"enum": [
+									"cleared",
+									"revoked",
+									"unseen"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
 						"const": "exception.created"
 					}
 				},
@@ -3221,6 +3967,244 @@
 			"if": {
 				"properties": {
 					"type": {
+						"const": "run.stop_requested"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "run"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"messageId",
+							"deviceId",
+							"expiresAt"
+						],
+						"properties": {
+							"messageId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"deviceId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"expiresAt": {
+								"type": "string",
+								"pattern": "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+								"examples": [
+									"2026-09-01T10:00:00.000Z"
+								]
+							},
+							"reason": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "run.revision_granted"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "run"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"messageId",
+							"deviceId",
+							"expiresAt",
+							"grantId"
+						],
+						"properties": {
+							"messageId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"deviceId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"expiresAt": {
+								"type": "string",
+								"pattern": "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+								"examples": [
+									"2026-09-01T10:00:00.000Z"
+								]
+							},
+							"grantId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "run.stopped_with_report"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "run"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"messageId",
+							"deviceId",
+							"expiresAt"
+						],
+						"properties": {
+							"messageId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"deviceId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"expiresAt": {
+								"type": "string",
+								"pattern": "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+								"examples": [
+									"2026-09-01T10:00:00.000Z"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "run.outcome"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "run"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"outcome",
+							"pr"
+						],
+						"properties": {
+							"outcome": {
+								"type": "string",
+								"enum": [
+									"merged",
+									"hotfixed",
+									"reverted"
+								]
+							},
+							"pr": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"commit": {
+								"type": "string",
+								"pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+								"examples": [
+									"0000000000000000000000000000000000000000"
+								]
+							},
+							"via": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
 						"const": "export.requested"
 					}
 				},
@@ -3268,6 +4252,18 @@
 								"examples": [
 									"2026-09-01T10:00:00.000Z"
 								]
+							},
+							"filtersHash": {
+								"type": "string",
+								"pattern": "^sha256:[0-9a-f]{64}$",
+								"examples": [
+									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							},
+							"upToSeq": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
 							}
 						}
 					}
@@ -3329,6 +4325,504 @@
 								"examples": [
 									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
 								]
+							},
+							"parts": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "export.failed"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "export"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"kind",
+							"error"
+						],
+						"properties": {
+							"kind": {
+								"type": "string",
+								"enum": [
+									"audit_csv",
+									"audit_jsonl",
+									"evidence_pack",
+									"siem_backfill"
+								]
+							},
+							"error": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "export.siem.sink_created"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "siem_sink"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"kind",
+							"configHash",
+							"fromSeq"
+						],
+						"properties": {
+							"kind": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							},
+							"configHash": {
+								"type": "string",
+								"pattern": "^sha256:[0-9a-f]{64}$",
+								"examples": [
+									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							},
+							"fromSeq": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "export.siem.sink_updated"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "siem_sink"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"enabled"
+						],
+						"properties": {
+							"enabled": {
+								"type": "boolean"
+							},
+							"configHash": {
+								"type": "string",
+								"pattern": "^sha256:[0-9a-f]{64}$",
+								"examples": [
+									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "export.siem.sink_deleted"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "siem_sink"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"kind"
+						],
+						"properties": {
+							"kind": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "export.siem.delivered"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "siem_sink"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"fromSeq",
+							"toSeq",
+							"events",
+							"lagMs"
+						],
+						"properties": {
+							"fromSeq": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"toSeq": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"events": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"lagMs": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "export.siem.delivery_failed"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "siem_sink"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"fromSeq",
+							"attempt",
+							"error",
+							"retryInMs"
+						],
+						"properties": {
+							"fromSeq": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"attempt": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"error": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							},
+							"retryInMs": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "export.siem.backfill_requested"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "siem_sink"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"backfillId",
+							"fromSeq",
+							"toSeq"
+						],
+						"properties": {
+							"backfillId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"fromSeq": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"toSeq": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "export.siem.backfill_completed"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "siem_sink"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"backfillId",
+							"fromSeq",
+							"toSeq",
+							"events",
+							"batches"
+						],
+						"properties": {
+							"backfillId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"fromSeq": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"toSeq": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"events": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"batches": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "audit.view_saved"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "audit_view"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"filtersHash",
+							"filters"
+						],
+						"properties": {
+							"filtersHash": {
+								"type": "string",
+								"pattern": "^sha256:[0-9a-f]{64}$",
+								"examples": [
+									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							},
+							"filters": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "audit.view_deleted"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "audit_view"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"filtersHash"
+						],
+						"properties": {
+							"filtersHash": {
+								"type": "string",
+								"pattern": "^sha256:[0-9a-f]{64}$",
+								"examples": [
+									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+								]
 							}
 						}
 					}
@@ -3375,6 +4869,193 @@
 								"pattern": "^sha256:[0-9a-f]{64}$",
 								"examples": [
 									"sha256:0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "budget.set"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "budget"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"scopeKind",
+							"scopeId",
+							"period",
+							"limitMicroUsd",
+							"action"
+						],
+						"properties": {
+							"scopeKind": {
+								"type": "string",
+								"enum": [
+									"org",
+									"team"
+								]
+							},
+							"scopeId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"period": {
+								"type": "string",
+								"enum": [
+									"month"
+								]
+							},
+							"limitMicroUsd": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"action": {
+								"type": "string",
+								"enum": [
+									"alert",
+									"degrade",
+									"stop"
+								]
+							},
+							"degradeTo": {
+								"type": "string",
+								"pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+								"examples": [
+									"claude-code"
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "budget.deleted"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "budget"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [],
+						"properties": {}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "budget.threshold_crossed"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "budget"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"scopeKind",
+							"scopeId",
+							"month",
+							"thresholdPct",
+							"limitMicroUsd",
+							"spentMicroUsd",
+							"action"
+						],
+						"properties": {
+							"scopeKind": {
+								"type": "string",
+								"enum": [
+									"org",
+									"team"
+								]
+							},
+							"scopeId": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$",
+								"examples": [
+									"id_0001"
+								]
+							},
+							"month": {
+								"type": "string",
+								"pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+								"examples": [
+									"2026-09"
+								]
+							},
+							"thresholdPct": {
+								"type": "integer",
+								"minimum": 50,
+								"maximum": 100
+							},
+							"limitMicroUsd": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"spentMicroUsd": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"action": {
+								"type": "string",
+								"enum": [
+									"alert",
+									"degrade",
+									"stop"
 								]
 							}
 						}
@@ -3593,6 +5274,22 @@
 								"type": "integer",
 								"minimum": 1,
 								"maximum": 2555
+							},
+							"stage": {
+								"type": "string",
+								"enum": [
+									"initial",
+									"scheduled",
+									"applied",
+									"cancelled"
+								]
+							},
+							"effectiveAt": {
+								"type": "string",
+								"pattern": "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+								"examples": [
+									"2026-09-01T10:00:00.000Z"
+								]
 							}
 						}
 					}
@@ -3642,6 +5339,88 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 9007199254740991
+							},
+							"anchorHash": {
+								"type": "string",
+								"pattern": "^[0-9a-f]{64}$",
+								"examples": [
+									"0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							},
+							"anchorRoot": {
+								"type": "string",
+								"pattern": "^[0-9a-f]{64}$",
+								"examples": [
+									"0000000000000000000000000000000000000000000000000000000000000000"
+								]
+							},
+							"retentionDays": {
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 2555
+							},
+							"beforeDay": {
+								"type": "string",
+								"pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+								"examples": [
+									"2026-09-01"
+								]
+							},
+							"held": {
+								"type": "boolean"
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"if": {
+				"properties": {
+					"type": {
+						"const": "retention.rows_swept"
+					}
+				},
+				"required": [
+					"type"
+				]
+			},
+			"then": {
+				"properties": {
+					"subject": {
+						"properties": {
+							"kind": {
+								"const": "retention"
+							}
+						}
+					},
+					"data": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": [
+							"table",
+							"deletedRows",
+							"beforeTs"
+						],
+						"properties": {
+							"table": {
+								"type": "string",
+								"enum": [
+									"webhook_events",
+									"ingest_dedupe"
+								]
+							},
+							"deletedRows": {
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 9007199254740991
+							},
+							"beforeTs": {
+								"type": "string",
+								"pattern": "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+								"examples": [
+									"2026-09-01T10:00:00.000Z"
+								]
 							}
 						}
 					}
